@@ -1,0 +1,54 @@
+package com.hmoobgod.bfrevivedsync;
+
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import javax.net.ssl.HttpsURLConnection;
+import org.json.*;
+
+/** Android REST transport, only for the owner's explicitly selected tracker and owned tab.
+ * Obtain access tokens from supported Google authorization, never a password or pasted token.
+ * Call off the UI thread; caller must prevent concurrent writers to the same sheet. */
+public final class GoogleSheetsTransport implements SheetsWriter.Transport {
+    public interface AuthorizedToken { String accessToken() throws IOException; }
+    private final String base;
+    private final AuthorizedToken auth;
+    public GoogleSheetsTransport(String approvedTrackerId, AuthorizedToken auth){
+        if(approvedTrackerId==null||!approvedTrackerId.matches("[A-Za-z0-9_-]{15,200}"))throw new IllegalArgumentException("Invalid approved tracker ID");
+        this.auth=Objects.requireNonNull(auth);
+        try {base="https://sheets.googleapis.com/v4/spreadsheets/"+approvedTrackerId+"/values/"+URLEncoder.encode("'"+SheetsSnapshot.TAB+"'!A:L","UTF-8").replace("+","%20");}
+        catch(UnsupportedEncodingException e){throw new AssertionError(e);}
+    }
+    @Override public List<List<String>> readOwnedTab()throws IOException {
+        try {
+            JSONArray values=request("GET",base+"?valueRenderOption=UNFORMATTED_VALUE",null).optJSONArray("values");
+            List<List<String>> result=new ArrayList<>();if(values==null)return result;
+            for(int i=0;i<values.length();i++){
+                JSONArray cells=values.getJSONArray(i);if(cells.length()!=SheetsSnapshot.HEADER.size())throw new IOException("Unexpected owned tab row shape");
+                List<String> row=new ArrayList<>();for(int j=0;j<cells.length();j++){Object v=cells.get(j);if(!(v instanceof String))throw new IOException("Unexpected non-text cell in owned tab");row.add((String)v);}result.add(row);
+            }return result;
+        }catch(JSONException e){throw new IOException("Invalid Sheets response",e);}
+    }
+    @Override public void appendRaw(List<List<String>> rows)throws IOException {
+        try{
+            JSONArray values=new JSONArray();for(List<String> row:rows){if(row.size()!=SheetsSnapshot.HEADER.size())throw new IOException("Invalid export row");JSONArray cells=new JSONArray();for(String s:row)cells.put(s);values.put(cells);}
+            JSONObject body=new JSONObject();body.put("majorDimension","ROWS");body.put("values",values);
+            request("POST",base+":append?valueInputOption=RAW&insertDataOption=INSERT_ROWS",body.toString().getBytes(StandardCharsets.UTF_8));
+        }catch(JSONException e){throw new IOException("Invalid export payload",e);}
+    }
+    private JSONObject request(String method,String url,byte[] body)throws IOException,JSONException {
+        if(body!=null&&body.length>EvidenceStore.LIMIT)throw new IOException("Sheets payload too large");
+        String token=auth.accessToken();if(token==null||token.isEmpty()||token.indexOf('\r')>=0||token.indexOf('\n')>=0)throw new IOException("Google authorization required");
+        HttpsURLConnection c=(HttpsURLConnection)new URL(url).openConnection();
+        try{
+            c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(30000);c.setRequestMethod(method);
+            c.setRequestProperty("Authorization","Bearer "+token);c.setRequestProperty("Accept","application/json");
+            if(body!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json; charset=utf-8");c.setFixedLengthStreamingMode(body.length);try(OutputStream out=c.getOutputStream()){out.write(body);}}
+            int code=c.getResponseCode();if(code<200||code>=300)throw new IOException("Sheets request failed (HTTP "+code+")");
+            try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>EvidenceStore.LIMIT)throw new IOException("Sheets read limit exceeded; archive required");out.write(buf,0,n);}return new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));
+            }
+        }finally{c.disconnect();}
+    }
+}
