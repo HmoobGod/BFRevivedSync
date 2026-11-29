@@ -21,6 +21,11 @@ jobs:
           unzip -q vendor/bf-revived-sync-r01-addon.zip -d /tmp/r01
           cd /tmp/r01/bf-sync-r01
           bash run-tests.sh
+      - name: Pagination regression tests
+        run: |
+          out=$(mktemp -d)
+          javac --release 8 -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java app/src/main/java/com/hmoobgod/bfrevivedsync/PageBatch.java tests/com/hmoobgod/bfrevivedsync/PageBatchTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.PageBatchTest
       - name: Use hosted runner Android SDK
         shell: bash
         run: |
