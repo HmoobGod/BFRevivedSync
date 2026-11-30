@@ -65,6 +65,15 @@ public final class SyncCoordinator {
         for(ProvisionalCategorySnapshot s:snapshots){try{result.put(s.category,writer.publishProvisionalCategory(s).name());}catch(IOException|RuntimeException e){result.put(s.category,"FAILED");}}
         return Collections.unmodifiableMap(result);
     }
+    /** All captured categories, not a live fetch. Missing categories stay NOT_CAPTURED. */
+    public synchronized Map<String,String> publishCaptured(ProvisionalUnitSnapshot units,List<ProvisionalCategorySnapshot> categories){
+        if(writer==null)throw new IllegalStateException("Authorized writer required");
+        Objects.requireNonNull(categories);Set<String> seen=new HashSet<>();
+        for(ProvisionalCategorySnapshot s:categories)if(s==null||!seen.add(s.category))throw new IllegalArgumentException("duplicate or null category");
+        Map<String,String> result=new LinkedHashMap<>();for(Category c:Category.values())result.put(c.name(),"NOT_CAPTURED");
+        if(units!=null){try{result.put("UNITS",writer.publishProvisional(units).name());}catch(IOException|RuntimeException e){result.put("UNITS","FAILED");}}
+        result.putAll(publishProvisionalCategories(categories));return Collections.unmodifiableMap(result);
+    }
     /** Future verified source entry point. A failed capture never publishes old data as fresh.
      * Save each category atomically before any remote operation; retry via uploadSaved. */
     public synchronized Report syncAll(String account,Source source){

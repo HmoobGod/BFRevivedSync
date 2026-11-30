@@ -59,6 +59,8 @@ jobs:
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/CategorySyncTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.CategorySyncTest
           node tests/category_capture_test.js
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/CapturedSyncTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.CapturedSyncTest
       - name: Use hosted SDK
         shell: bash
         run: |

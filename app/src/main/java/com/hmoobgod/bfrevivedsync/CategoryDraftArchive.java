@@ -1,0 +1,20 @@
+package com.hmoobgod.bfrevivedsync;
+import java.io.*;
+import java.util.*;
+import java.security.MessageDigest;
+/** Private provisional drafts. No verified account binding. Explicit same-account review required after restore. */
+final class CategoryDraftArchive {
+ static final int LIMIT=4*1024*1024;
+ static byte[] encode(Collection<ProvisionalCategorySnapshot> drafts)throws IOException{
+  if(drafts==null||drafts.size()>4)throw new IOException("draft count");
+  TreeMap<String,ProvisionalCategorySnapshot> sorted=new TreeMap<>();
+  for(ProvisionalCategorySnapshot s:drafts)if(s==null||sorted.put(s.category,s)!=null)throw new IOException("duplicate category");
+  ByteArrayOutputStream b=new ByteArrayOutputStream();try(DataOutputStream out=new DataOutputStream(b)){out.writeInt(0x42464331);out.writeInt(sorted.size());for(ProvisionalCategorySnapshot s:sorted.values()){byte[] p=s.payload();out.writeInt(p.length);out.write(p);if(b.size()>LIMIT-32)throw new IOException("draft limit");}}
+  byte[] body=b.toByteArray();b.write(EvidenceStore.hash(body));return b.toByteArray();
+ }
+ static Map<String,ProvisionalCategorySnapshot> decode(byte[] data)throws IOException{
+  if(data==null||data.length<40||data.length>LIMIT)throw new IOException("archive size");byte[] body=Arrays.copyOf(data,data.length-32);
+  if(!MessageDigest.isEqual(EvidenceStore.hash(body),Arrays.copyOfRange(data,body.length,data.length)))throw new IOException("checksum");
+  Map<String,ProvisionalCategorySnapshot> result=new LinkedHashMap<>();try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(body))){if(in.readInt()!=0x42464331)throw new IOException("version");int n=in.readInt();if(n<0||n>4)throw new IOException("count");for(int i=0;i<n;i++){int len=in.readInt();if(len<1||len>in.available())throw new IOException("length");byte[] payload=new byte[len];in.readFully(payload);ProvisionalCategorySnapshot s=ProvisionalCategorySnapshot.decode(payload);if(result.put(s.category,s)!=null)throw new IOException("duplicate category");}if(in.read()!=-1)throw new IOException("trailing bytes");}return Collections.unmodifiableMap(result);
+ }
+}
