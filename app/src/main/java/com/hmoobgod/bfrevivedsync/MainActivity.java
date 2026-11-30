@@ -26,6 +26,8 @@ public final class MainActivity extends Activity {
     private String pendingTracker;
     private boolean checkingSheets;
     private boolean destroyed;
+    private String pendingUploadAccount;
+    private static final java.util.concurrent.atomic.AtomicBoolean STORE_WORK=new java.util.concurrent.atomic.AtomicBoolean();
     private static final int AUTH_REQUEST=604;
     private static final String DRIVE_FILE="https://www.googleapis.com/auth/drive.file";
 
@@ -40,7 +42,7 @@ public final class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         status = new TextView(this);
-        status.setText("Connection diagnostic. Live inventory synchronization is not enabled yet.");
+        status.setText("Sync setup. Live inventory capture is awaiting verification.");
         root.addView(status);
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
@@ -53,6 +55,7 @@ public final class MainActivity extends Activity {
         root.addView(tools);
         add(tools, "Inspect page", this::inspectPage);
         add(tools, "Check Sheets", this::chooseTracker);
+        add(tools, "Upload saved", this::chooseSavedAccount);
         web = new WebView(this);
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
@@ -169,7 +172,8 @@ public final class MainActivity extends Activity {
         });
     }
     private void chooseTracker() {
-        if(checkingSheets)return;
+        if(checkingSheets||STORE_WORK.get())return;
+        pendingUploadAccount=null;
         android.widget.EditText input=new android.widget.EditText(this);
         input.setSingleLine(true);input.setHint("Designated Google Sheets URL or ID");
         input.setText(getPreferences(MODE_PRIVATE).getString("tracker",""));
@@ -181,6 +185,39 @@ public final class MainActivity extends Activity {
                 catch(IllegalArgumentException e){status.setText("Invalid tracker URL or ID.");return;}
                 getPreferences(MODE_PRIVATE).edit().putString("tracker",pendingTracker).apply();
                 startSheetsAuth();
+            }).show();
+    }
+    private void chooseSavedAccount(){
+        if(checkingSheets||!STORE_WORK.compareAndSet(false,true))return;
+        checkingSheets=true;
+        status.setText("Checking private saved inventory...");
+        new Thread(()->{
+            java.util.List<AndroidSavedInventory.Account> found=null;
+            try{found=new AndroidSavedInventory(getApplicationContext()).accounts();}
+            catch(java.io.IOException|RuntimeException ignored){}
+            finally{STORE_WORK.set(false);}
+            final java.util.List<AndroidSavedInventory.Account> accounts=found;
+            runOnUiThread(()->{
+                if(destroyed)return;
+                checkingSheets=false;
+                if(accounts==null){status.setText("Saved inventory could not be verified. Nothing sent.");return;}
+                if(accounts.isEmpty()){status.setText("No verified inventory saved yet. Live capture is awaiting verification; nothing sent.");return;}
+                final String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
+                if(target.isEmpty()){status.setText("Use Check Sheets to verify your designated tracker first.");return;}
+                String[] labels=new String[accounts.size()];
+                for(int i=0;i<labels.length;i++)labels[i]="Account "+accounts.get(i).fingerprint.substring(0,16)+" — "+accounts.get(i).snapshots+" saved snapshots";
+                new AlertDialog.Builder(this).setTitle("Select saved account")
+                    .setItems(labels,(dialog,which)->confirmSavedUpload(accounts.get(which),target))
+                    .setNegativeButton("Cancel",null).show();
+            });
+        },"saved-inventory-scan").start();
+    }
+    private void confirmSavedUpload(AndroidSavedInventory.Account account,String target){
+        new AlertDialog.Builder(this).setTitle("Upload saved history?")
+            .setMessage("Account "+account.fingerprint.substring(0,16)+"\n"+account.snapshots+" locally saved snapshots. No new game data will be captured.\n\nDesignated tracker ID: "+target+"\nOnly the BF Sync Observations v1 tab is writable. Existing manual tabs are not touched.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Authorize upload",(d,w)->{
+                if(checkingSheets||STORE_WORK.get()||!target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))){status.setText("Tracker or operation changed; retry.");return;}
+                pendingTracker=target;pendingUploadAccount=account.key;startSheetsAuth();
             }).show();
     }
     private void startSheetsAuth() {
@@ -209,20 +246,41 @@ public final class MainActivity extends Activity {
         String token=result.getAccessToken();
         if(token==null||token.isEmpty()||result.getGrantedScopes()==null||!result.getGrantedScopes().contains(DRIVE_FILE)||pendingTracker==null){finishCheck("Required Google file permission not granted.");return;}
         final String target=pendingTracker;
-        status.setText("Checking sync tab header...");
+        final String uploadAccount=pendingUploadAccount;
+        if(!STORE_WORK.compareAndSet(false,true)){finishCheck("Another operation is in progress.");return;}
+        status.setText(uploadAccount==null?"Checking sync tab header...":"Verifying destination and uploading saved snapshots...");
         new Thread(()->{
             String message;
+            boolean verified=false;
             try{
                 GoogleSheetsTransport transport=new GoogleSheetsTransport(target,()->token);
-                message=SheetsSnapshot.HEADER.equals(transport.readHeader())?"Tracker sync header verified. Live inventory sync is not enabled yet.":"Sync tab header mismatch. No data sent.";
-            }catch(java.io.IOException|RuntimeException e){message="Tracker read failed. Verify OAuth registration, per-file grant and Sheets API. No data sent.";}
+                if(!SheetsSnapshot.HEADER.equals(transport.readHeader()))message="Sync tab header mismatch. Nothing sent.";
+                else if(uploadAccount==null){verified=true;message="Tracker sync header verified. Live capture is awaiting verification.";}
+                else{
+                    SyncCoordinator.Report report=new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),new SheetsWriter(transport)).uploadSaved(uploadAccount);
+                    StringBuilder detail=new StringBuilder("Saved history only. Confirmed snapshots: ").append(report.confirmedSnapshots()).append("\nCategories with failures: ").append(report.failures());
+                    for(java.util.Map.Entry<SnapshotMerge.Category,SyncCoordinator.CategoryResult> item:report.categories.entrySet()){
+                        SyncCoordinator.CategoryResult r=item.getValue();
+                        detail.append("\n").append(item.getKey().name()).append(": ").append(r.local.name()).append(", ").append(r.remote.name()).append("; records ").append(r.records).append("; new ").append(r.uploaded).append(", existing ").append(r.alreadyPresent);
+                    }
+                    if(report.failures()>0)detail.append("\nSaved history retained. Retry after resolving errors.");
+                    message=detail.toString();
+                }
+            }catch(java.io.IOException|RuntimeException e){message="Tracker operation failed or could not be confirmed. Saved history retained. Verify OAuth, per-file grant and Sheets API.";}
+            finally{STORE_WORK.set(false);}
             final String shown=message;
-            runOnUiThread(()->{if(!destroyed)finishCheck(shown);});
-        },"sheets-header-check").start();
+            final boolean connected=verified;
+            runOnUiThread(()->{
+                if(destroyed)return;
+                if(connected)getPreferences(MODE_PRIVATE).edit().putString("approved_tracker",target).apply();
+                finishCheck(shown);
+                if(uploadAccount!=null)new AlertDialog.Builder(this).setTitle("Upload saved result").setMessage(shown).setPositiveButton("Close",null).show();
+            });
+        },"sheets-sync-worker").start();
     }
-    private void finishCheck(String message){pendingTracker=null;checkingSheets=false;if(!destroyed)status.setText(message);}
+    private void finishCheck(String message){pendingTracker=null;pendingUploadAccount=null;checkingSheets=false;if(!destroyed)status.setText(message);}
     @Override protected void onDestroy() {
-        destroyed=true; pendingTracker=null; checkingSheets=false; navigation++;
+        destroyed=true; pendingTracker=null; pendingUploadAccount=null; checkingSheets=false; navigation++;
         if (web != null) { web.stopLoading(); web.destroy(); }
         super.onDestroy();
     }

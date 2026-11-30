@@ -29,6 +29,11 @@ jobs:
           javac --release 8 -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java app/src/main/java/com/hmoobgod/bfrevivedsync/{PageBatch,EvidenceStore,HistoryBackend,SheetsSnapshot,SheetsWriter,TrackerTarget}.java tests/com/hmoobgod/bfrevivedsync/{PageBatchTest,EvidenceStoreTest,HistorySheetsTest,SheetsWriterTest}.java tests/TrackerTargetTest.java
           for c in PageBatchTest EvidenceStoreTest HistorySheetsTest SheetsWriterTest TrackerTargetTest; do java -cp "$out" com.hmoobgod.bfrevivedsync.$c; done
           node tests/page_probe_test.js
+      - name: Synchronization controller regressions
+        run: |
+          out=$(mktemp -d)
+          javac --release 8 -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java app/src/main/java/com/hmoobgod/bfrevivedsync/{PageBatch,EvidenceStore,HistoryBackend,SheetsSnapshot,SheetsWriter,SyncCoordinator}.java tests/com/hmoobgod/bfrevivedsync/SyncCoordinatorTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.SyncCoordinatorTest
       - name: Use hosted SDK
         shell: bash
         run: |

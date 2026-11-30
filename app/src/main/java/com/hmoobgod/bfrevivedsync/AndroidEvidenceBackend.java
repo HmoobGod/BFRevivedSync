@@ -15,6 +15,8 @@ public final class AndroidEvidenceBackend implements EvidenceStore.Backend {
         StringBuilder key=new StringBuilder(); for(byte b:digest)key.append(String.format(Locale.ROOT,"%02x",b&255));
         file=new AtomicFile(new File(context.getNoBackupFilesDir(),"inventory-"+key+"-"+category.name()+".bin"));
     }
+    /** Package-private: caller must validate private storage filename and decoded scope. */
+    AndroidEvidenceBackend(File privateFile) { file=new AtomicFile(privateFile); }
     @Override public byte[] read() throws IOException {
         try(FileInputStream in=file.openRead(); ByteArrayOutputStream out=new ByteArrayOutputStream()) {
             byte[] chunk=new byte[8192]; int n; while((n=in.read(chunk))!=-1){if(out.size()+n>EvidenceStore.LIMIT)throw new IOException("store too large");out.write(chunk,0,n);}return out.toByteArray();
