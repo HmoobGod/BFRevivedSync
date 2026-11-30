@@ -22,6 +22,62 @@ public final class SheetsWriter {
         return publishExact(Objects.requireNonNull(snapshot).rows());
     }
     public synchronized Outcome publishProvisionalCategory(ProvisionalCategorySnapshot snapshot)throws IOException {return publishExact(Objects.requireNonNull(snapshot).rows());}
+    /** Bounded grouped publication of independently identified provisional snapshots.
+     * No snapshot is split, no blind retry, no verified-store access. A transport
+     * failure pauses later groups; explicit retry preflights every snapshot again. */
+    static final int MAX_GROUP_DRAFTS=128;
+    static final long MAX_GROUP_BYTES=1_800_000;
+    static long estimatedJsonBytes(List<List<String>> rows){
+        // Conservative UTF-16 to JSON UTF-8 upper bound, including escaped cells.
+        long total=128;
+        for(List<String> row:rows){total+=4;for(String cell:row)total+=3+6L*cell.length();}
+        return total;
+    }
+    public synchronized Map<String,String> publishProvisionalGrouped(List<ProvisionalCategorySnapshot> snapshots){
+        Objects.requireNonNull(snapshots);
+        if(snapshots.size()>CategoryDraftArchive.MAX_DRAFTS)throw new IllegalArgumentException("draft count");
+        Map<String,String> outcomes=new LinkedHashMap<>();Set<String> ids=new HashSet<>();
+        for(ProvisionalCategorySnapshot s:snapshots){
+            if(s==null||outcomes.put(s.draftKey(),"NOT_ATTEMPTED")!=null||!ids.add(s.rows().get(0).get(0)))throw new IllegalArgumentException("duplicate or null draft");
+        }
+        List<ProvisionalCategorySnapshot> group=new ArrayList<>();long bytes=0;
+        for(ProvisionalCategorySnapshot s:snapshots){
+            long size=estimatedJsonBytes(s.rows());
+            if(size>MAX_GROUP_BYTES){outcomes.put(s.draftKey(),"PAYLOAD_LIMIT");continue;}
+            if(group.size()>=MAX_GROUP_DRAFTS||bytes+size>MAX_GROUP_BYTES){
+                if(!publishProvisionalGroup(group,outcomes))return Collections.unmodifiableMap(outcomes);
+                group.clear();bytes=0;
+            }
+            group.add(s);bytes+=size;
+        }
+        if(!group.isEmpty())publishProvisionalGroup(group,outcomes);
+        return Collections.unmodifiableMap(outcomes);
+    }
+    private boolean publishProvisionalGroup(List<ProvisionalCategorySnapshot> group,Map<String,String> outcomes){
+        Set<String> ids=new LinkedHashSet<>();for(ProvisionalCategorySnapshot s:group)ids.add(s.rows().get(0).get(0));
+        final Map<String,List<List<String>>> prior;
+        try{prior=index(transport.readForSnapshots(ids));}
+        catch(IOException|RuntimeException e){for(ProvisionalCategorySnapshot s:group)outcomes.put(s.draftKey(),"READ_FAILED");return false;}
+        List<ProvisionalCategorySnapshot> missing=new ArrayList<>();List<List<String>> append=new ArrayList<>();
+        for(ProvisionalCategorySnapshot s:group){
+            List<List<String>> found=prior.get(s.rows().get(0).get(0));
+            if(found==null){missing.add(s);append.addAll(s.rows());}
+            else outcomes.put(s.draftKey(),s.rows().equals(found)?"ALREADY_PRESENT":"CONFLICT");
+        }
+        if(missing.isEmpty())return true;
+        // On uncertain append, perform the same readback once, never repeat the append.
+        try{transport.appendRaw(append);}catch(IOException|RuntimeException uncertain){/* verify below */}
+        final Map<String,List<List<String>>> after;
+        try{after=index(transport.readForSnapshots(ids));}
+        catch(IOException|RuntimeException e){for(ProvisionalCategorySnapshot s:missing)outcomes.put(s.draftKey(),"UNCONFIRMED");return false;}
+        boolean complete=true;
+        for(ProvisionalCategorySnapshot s:missing){
+            List<List<String>> found=after.get(s.rows().get(0).get(0));
+            String status=s.rows().equals(found)?"WRITTEN":found==null?"UNCONFIRMED":"CONFLICT";
+            outcomes.put(s.draftKey(),status);if(!"WRITTEN".equals(status))complete=false;
+        }
+        return complete;
+    }
     private Outcome publishExact(List<List<String>> expected)throws IOException {
         if(contains(transport.readForSnapshots(Collections.singleton(expected.get(0).get(0))),expected))return Outcome.ALREADY_PRESENT;
         try {transport.appendRaw(expected);} catch(IOException uncertain) {

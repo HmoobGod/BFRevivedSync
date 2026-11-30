@@ -79,6 +79,29 @@ public final class SyncCoordinator {
             if(s.tab!=null)result.put(s.draftKey(),outcome);
         }return Collections.unmodifiableMap(result);
     }
+    /** Production captured-data route: groups many independent detail drafts; unit
+     * snapshot retains its existing single-snapshot readback. No game requests. */
+    public synchronized Map<String,String> publishCapturedGrouped(ProvisionalUnitSnapshot units,List<ProvisionalCategorySnapshot> categories){
+        if(writer==null)throw new IllegalStateException("Authorized writer required");
+        Objects.requireNonNull(categories);Set<String> seen=new HashSet<>();
+        if(categories.size()>CategoryDraftArchive.MAX_DRAFTS)throw new IllegalArgumentException("draft count");
+        for(ProvisionalCategorySnapshot s:categories)if(s==null||!seen.add(s.draftKey()))throw new IllegalArgumentException("duplicate or null draft");
+        Map<String,String> result=new LinkedHashMap<>();
+        result.put("UNITS","NOT_CAPTURED");
+        if(units!=null){try{result.put("UNITS",writer.publishProvisional(units).name());}catch(IOException|RuntimeException e){result.put("UNITS","FAILED");}}
+        result.putAll(writer.publishProvisionalGrouped(categories));
+        return Collections.unmodifiableMap(result);
+    }
+    /** Bounded, local-only UI summary; counts drafts, not owned items. */
+    public static String capturedSummary(Map<String,String> outcomes){
+        Map<String,Integer> counts=new TreeMap<>();StringBuilder issues=new StringBuilder();int n=0;
+        for(Map.Entry<String,String> e:outcomes.entrySet()){
+            if(e.getKey().equals("UNITS"))continue;
+            counts.merge(e.getValue(),1,Integer::sum);
+            if(!Arrays.asList("WRITTEN","ALREADY_PRESENT").contains(e.getValue())&&n++<12)issues.append("\n").append(e.getKey()).append(": ").append(e.getValue());
+        }
+        return "Units: "+outcomes.get("UNITS")+"\nNon-unit draft outcomes: "+counts+(n>0?"\nUnconfirmed or failed drafts (first 12):"+issues:"");
+    }
     /** Future verified source entry point. A failed capture never publishes old data as fresh.
      * Save each category atomically before any remote operation; retry via uploadSaved. */
     public synchronized Report syncAll(String account,Source source){

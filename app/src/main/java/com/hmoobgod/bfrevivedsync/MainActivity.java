@@ -557,6 +557,16 @@ public final class MainActivity extends Activity {
             });
         }).show();
     }
+    private String categoryDraftSummary(java.util.Collection<ProvisionalCategorySnapshot> drafts){
+        StringBuilder out=new StringBuilder();
+        for(String cat:new String[]{"SPHERES","ITEMS","SQUADS","ACCOUNT"}){
+            int count=0;long rows=0;
+            for(ProvisionalCategorySnapshot s:drafts)if(cat.equals(s.category)){count++;rows+=s.records;}
+            out.append(cat).append(": ").append(count==0?"NOT CAPTURED":count+" drafts / "+rows+" observations (not inventory totals)").append("\n");
+        }
+        if(drafts.size()<=16)for(ProvisionalCategorySnapshot s:drafts)out.append(s.draftKey()).append(": ").append(s.records).append(" observed rows\n");
+        return out.toString();
+    }
     private void syncCategories(){
         if(categoryBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         if(!categoriesLoaded){resumeCategories(false);return;}
@@ -566,7 +576,7 @@ public final class MainActivity extends Activity {
         final java.util.List<ProvisionalCategorySnapshot> drafts=new java.util.ArrayList<>(categoryDrafts.values());
         final long ticket=navigation;
         StringBuilder description=new StringBuilder("Confirm these observations are from the same intended account. Account identity is not verified. Each category is a partial snapshot.\n");
-        for(ProvisionalCategorySnapshot s:drafts)description.append(s.draftKey()).append(": ").append(s.records).append(" observed rows\n");
+        description.append(categoryDraftSummary(drafts));
         description.append("\nOnly BF Sync Observations v1 in the approved tracker receives appended provisional rows. No game changes or manual tab edits.");
         new AlertDialog.Builder(this).setTitle("Sync captured categories?").setMessage(description.toString()).setNegativeButton("Cancel",null)
             
@@ -592,7 +602,7 @@ public final class MainActivity extends Activity {
         final java.util.List<ProvisionalCategorySnapshot> drafts=new java.util.ArrayList<>(categoryDrafts.values());
         final long epoch=categoryEpoch;
         StringBuilder message=new StringBuilder("Captured observations only. Not live collection or complete inventory. Confirm same intended account.\n\nUNITS: "+(units==null?"NOT CAPTURED IN THIS BATCH (resume unit collection to include)":units.details+" details"));
-        for(String name:new String[]{"SPHERES","ITEMS","SQUADS","ACCOUNT"}){boolean any=false;for(ProvisionalCategorySnapshot s:drafts)if(name.equals(s.category)){any=true;message.append("\n").append(s.draftKey()).append(": ").append(s.records).append(" observed rows");}if(!any)message.append("\n").append(name).append(": NOT CAPTURED");}
+        message.append("\n").append(categoryDraftSummary(drafts));
         message.append("\n\nOnly BF Sync Observations v1 in the approved tracker receives provisional append-only rows. No verified account or copy identity.");
         new AlertDialog.Builder(this).setTitle("Sync All captured?").setMessage(message.toString()).setNegativeButton("Cancel",null).setPositiveButton("Sync available",(d,w)->{
             if(destroyed||checkingSheets||STORE_WORK.get()||categoryBusy||epoch!=categoryEpoch||ticket!=navigation||gen!=collectionGeneration||!summonerPage()||!url.equals(web.getUrl())||!drafts.equals(new java.util.ArrayList<>(categoryDrafts.values()))||!target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker","")))return;
@@ -1061,8 +1071,8 @@ public final class MainActivity extends Activity {
                 GoogleSheetsTransport transport=new GoogleSheetsTransport(target,()->token);
                 if(!SheetsSnapshot.HEADER.equals(transport.readHeader()))message="Sync tab header mismatch. Nothing sent.";
                 else if(categories!=null){
-                    java.util.Map<String,String> outcomes=new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),new SheetsWriter(transport)).publishCaptured(provisional,categories);
-                    message="Captured sync results (unverified identity): "+outcomes+". Failed categories may be retried from private saved drafts.";
+                    java.util.Map<String,String> outcomes=new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),new SheetsWriter(transport)).publishCapturedGrouped(provisional,categories);
+                    message="Captured sync results (unverified identity):\n"+SyncCoordinator.capturedSummary(outcomes)+"\nRetry unconfirmed drafts from private storage. Conflicting prior rows are not overwritten.";
                 }
                 else if(provisional!=null){
                     SheetsWriter.Outcome outcome=new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),new SheetsWriter(transport)).publishProvisionalUnits(provisional);

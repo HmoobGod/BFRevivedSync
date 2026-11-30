@@ -85,6 +85,8 @@ jobs:
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/ItemDetailTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.ItemDetailTest
           node tests/item_detail_test.js
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/ScalableSyncTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.ScalableSyncTest
       - name: Use hosted SDK
         shell: bash
         run: |
