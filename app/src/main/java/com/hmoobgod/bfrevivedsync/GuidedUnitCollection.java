@@ -8,7 +8,7 @@ import java.security.NoSuchAlgorithmException;
 /** In-memory route observations only. Never an account or copy identity or a SyncCoordinator source. */
 public final class GuidedUnitCollection {
     public static final List<String> CORE=Collections.unmodifiableList(Arrays.asList("hp","atk","def","rec","cost","level"));
-    public static final List<String> OPTIONAL=Collections.unmodifiableList(Arrays.asList("type","rarity","hp_imps","atk_imps","def_imps","rec_imps","sp_spent","sp_capacity","bb_level","sbb_level","catalog_unit_id","squad_assignments"));
+    public static final List<String> OPTIONAL=Collections.unmodifiableList(Arrays.asList("type","rarity","hp_imps","atk_imps","def_imps","rec_imps","sp_spent","sp_capacity","bb_level","sbb_level","catalog_unit_id","squad_assignments","equipped_sphere_names"));
     private final String listPath;
     private final Map<String,String> entries;
     private final Map<String,Map<String,String>> observed=new LinkedHashMap<>();
@@ -60,7 +60,13 @@ public final class GuidedUnitCollection {
         return !fields.containsKey("sp_spent")||Integer.parseInt(fields.get("sp_spent"))<=Integer.parseInt(fields.get("sp_capacity"));
     }
     static boolean validField(String key,String value){
-        if(value==null||value.length()>160)return false;
+        if(value==null)return false;
+        if(key.equals("equipped_sphere_names")){
+            String[] names=value.split("; ",-1);if(names.length<1||names.length>2)return false;
+            for(String name:names)if(name.length()>120||!PublicItemCatalog.label(name)||!name.matches("(?s).*\\p{L}.*")||name.contains(";"))return false;
+            return true;
+        }
+        if(value.length()>160)return false;
         String grammar;
         if(key.equals("level"))grammar="(?i:MAX|[0-9]{1,4})";
         else if(key.equals("type"))grammar="(?:Anima|Breaker|Guardian|Oracle|Lord|Rex|Alpha)";

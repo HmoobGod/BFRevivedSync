@@ -407,6 +407,45 @@ public final class MainActivity extends Activity {
         if(categoryBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         if(!categoriesLoaded){resumeCategories(true);return;}
         final long ticket=navigation,gen=++collectionGeneration;final String url=web.getUrl();
+        final String script;try{script=collectionScript("item_detail_capture.js");}catch(java.io.IOException e){status.setText("Item detail capture unavailable.");return;}
+        web.evaluateJavascript(script,raw->{
+            if(!validCategoryView(ticket,gen,url))return;
+            if("null".equals(raw)){captureCategoryGrid(ticket,gen,url);return;}
+            try{
+                if(raw==null||raw.length()>32768)throw new org.json.JSONException("detail size");
+                org.json.JSONObject o=new org.json.JSONObject(raw);
+                if(o.getInt("version")!=1)throw new org.json.JSONException("version");
+                if(!"detail".equals(o.getString("kind"))){status.setText("Open dialog not recognized as a single item detail. Close it to capture the inventory grid. Nothing saved.");return;}
+                org.json.JSONArray cats=o.getJSONArray("categories");
+                if(cats.length()<1||cats.length()>2)throw new org.json.JSONException("categories");
+                String[] choices=new String[cats.length()];java.util.Set<String> seen=new java.util.HashSet<>();
+                for(int i=0;i<choices.length;i++){String cat=cats.getString(i);if(!PublicItemCatalog.item(cat)||!seen.add(cat))throw new org.json.JSONException("category");choices[i]=cat;}
+                org.json.JSONObject row=o.getJSONObject("row");
+                String name=row.getString("name");
+                if(!PublicItemCatalog.label(name))throw new org.json.JSONException("name");
+                String id=row.optString("catalog_item_id","");
+                if(!id.isEmpty()&&!PublicItemCatalog.id(id))throw new org.json.JSONException("catalog id");
+                // Separate detail observations from grid drafts. No owned-copy identity is established.
+                final String tab;
+                if(!id.isEmpty())tab="Detail ID "+id;
+                else{
+                    byte[] digest=EvidenceStore.hash(name.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    StringBuilder hex=new StringBuilder();for(byte b:digest)hex.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
+                    tab="Detail "+hex.toString();
+                }
+                new AlertDialog.Builder(this).setTitle("Confirm currently open item detail")
+                    .setItems(choices,(d,i)->{
+                        if(!validCategoryView(ticket,gen,url))return;
+                        try{
+                            ProvisionalCategorySnapshot snap=categorySnapshot(choices[i],tab,false,new org.json.JSONArray().put(row),1);
+                            reviewCategory(snap,ticket,gen,url,script,raw,true);
+                        }catch(java.io.IOException|org.json.JSONException|RuntimeException e){status.setText("Item detail could not be validated. Nothing saved.");}
+                    }).setNegativeButton("Cancel",null).show();
+            }catch(org.json.JSONException|RuntimeException e){status.setText("Item detail could not be validated. Nothing saved.");}
+        });
+    }
+    private void captureCategoryGrid(long ticket,long gen,String url){
+        if(!validCategoryView(ticket,gen,url))return;
         final String script;try{script=collectionScript("category_capture.js");}catch(java.io.IOException e){status.setText("Category capture unavailable.");return;}
         web.evaluateJavascript(script,raw->{
             if(!validCategoryView(ticket,gen,url))return;
@@ -638,7 +677,7 @@ public final class MainActivity extends Activity {
         final String script;
         try{
             // Use the previous parser's ambiguity gate before the evidence fallback.
-            script="(function(){const first="+collectionScript("unit_capture.js")+"; if(!first)return null; let result=null; if(first.kind==='detail')result={version:1,kind:'full',fields:first.fields}; else if(first.kind==='unsupported'&&first.reason==='layout_mismatch')result="+collectionScript("detail_evidence.js")+"; if(!result)return null; const core=result.kind==='full'?result.fields:result.partialFields; if(core){try{result.optionalFields="+collectionScript("detail_optional.js").replace("null /* R18_CORE */","core")+";}catch(e){}}return result;})()";
+            script="(function(){const first="+collectionScript("unit_capture.js")+"; if(!first)return null; let result=null; if(first.kind==='detail')result={version:1,kind:'full',fields:first.fields}; else if(first.kind==='unsupported'&&first.reason==='layout_mismatch')result="+collectionScript("detail_evidence.js")+"; if(!result)return null; const core=result.kind==='full'?result.fields:result.partialFields; if(core){try{result.optionalFields="+collectionScript("detail_optional.js").replace("null /* R18_CORE */","core")+";}catch(e){}try{const gear="+collectionScript("equipped_spheres.js")+";if(gear)result.optionalFields=Object.assign({},result.optionalFields||{},gear);}catch(e){}}return result;})()";
         }
         catch(java.io.IOException e){current.fail(path);status.setText(collectionStatus(current));return;}
         web.evaluateJavascript(script,raw->{
