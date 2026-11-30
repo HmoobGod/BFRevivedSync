@@ -57,6 +57,14 @@ public final class SyncCoordinator {
         if(writer==null)throw new IllegalStateException("Authorized writer required");
         return writer.publishProvisional(Objects.requireNonNull(snapshot));
     }
+    /** Independently publish each immutable provisional category, no verified journal use. */
+    public synchronized Map<String,String> publishProvisionalCategories(List<ProvisionalCategorySnapshot> snapshots){
+        if(writer==null)throw new IllegalStateException("Authorized writer required");
+        Map<String,String> result=new LinkedHashMap<>();
+        for(ProvisionalCategorySnapshot s:snapshots){if(result.containsKey(s.category))throw new IllegalArgumentException("duplicate category");result.put(s.category,"NOT_ATTEMPTED");}
+        for(ProvisionalCategorySnapshot s:snapshots){try{result.put(s.category,writer.publishProvisionalCategory(s).name());}catch(IOException|RuntimeException e){result.put(s.category,"FAILED");}}
+        return Collections.unmodifiableMap(result);
+    }
     /** Future verified source entry point. A failed capture never publishes old data as fresh.
      * Save each category atomically before any remote operation; retry via uploadSaved. */
     public synchronized Report syncAll(String account,Source source){

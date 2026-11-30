@@ -21,6 +21,7 @@ public final class SheetsWriter {
     public synchronized Outcome publishProvisional(ProvisionalUnitSnapshot snapshot)throws IOException {
         return publishExact(Objects.requireNonNull(snapshot).rows());
     }
+    public synchronized Outcome publishProvisionalCategory(ProvisionalCategorySnapshot snapshot)throws IOException {return publishExact(Objects.requireNonNull(snapshot).rows());}
     private Outcome publishExact(List<List<String>> expected)throws IOException {
         if(contains(transport.readForSnapshots(Collections.singleton(expected.get(0).get(0))),expected))return Outcome.ALREADY_PRESENT;
         try {transport.appendRaw(expected);} catch(IOException uncertain) {
