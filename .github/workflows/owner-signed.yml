@@ -43,6 +43,11 @@ jobs:
         run: |
           node tests/unit_capture_test.js
           node tests/detail_evidence_test.js
+      - name: Guided collection regressions
+        run: |
+          out=$(mktemp -d)
+          javac --release 8 -d "$out" app/src/main/java/com/hmoobgod/bfrevivedsync/GuidedUnitCollection.java tests/com/hmoobgod/bfrevivedsync/GuidedUnitCollectionTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.GuidedUnitCollectionTest
       - name: Use hosted SDK
         shell: bash
         run: |

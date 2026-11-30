@@ -57,6 +57,11 @@ jobs:
         run: |
           node tests/unit_capture_test.js
           node tests/detail_evidence_test.js
+      - name: Guided collection regressions
+        run: |
+          out=$(mktemp -d)
+          javac --release 8 -d "$out" app/src/main/java/com/hmoobgod/bfrevivedsync/GuidedUnitCollection.java tests/com/hmoobgod/bfrevivedsync/GuidedUnitCollectionTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.GuidedUnitCollectionTest
       - name: Use hosted runner Android SDK
         shell: bash
         run: |
@@ -79,6 +84,6 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r13-partial-capture
+          name: bf-sync-r14-guided-collection
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

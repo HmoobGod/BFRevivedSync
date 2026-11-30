@@ -26,6 +26,9 @@ public final class MainActivity extends Activity {
     private String pendingTracker;
     private boolean checkingSheets;
     private boolean destroyed;
+    private GuidedUnitCollection collection;
+    private long collectionGeneration;
+    private boolean foreground;
     // Ephemeral candidate continuity only; never logged, persisted or exported.
     private String previousDetailPath;
     private String pendingUploadAccount;
@@ -61,6 +64,7 @@ public final class MainActivity extends Activity {
         LinearLayout captureBar = new LinearLayout(this);
         root.addView(captureBar);
         add(captureBar, "Capture units", this::captureUnits);
+        add(captureBar, "Collection", this::collectionMenu);
         web = new WebView(this);
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
@@ -83,7 +87,8 @@ public final class MainActivity extends Activity {
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, String url) { return route(Uri.parse(url)); }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
-                navigation++; loaded=false;
+                navigation++; loaded=false; collectionGeneration++;
+                checkCollectionRoute(url);
                 if(!trusted(Uri.parse(url)))previousDetailPath=null;
             }
             @Override public void onPageFinished(WebView view, String url) {
@@ -91,10 +96,17 @@ public final class MainActivity extends Activity {
                     loaded=true;
                     CookieManager.getInstance().flush();
                     status.setText("Revived page loaded. Confirm login visually; account status unverified.");
+                    if(url.equals(web.getUrl()))scheduleCollectionCapture();
+                }
+            }
+            @Override public void doUpdateVisitedHistory(WebView view,String url,boolean reload){
+                if(collection!=null&&url.equals(web.getUrl())){
+                    checkCollectionRoute(url);
+                    if(loaded)scheduleCollectionCapture();
                 }
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (request.isForMainFrame()) { loaded=false; navigation++; status.setText("Page failed to load. Retry My Summoner or Browser."); }
+                if (request.isForMainFrame()) { loaded=false; navigation++; collectionGeneration++; if(collection!=null)collection.fail(collectionPath(request.getUrl().toString())); status.setText("Page failed to load. Retry My Summoner or Browser."); }
             }
         });
         web.loadUrl(HOME);
@@ -108,7 +120,7 @@ public final class MainActivity extends Activity {
     private boolean route(Uri uri) {
         if (clearing) return true;
         if (trusted(uri)) return false;
-        previousDetailPath=null;
+        previousDetailPath=null; discardCollection();
         if ("https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null && uri.getUserInfo() == null) {
             status.setText("External sign-in opens in browser. Browser session may not transfer to this app.");
             openExternal(uri);
@@ -116,6 +128,7 @@ public final class MainActivity extends Activity {
         return true;
     }
     private void openExternal(Uri uri) {
+        discardCollection();
         try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
         catch (android.content.ActivityNotFoundException e) {
             Toast.makeText(this, "No browser available", Toast.LENGTH_SHORT).show();
@@ -127,7 +140,7 @@ public final class MainActivity extends Activity {
             .setMessage("Removes this app's local website cookies and storage; does not log out your browser or game.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Clear", (d,w) -> {
-                clearing = true; loaded=false; navigation++; previousDetailPath=null;
+                clearing = true; loaded=false; navigation++; previousDetailPath=null; discardCollection();
                 web.stopLoading();
                 web.loadUrl("about:blank");
                 web.clearHistory();
@@ -144,6 +157,116 @@ public final class MainActivity extends Activity {
         Uri u=Uri.parse(web.getUrl()==null?"":web.getUrl());
         return !clearing && loaded && trusted(u) && u.getPath()!=null && u.getPath().startsWith("/my-summoner/");
     }
+    private static String collectionPath(String url){
+        if(url==null)return null;
+        Uri u=Uri.parse(url);
+        String p=u.getEncodedPath();
+        return trusted(u)&&u.getEncodedQuery()==null&&u.getEncodedFragment()==null&&GuidedUnitCollection.validListPath(p)?p:null;
+    }
+    private void discardCollection(){
+        collectionGeneration++;
+        if(collection!=null)collection.cancel();
+        collection=null;
+    }
+    private void checkCollectionRoute(String url){
+        if(collection!=null&&collection.active()){
+            String path=collectionPath(url);
+            if(path==null||!collection.isList(path)&&!collection.isKnown(path))discardCollection();
+        }
+    }
+    private String collectionScript(String asset)throws java.io.IOException{
+        try(java.io.InputStream in=getAssets().open(asset);java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
+            byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){if(out.size()+n>32768)throw new java.io.IOException("asset limit");out.write(b,0,n);}
+            return new String(out.toByteArray(),java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
+    private void collectionMenu(){
+        if(checkingSheets||STORE_WORK.get())return;
+        if(collection==null){
+            if(!summonerPage()){status.setText("Open your Units inventory first.");return;}
+            final String url=web.getUrl();final long ticket=navigation;
+            new AlertDialog.Builder(this).setTitle("Start guided unit collection?")
+                .setMessage("Start on the Units list. Open unit detail links normally; the app captures six supported fields automatically. Review or recheck the list using Collection. No additional game requests, persistent inventory or uploads. Leaving this list and its known detail routes may discard the session.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Start",(d,w)->{
+                    if(ticket==navigation&&url.equals(web.getUrl()))scanCollectionList();
+                }).show();return;
+        }
+        final GuidedUnitCollection current=collection;
+        new AlertDialog.Builder(this).setTitle("Guided collection")
+            .setMessage(current.summary())
+            .setItems(new String[]{"Review results","Recheck current Units list","Retry current detail","Discard collection"},(d,i)->{
+                if(current!=collection)return;
+                if(i==0)showCapturePreview(current.summary(),current.preview());
+                else if(i==1)scanCollectionList();
+                else if(i==2)scheduleCollectionCapture();
+                else new AlertDialog.Builder(this).setTitle("Discard local collection?").setMessage("This clears the temporary observations, not your account.")
+                    .setNegativeButton("Keep",null).setPositiveButton("Discard",(dd,ww)->{if(collection==current){discardCollection();status.setText("Collection discarded.");}}).show();
+            }).setNegativeButton("Close",null).show();
+    }
+    private void scanCollectionList(){
+        if(destroyed||!foreground||!summonerPage()||checkingSheets||STORE_WORK.get())return;
+        final String url=web.getUrl(),path=collectionPath(url);
+        final GuidedUnitCollection current=collection;
+        if(path==null||current!=null&&(!current.active()||!current.isList(path))){status.setText("Return to the original Units list or start a new collection.");return;}
+        final long ticket=navigation,gen=++collectionGeneration;
+        final String script;
+        try{script=collectionScript("unit_capture.js").replace("false /* R14_COLLECT_PATHS */","true");}
+        catch(java.io.IOException e){status.setText("Collection unavailable.");return;}
+        web.evaluateJavascript(script,raw->{
+            if(destroyed||!foreground||ticket!=navigation||gen!=collectionGeneration||!summonerPage()||!url.equals(web.getUrl())||current!=collection)return;
+            try{
+                if(raw==null||raw.length()>3200000)throw new org.json.JSONException("size");
+                org.json.JSONObject obj=new org.json.JSONObject(raw);
+                if(obj.getInt("version")!=1||!"list".equals(obj.getString("kind")))throw new org.json.JSONException("not list");
+                org.json.JSONArray rows=obj.getJSONArray("rows"),routes=obj.getJSONArray("candidatePaths");
+                int count=rows.length();
+                if(count<1||count>2500||routes.length()!=count||obj.getInt("linked")!=count||obj.getInt("distinctTargets")!=count||obj.getInt("unlabeled")!=0)throw new org.json.JSONException("manifest");
+                java.util.List<String> paths=new java.util.ArrayList<>(),labels=new java.util.ArrayList<>();
+                for(int i=0;i<count;i++){paths.add(routes.getString(i));labels.add(rows.getString(i));}
+                if(current==null)collection=new GuidedUnitCollection(path,paths,labels);
+                else current.compare(path,paths,labels);
+                status.setText(collection.summary());
+            }catch(org.json.JSONException|IllegalArgumentException e){
+                if(current!=null)current.invalidate();
+                status.setText("No supported unique route manifest. Collection stopped; no inventory saved.");
+            }
+        });
+    }
+    private void scheduleCollectionCapture(){
+        if(collection==null||!foreground||!summonerPage()||checkingSheets||STORE_WORK.get())return;
+        final String url=web.getUrl(),path=collectionPath(url);
+        if(!collection.needs(path))return;
+        final GuidedUnitCollection current=collection;
+        final long gen=++collectionGeneration,ticket=navigation;
+        status.setText("Collecting visible detail locally...");
+        web.postDelayed(()->attemptCollectionCapture(current,ticket,gen,url,path,1),850);
+    }
+    private boolean validCollectionAttempt(GuidedUnitCollection current,long ticket,long gen,String url,String path){
+        return !destroyed&&foreground&&!checkingSheets&&!STORE_WORK.get()&&collection==current&&ticket==navigation&&gen==collectionGeneration&&summonerPage()&&url.equals(web.getUrl())&&current.needs(path);
+    }
+    private void attemptCollectionCapture(GuidedUnitCollection current,long ticket,long gen,String url,String path,int attempt){
+        if(!validCollectionAttempt(current,ticket,gen,url,path))return;
+        final String script;
+        try{script=collectionScript("detail_evidence.js");}
+        catch(java.io.IOException e){current.fail(path);status.setText(current.summary());return;}
+        web.evaluateJavascript(script,raw->{
+            if(!validCollectionAttempt(current,ticket,gen,url,path))return;
+            try{
+                if(raw==null||raw.length()>100000)throw new org.json.JSONException("size");
+                org.json.JSONObject obj=new org.json.JSONObject(raw);
+                if(obj.getInt("version")!=1||!"evidence".equals(obj.getString("kind"))||!"label_neighborhoods".equals(obj.getString("reason"))||obj.getJSONArray("conflicts").length()!=0)throw new org.json.JSONException("evidence");
+                org.json.JSONObject partial=obj.getJSONObject("partialFields"),fields=obj.getJSONObject("fields");
+                if(partial.length()!=GuidedUnitCollection.CORE.size())throw new org.json.JSONException("field count");
+                java.util.Map<String,String> values=new java.util.LinkedHashMap<>();
+                for(String key:GuidedUnitCollection.CORE){String v=partial.getString(key);if(!v.equals(fields.getString(key)))throw new org.json.JSONException("field disagreement");values.put(key,v);}
+                if(current.accept(path,values)){status.setText(current.summary());return;}
+            }catch(org.json.JSONException ignored){}
+            if(attempt<3)web.postDelayed(()->attemptCollectionCapture(current,ticket,gen,url,path,attempt+1),1000);
+            else{current.fail(path);status.setText(current.summary()+"\nRetry by reopening the detail.");}
+        });
+    }
+    @Override protected void onResume(){super.onResume();foreground=true;if(web!=null)scheduleCollectionCapture();}
+    @Override protected void onPause(){foreground=false;collectionGeneration++;super.onPause();}
     private void inspectPage() {
         if(!summonerPage()) { status.setText("Open a loaded My Summoner page first."); return; }
         final long ticket=navigation;
@@ -448,7 +571,7 @@ public final class MainActivity extends Activity {
     }
     private void finishCheck(String message){pendingTracker=null;pendingUploadAccount=null;checkingSheets=false;if(!destroyed)status.setText(message);}
     @Override protected void onDestroy() {
-        destroyed=true; pendingTracker=null; pendingUploadAccount=null; checkingSheets=false; previousDetailPath=null; navigation++;
+        discardCollection(); destroyed=true; pendingTracker=null; pendingUploadAccount=null; checkingSheets=false; previousDetailPath=null; navigation++;
         if (web != null) { web.stopLoading(); web.destroy(); }
         super.onDestroy();
     }

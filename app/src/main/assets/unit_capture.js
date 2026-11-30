@@ -1,4 +1,4 @@
-(function (previousDetailPath) {
+(function (previousDetailPath, collectPaths) {
   'use strict';
   // Owner-initiated, same-origin rendered DOM only. Never click, fetch, read storage,
   // access forms, cookies or hidden app state. No URLs or account identifiers returned.
@@ -101,7 +101,7 @@
   if(!headers.some(h=>h.toLowerCase()==='units')||lists.length!==1)return {version:1,kind:'unsupported',reason:'layout_mismatch'};
   const nodes=Array.from(lists[0].querySelectorAll('li,[role="listitem"]')).filter(visible);
   if(nodes.length<1||nodes.length>2500)return {version:1,kind:'unsupported',reason:'row_limit'};
-  const rows=[], targets=new Set();let linked=0, unlabeled=0, chars=0, previousDetailMatches=0;
+  const rows=[], targets=new Set(), paths=[];let linked=0, unlabeled=0, chars=0, previousDetailMatches=0;
   for(const el of nodes){
     if(el.querySelector('form,input,textarea,select,li,[role="listitem"]'))return {version:1,kind:'unsupported',reason:'unsafe_row'};
     const s=text(el); if(!safe(s))return {version:1,kind:'unsupported',reason:'unsafe_row'};
@@ -118,9 +118,15 @@
     if(candidates.size===1){
       linked++;const target=Array.from(candidates)[0];targets.add(target);
       if(typeof previousDetailPath==='string'&&new URL(target).pathname===previousDetailPath)previousDetailMatches++;
+      if(collectPaths===true){
+        const path=new URL(target).pathname;
+        if(/^\/my-summoner\/[A-Za-z0-9_./-]{1,512}$/.test(path)&&!path.split('/').some(x=>x==='.'||x==='..')&&!path.includes('//'))paths.push(path);
+      }
     }
   }
   const result={version:1,kind:'list',rows,linked,distinctTargets:targets.size,unlabeled};
   if(typeof previousDetailPath==='string')result.previousDetailMatches=previousDetailMatches;
+  // Opt-in native in-memory collection ONLY. Normal preview never returns paths.
+  if(collectPaths===true&&linked===rows.length&&targets.size===rows.length&&paths.length===rows.length&&new Set(paths).size===rows.length&&unlabeled===0)result.candidatePaths=paths;
   return result;
-})(null /* R11_PREVIOUS_DETAIL */)
+})(null /* R11_PREVIOUS_DETAIL */, false /* R14_COLLECT_PATHS */)

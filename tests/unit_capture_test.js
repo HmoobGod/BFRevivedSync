@@ -3,7 +3,7 @@ const script=fs.readFileSync('app/src/main/assets/unit_capture.js','utf8');
 let n=0;function check(f){f();n++;}
 function el(t,opts={}){return {innerText:t,getClientRects:()=>opts.hidden?[]:[{}],closest:()=>opts.form?{}:null,querySelector:s=>opts.unsafe?{}:null,querySelectorAll:s=>s==='a[href]'?(opts.links||[]):(opts.rows||[]),getAttribute:()=>opts.href};}
 const base='https://bfrevive.net', location={origin:base,pathname:'/my-summoner/',href:base+'/my-summoner/'};
-function run({loc=location,head=[],lists=[],blocks=[],anchors=[],previousDetailPath=null}={}){return vm.runInNewContext(script.replace('null /* R11_PREVIOUS_DETAIL */',JSON.stringify(previousDetailPath)),{location:loc,URL,document:{querySelectorAll:s=>s.startsWith('h1')?head:s.startsWith('ul')?lists:s==='a[href]'?anchors:blocks},getComputedStyle:()=>({visibility:'visible',display:'block'})});}
+function run({loc=location,head=[],lists=[],blocks=[],anchors=[],previousDetailPath=null,collectPaths=false}={}){return vm.runInNewContext(script.replace('null /* R11_PREVIOUS_DETAIL */',JSON.stringify(previousDetailPath)).replace('false /* R14_COLLECT_PATHS */',JSON.stringify(collectPaths)),{location:loc,URL,document:{querySelectorAll:s=>s.startsWith('h1')?head:s.startsWith('ul')?lists:s==='a[href]'?anchors:blocks},getComputedStyle:()=>({visibility:'visible',display:'block'})});}
 const row=(t,href)=>el(t,{links:href?[el('unit',{href})]:[]});
 const list=rows=>({head:[el('Units')],lists:[el('',{rows})]});
 check(()=>assert.equal(run({loc:{...location,origin:'https://other.test'}}),null));
@@ -87,4 +87,11 @@ check(()=>assert.equal(run(routeList).previousDetailMatches,undefined));
 check(()=>assert(!JSON.stringify(run({...routeList,previousDetailPath:'/my-summoner/detail-fixture-b'})).includes('detail-fixture')));
 check(()=>assert.equal(run({...list([row('Fixture','https://user:secret@bfrevive.net/my-summoner/detail-fixture-a')]),previousDetailPath:'/my-summoner/detail-fixture-a'}).previousDetailMatches,0));
 check(()=>assert.equal(run({...list([row('Fixture A','/my-summoner/detail-fixture-a'),row('Fixture B','/my-summoner/detail-fixture-a')]),previousDetailPath:'/my-summoner/detail-fixture-a'}).previousDetailMatches,2));
+check(()=>assert.equal(run(routeList).candidatePaths,undefined));
+check(()=>assert.equal(run({...routeList,collectPaths:true}).candidatePaths.length,2));
+check(()=>assert.equal(run({...routeList,collectPaths:true}).candidatePaths[0],'/my-summoner/detail-fixture-a'));
+check(()=>assert.equal(run({...list([row('Fixture','/my-summoner/a'),row('Fixture','/my-summoner/a')]),collectPaths:true}).candidatePaths,undefined));
+check(()=>assert.equal(run({...list([row('Fixture','/my-summoner/a?secret=1')]),collectPaths:true}).candidatePaths,undefined));
+check(()=>assert.equal(run({...list([row('Fixture','/my-summoner/%2Fsecret')]),collectPaths:true}).candidatePaths,undefined));
+check(()=>assert.equal(run({...list([row('','/my-summoner/a')]),collectPaths:true}).candidatePaths,undefined));
 console.log(`${n}/${n} unit capture checks PASS`);
