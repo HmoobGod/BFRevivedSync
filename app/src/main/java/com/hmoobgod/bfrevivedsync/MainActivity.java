@@ -278,7 +278,7 @@ public final class MainActivity extends Activity {
                 else if(i==1){
                     if(!categoriesLoaded){resumeCategories(false);return;}
                     StringBuilder summary=new StringBuilder("Saved provisional categories: ");
-                    for(ProvisionalCategorySnapshot c:categoryDrafts.values())summary.append("\n").append(c.category).append(": ").append(c.records).append(" rows");
+                    for(ProvisionalCategorySnapshot c:categoryDrafts.values())summary.append("\n").append(c.draftKey()).append(": ").append(c.records).append(" observed rows");
                     new AlertDialog.Builder(this).setTitle("Private category drafts").setMessage(summary.toString()+"\nAccount identity is unverified.").setPositiveButton("Close",null).show();
                 }else if(i==2)syncCategories();
                 else if(i==3)scanCollectionList(false,true);
@@ -307,7 +307,9 @@ public final class MainActivity extends Activity {
     }
     private void keepCategory(ProvisionalCategorySnapshot snapshot,long ticket,String url){
         if(!categoriesLoaded||categoryBusy||checkingSheets||STORE_WORK.get())return;
-        java.util.Map<String,ProvisionalCategorySnapshot> staged=new java.util.LinkedHashMap<>(categoryDrafts);staged.put(snapshot.category,snapshot);
+        java.util.Map<String,ProvisionalCategorySnapshot> staged=new java.util.LinkedHashMap<>(categoryDrafts);
+        if(snapshot.sameObservation(staged.get(snapshot.draftKey()))){status.setText("Identical tab observation already saved. Original timestamp retained.");return;}
+        staged.put(snapshot.draftKey(),snapshot);
         final byte[] data;try{data=CategoryDraftArchive.encode(staged.values());}catch(java.io.IOException|RuntimeException e){status.setText("Category draft exceeds storage limit. Previous drafts retained.");return;}
         categoryBusy=true;final long epoch=categoryEpoch;final ProvisionalCheckpointFile disk=new ProvisionalCheckpointFile(getApplicationContext(),true);
         CHECKPOINT_IO.execute(()->{
@@ -336,16 +338,17 @@ public final class MainActivity extends Activity {
             if(destroyed||!foreground||ticket!=navigation||gen!=collectionGeneration||!summonerPage()||!url.equals(web.getUrl()))return;
             try{
                 if(raw==null||raw.length()>1000000)throw new org.json.JSONException("size");
-                org.json.JSONObject o=new org.json.JSONObject(raw);if(o.getInt("version")!=1)throw new org.json.JSONException("version");
-                org.json.JSONArray rows=o.getJSONArray("rows");if(rows.length()<1||rows.length()>2500)throw new org.json.JSONException("rows");
+                org.json.JSONObject o=new org.json.JSONObject(raw);int v=o.getInt("version");if(v!=1&&v!=2)throw new org.json.JSONException("version");
+                String tab=v==2?o.getString("tab"):null;boolean empty=v==2&&o.getBoolean("noVisibleRows");
+                org.json.JSONArray rows=o.getJSONArray("rows");if(rows.length()>2500||empty!=(rows.length()==0))throw new org.json.JSONException("rows");
                 java.util.List<java.util.Map<String,String>> data=new java.util.ArrayList<>();
                 for(int i=0;i<rows.length();i++){
                     org.json.JSONObject row=rows.getJSONObject(i);if(row.length()>12)throw new org.json.JSONException("row size");
                     java.util.Map<String,String> fields=new java.util.LinkedHashMap<>();java.util.Iterator<String> keys=row.keys();
                     while(keys.hasNext()){String key=keys.next();Object value=row.get(key);if(!(value instanceof String))throw new org.json.JSONException("field");fields.put(key,(String)value);}data.add(fields);
                 }
-                final ProvisionalCategorySnapshot snap=ProvisionalCategorySnapshot.create(o.getString("category"),System.currentTimeMillis(),data);
-                StringBuilder preview=new StringBuilder("Provisional "+snap.category+" observations: "+snap.records+"\nNot verified inventory totals or account identity.\n");
+                final ProvisionalCategorySnapshot snap=ProvisionalCategorySnapshot.createTab(o.getString("category"),tab,empty,System.currentTimeMillis(),data);
+                StringBuilder preview=new StringBuilder("Provisional "+snap.draftKey()+" observations: "+snap.records+"\nNot verified inventory totals or account identity.\n"+(snap.noVisibleRows?"No visible rows in selected tab; earlier observations are retained.\n":""));
                 for(java.util.List<String> row:snap.rows())if(!row.get(7).isEmpty())preview.append(row.get(5)).append(" ").append(row.get(7)).append(": ").append(row.get(8)).append("\n");
                 android.widget.ScrollView scroll=new android.widget.ScrollView(this);TextView view=new TextView(this);view.setText(preview.toString());scroll.addView(view);
                 new AlertDialog.Builder(this).setTitle("Review captured category").setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Keep draft",(d,w)->{
@@ -364,7 +367,7 @@ public final class MainActivity extends Activity {
         final java.util.List<ProvisionalCategorySnapshot> drafts=new java.util.ArrayList<>(categoryDrafts.values());
         final long ticket=navigation;
         StringBuilder description=new StringBuilder("Confirm these observations are from the same intended account. Account identity is not verified. Each category is a partial snapshot.\n");
-        for(ProvisionalCategorySnapshot s:drafts)description.append(s.category).append(": ").append(s.records).append(" observed rows\n");
+        for(ProvisionalCategorySnapshot s:drafts)description.append(s.draftKey()).append(": ").append(s.records).append(" observed rows\n");
         description.append("\nOnly BF Sync Observations v1 in the approved tracker receives appended provisional rows. No game changes or manual tab edits.");
         new AlertDialog.Builder(this).setTitle("Sync captured categories?").setMessage(description.toString()).setNegativeButton("Cancel",null)
             
@@ -390,7 +393,7 @@ public final class MainActivity extends Activity {
         final java.util.List<ProvisionalCategorySnapshot> drafts=new java.util.ArrayList<>(categoryDrafts.values());
         final long epoch=categoryEpoch;
         StringBuilder message=new StringBuilder("Captured observations only. Not live collection or complete inventory. Confirm same intended account.\n\nUNITS: "+(units==null?"NOT CAPTURED IN THIS BATCH (resume unit collection to include)":units.details+" details"));
-        for(String name:new String[]{"SPHERES","ITEMS","SQUADS","ACCOUNT"}){ProvisionalCategorySnapshot s=categoryDrafts.get(name);message.append("\n").append(name).append(": ").append(s==null?"NOT CAPTURED":s.records+" rows");}
+        for(String name:new String[]{"SPHERES","ITEMS","SQUADS","ACCOUNT"}){boolean any=false;for(ProvisionalCategorySnapshot s:drafts)if(name.equals(s.category)){any=true;message.append("\n").append(s.draftKey()).append(": ").append(s.records).append(" observed rows");}if(!any)message.append("\n").append(name).append(": NOT CAPTURED");}
         message.append("\n\nOnly BF Sync Observations v1 in the approved tracker receives provisional append-only rows. No verified account or copy identity.");
         new AlertDialog.Builder(this).setTitle("Sync All captured?").setMessage(message.toString()).setNegativeButton("Cancel",null).setPositiveButton("Sync available",(d,w)->{
             if(destroyed||checkingSheets||STORE_WORK.get()||categoryBusy||epoch!=categoryEpoch||ticket!=navigation||gen!=collectionGeneration||!summonerPage()||!url.equals(web.getUrl())||!drafts.equals(new java.util.ArrayList<>(categoryDrafts.values()))||!target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker","")))return;

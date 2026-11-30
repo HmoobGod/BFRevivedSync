@@ -61,18 +61,23 @@ public final class SyncCoordinator {
     public synchronized Map<String,String> publishProvisionalCategories(List<ProvisionalCategorySnapshot> snapshots){
         if(writer==null)throw new IllegalStateException("Authorized writer required");
         Map<String,String> result=new LinkedHashMap<>();
-        for(ProvisionalCategorySnapshot s:snapshots){if(result.containsKey(s.category))throw new IllegalArgumentException("duplicate category");result.put(s.category,"NOT_ATTEMPTED");}
-        for(ProvisionalCategorySnapshot s:snapshots){try{result.put(s.category,writer.publishProvisionalCategory(s).name());}catch(IOException|RuntimeException e){result.put(s.category,"FAILED");}}
+        for(ProvisionalCategorySnapshot s:snapshots){if(s==null||result.containsKey(s.draftKey()))throw new IllegalArgumentException("duplicate draft");result.put(s.draftKey(),"NOT_ATTEMPTED");}
+        for(ProvisionalCategorySnapshot s:snapshots){try{result.put(s.draftKey(),writer.publishProvisionalCategory(s).name());}catch(IOException|RuntimeException e){result.put(s.draftKey(),"FAILED");}}
         return Collections.unmodifiableMap(result);
     }
     /** All captured categories, not a live fetch. Missing categories stay NOT_CAPTURED. */
     public synchronized Map<String,String> publishCaptured(ProvisionalUnitSnapshot units,List<ProvisionalCategorySnapshot> categories){
         if(writer==null)throw new IllegalStateException("Authorized writer required");
         Objects.requireNonNull(categories);Set<String> seen=new HashSet<>();
-        for(ProvisionalCategorySnapshot s:categories)if(s==null||!seen.add(s.category))throw new IllegalArgumentException("duplicate or null category");
+        for(ProvisionalCategorySnapshot s:categories)if(s==null||!seen.add(s.draftKey()))throw new IllegalArgumentException("duplicate or null category");
         Map<String,String> result=new LinkedHashMap<>();for(Category c:Category.values())result.put(c.name(),"NOT_CAPTURED");
         if(units!=null){try{result.put("UNITS",writer.publishProvisional(units).name());}catch(IOException|RuntimeException e){result.put("UNITS","FAILED");}}
-        result.putAll(publishProvisionalCategories(categories));return Collections.unmodifiableMap(result);
+        Map<String,String> outcomes=publishProvisionalCategories(categories);
+        for(ProvisionalCategorySnapshot s:categories){String outcome=outcomes.get(s.draftKey()),prior=result.get(s.category);
+            if("NOT_CAPTURED".equals(prior))result.put(s.category,outcome);
+            else if(!prior.equals(outcome))result.put(s.category,"MIXED_RESULTS");
+            if(s.tab!=null)result.put(s.draftKey(),outcome);
+        }return Collections.unmodifiableMap(result);
     }
     /** Future verified source entry point. A failed capture never publishes old data as fresh.
      * Save each category atomically before any remote operation; retry via uploadSaved. */
