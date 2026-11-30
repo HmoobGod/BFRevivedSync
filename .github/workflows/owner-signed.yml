@@ -1,0 +1,56 @@
+name: Owner signed Android build
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: owner-signing
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check recovered baseline
+        run: |
+          echo 'e56e8d285061dccb0a5c788e6ffb4c2d65859ef5422321f8c87e148d25816b5f  vendor/bf-revived-sync-r01-addon.zip' | sha256sum -c -
+      - name: Run baseline and integration regressions
+        shell: bash
+        run: |
+          unzip -q vendor/bf-revived-sync-r01-addon.zip -d /tmp/r01
+          (cd /tmp/r01/bf-sync-r01 && bash run-tests.sh)
+          out=$(mktemp -d)
+          javac --release 8 -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java app/src/main/java/com/hmoobgod/bfrevivedsync/{PageBatch,EvidenceStore,HistoryBackend,SheetsSnapshot,SheetsWriter,TrackerTarget}.java tests/com/hmoobgod/bfrevivedsync/{PageBatchTest,EvidenceStoreTest,HistorySheetsTest,SheetsWriterTest}.java tests/TrackerTargetTest.java
+          for c in PageBatchTest EvidenceStoreTest HistorySheetsTest SheetsWriterTest TrackerTargetTest; do java -cp "$out" com.hmoobgod.bfrevivedsync.$c; done
+          node tests/page_probe_test.js
+      - name: Use hosted SDK
+        shell: bash
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-34/android.jar" || ! -x "$ANDROID_HOME/build-tools/34.0.0/apksigner" || ! -x "$ANDROID_HOME/build-tools/34.0.0/zipalign" ]]; then
+            manager=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+            test -x "$manager"
+            "$manager" 'platforms;android-34' 'build-tools;34.0.0'
+          fi
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - run: gradle --no-daemon :app:assembleRelease
+      - name: Sign using owner key and verify pinned certificate
+        env:
+          BF_SIGNING_KEY_B64: ${{ secrets.BF_SIGNING_KEY_B64 }}
+          BF_SIGNING_STORE_PASSWORD: ${{ secrets.BF_SIGNING_STORE_PASSWORD }}
+          BF_SIGNING_KEY_PASSWORD: ${{ secrets.BF_SIGNING_KEY_PASSWORD }}
+          BF_SIGNING_ALIAS: ${{ secrets.BF_SIGNING_ALIAS }}
+          BF_SIGNING_CERT_SHA256: ${{ vars.BF_SIGNING_CERT_SHA256 }}
+        run: bash scripts/sign-release.sh app/build/outputs/apk/release/app-release-unsigned.apk signed/BF-Revived-Sync.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bf-sync-owner-signed
+          path: signed/BF-Revived-Sync.apk
+          if-no-files-found: error

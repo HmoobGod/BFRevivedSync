@@ -152,13 +152,13 @@ public final class MainActivity extends Activity {
                 StringBuilder summary=new StringBuilder("Visible page structure (not inventory counts):");
                 for(String key:new String[]{"tables","rows","lists","listItems","tabs"}) {
                     int v=result.getInt(key);if(v<0||v>10000)throw new org.json.JSONException("count");
-                    summary.append("\\n").append(key).append(": ").append(v);
+                    summary.append("\n").append(key).append(": ").append(v);
                 }
                 java.util.Set<String> allowed=new java.util.HashSet<>(java.util.Arrays.asList("units","spheres","items","squads","account","inventory","name","id","unit id","copy id","instance id","type","level","rarity","element","quantity","count","equipped","leader","member","bb","sbb","sp","imps","elgif","lock","next","previous"));
                 org.json.JSONArray labels=result.getJSONArray("labels");if(labels.length()>allowed.size())throw new org.json.JSONException("labels");
                 java.util.Set<String> found=new java.util.TreeSet<>();
                 for(int i=0;i<labels.length();i++){String label=labels.getString(i);if(allowed.contains(label))found.add(label);}
-                summary.append("\\nLabels: ").append(found.toString());
+                summary.append("\nLabels: ").append(found.toString());
                 String message=summary.toString();
                 new AlertDialog.Builder(this).setTitle("Page inspection").setMessage(message)
                     .setPositiveButton("Close",null).setNeutralButton("Copy summary",(d,w)->{
