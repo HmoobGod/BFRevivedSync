@@ -8,7 +8,8 @@
  const forbidden='[hidden],[aria-hidden="true"],form,input,textarea,select,script,style,template,[contenteditable="true"]';
  const visible=e=>e&&e.getClientRects().length>0&&getComputedStyle(e).visibility==='visible'&&getComputedStyle(e).display!=='none'&&!e.closest(forbidden);
  const norm=s=>s.replace(/\s+/g,' ').trim();
- const safe=s=>s.length>0&&s.length<=256&&!/(?:https?:|www\.|\/my-summoner|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b(?:password|access token|refresh token|session token|authorization code|api key|cookie)\b|[\x00-\x1f\x7f])/i.test(s);
+ const unsafeText=s=>/(?:https?:|www\.|\/my-summoner|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b(?:password|access token|refresh token|session token|authorization code|api key|cookie)\b|[\x00-\x1f\x7f])/i.test(s);
+ const safe=s=>s.length>0&&s.length<=256&&!unsafeText(s);
  // Use innerText for ordinary visible rows. For mixed visibility, read only
  // eligible visible descendant text; a hidden child never invalidates its list.
  function read(e){
@@ -48,10 +49,37 @@
    }
    return ids.size===1?[...ids][0]:ids.size>1?false:null;
  }
+ // R32: long squad cards are not item tiles. Admit only individually bounded,
+ // explicitly labeled fields from the already rendered row; never read link targets.
+ function squadCard(e,s,controls){
+   if(s.length>8192)return {reason:'oversized'};
+   if(unsafeText(s))return {reason:'unsafe'};
+   const parts=query(e,'h1,h2,h3,h4,h5,h6,[role="heading"],strong,b,span,p,dt,dd,div',1024);
+   if(!parts)return {reason:'oversized'};
+   const fields=new Map(),headings=new Set();
+   const put=(k,v)=>{if(!safe(v))return false;if(!fields.has(k))fields.set(k,new Set());fields.get(k).add(v);return true;};
+   for(const node of [...parts,...controls]){
+     const t=read(node);if(!safe(t))continue;
+     // Exact standalone labels only; joined composite text cannot be split into guessed fields.
+     const m=t.match(/^(squad name|squad|leader|cost|members)\s*:\s*(.+)$/i);
+     if(m){const key=/^squad/i.test(m[1])?'name':m[1].toLowerCase(),v=m[2];
+       if(/\b(?:squad name|squad|leader|cost|members)\s*:/i.test(v))continue;
+       if(key==='cost'?!numeric(v):!nameLike(v))continue;
+       put(key,v);continue;
+     }
+     if(/^squad\s+#?[0-9]{1,4}$/i.test(t)){put('name',t);continue;}
+     if((/^H[1-6]$/.test(node.tagName)||node.getAttribute('role')==='heading')&&nameLike(t))headings.add(t);
+   }
+   if([...fields.values()].some(v=>v.size!==1))return {reason:'conflicting'};
+   if(fields.has('name')){const row={};for(const [k,v] of fields)row[k]=[...v][0];return {row};}
+   // A unique heading is only a rendered label, not a verified squad name or member assignment.
+   if(headings.size===1)return {row:{rendered_entry_label:[...headings][0]}};
+   return {reason:headings.size>1?'conflicting':'oversized'};
+ }
  function tile(e){
    const s=read(e),graphics=query(e,'img,svg,[role="img"]',128),controls=query(e,'a,button,[role="button"]',128);
    if(!graphics||!controls)return {reason:'oversized'};
-   const labels=new Set();let unsafeLabel=false;const catalogId=catalogLink(controls);
+   const labels=new Set();let unsafeLabel=false;const catalogId=categories.some(c=>c==='ITEMS'||c==='SPHERES')?catalogLink(controls):null;
    for(const node of [e,...graphics,...controls]){
      const attrs=graphics.includes(node)?['alt','aria-label','title']:['aria-label','title'];
      for(const k of attrs){const raw=node.getAttribute(k);if(!raw)continue;const v=norm(raw);if(!v)continue;if(!safe(v)){unsafeLabel=true;continue;}if(nameLike(v))labels.add(v);}
@@ -59,6 +87,10 @@
    // Accessible link text is a candidate label, never its private URL.
    for(const node of controls){const label=read(node);if(node.tagName==='A')d.detailLinks++;if(nameLike(label)&&!/^quantity\s*:/i.test(label))labels.add(label);}
    if(catalogId===false)return {reason:'conflicting'};
+   if(s.length>256&&categories.length===1&&categories[0]==='SQUADS'){
+     if(unsafeLabel)return {reason:'unsafe'};
+     return squadCard(e,s,controls);
+   }
    if(s.length>256)return {reason:'oversized'};
    if(s&&!safe(s))return {reason:'unsafe'};
    if(unsafeLabel)return {reason:'unsafe'};
