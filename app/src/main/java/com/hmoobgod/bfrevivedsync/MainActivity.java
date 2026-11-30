@@ -56,6 +56,9 @@ public final class MainActivity extends Activity {
         add(tools, "Inspect page", this::inspectPage);
         add(tools, "Check Sheets", this::chooseTracker);
         add(tools, "Upload saved", this::chooseSavedAccount);
+        LinearLayout captureBar = new LinearLayout(this);
+        root.addView(captureBar);
+        add(captureBar, "Capture units", this::captureUnits);
         web = new WebView(this);
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
@@ -170,6 +173,75 @@ public final class MainActivity extends Activity {
                     }).show();
             }catch(org.json.JSONException e){status.setText("No supported page structure result. No account data captured.");}
         });
+    }
+    /** Provisional visible-data capture. Never a verified inventory journal or upload. */
+    private void captureUnits() {
+        if(checkingSheets||STORE_WORK.get()||!summonerPage()){status.setText("Open your loaded Units page or a unit detail first.");return;}
+        final long ticket=navigation;
+        final String url=web.getUrl();
+        new AlertDialog.Builder(this).setTitle("Preview visible unit data?")
+            .setMessage("Reads the current rendered unit list or detail fields locally. No game changes, account credentials, or Google Sheets writes. Copy identities are not yet verified.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Capture",(d,w)->{
+                if(destroyed||ticket!=navigation||!summonerPage()||!url.equals(web.getUrl()))return;
+                final String script;
+                try(java.io.InputStream in=getAssets().open("unit_capture.js");java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
+                    byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){if(out.size()+n>32768)throw new java.io.IOException("asset limit");out.write(b,0,n);}
+                    script=new String(out.toByteArray(),java.nio.charset.StandardCharsets.UTF_8);
+                }catch(java.io.IOException e){status.setText("Unit capture unavailable.");return;}
+                web.evaluateJavascript(script,raw->{
+                    if(destroyed||ticket!=navigation||!summonerPage()||!url.equals(web.getUrl()))return;
+                    try{
+                        if(raw==null||raw.length()>1600000)throw new org.json.JSONException("capture size");
+                        org.json.JSONObject result=new org.json.JSONObject(raw);
+                        if(result.getInt("version")!=1)throw new org.json.JSONException("version");
+                        String kind=result.getString("kind");
+                        String summary;
+                        StringBuilder preview=new StringBuilder();
+                        if("list".equals(kind)){
+                            org.json.JSONArray rows=result.getJSONArray("rows");
+                            int linked=result.getInt("linked"),distinct=result.getInt("distinctTargets"),unlabeled=result.getInt("unlabeled"),n=rows.length();
+                            if(n<1||n>2500||linked<0||linked>n||distinct<0||distinct>linked||unlabeled<0||unlabeled>n)throw new org.json.JSONException("counts");
+                            int blank=0,total=0;
+                            for(int i=0;i<n;i++){
+                                String value=rows.getString(i);
+                                total+=value.length();
+                                if(value.length()>512||total>250000)throw new org.json.JSONException("row size");
+                                if(value.isEmpty())blank++;
+                                preview.append(i+1).append(". ").append(value.isEmpty()?"[no visible text]":value).append("\n");
+                            }
+                            if(blank!=unlabeled)throw new org.json.JSONException("blank count");
+                            summary="Unit list capture preview\nRendered entries: "+n+"\nEntries with text: "+(n-unlabeled)+"\nEntries with one candidate detail link: "+linked+"\nDistinct candidate links: "+distinct+"\nCoverage and stable copy identities: unverified";
+                        }else if("detail".equals(kind)){
+                            org.json.JSONObject fields=result.getJSONObject("fields");
+                            String[] allowed={"level","type","rarity","hp","hp_imps","atk","atk_imps","def","def_imps","rec","rec_imps","cost","sp_spent","sp_capacity","bb_level","sbb_level"};
+                            java.util.List<String> found=new java.util.ArrayList<>();
+                            for(String key:allowed)if(fields.has(key)){
+                                String value=fields.getString(key);
+                                if(value.isEmpty()||value.length()>64)throw new org.json.JSONException("field size");
+                                found.add(key);preview.append(key).append(": ").append(value).append("\n");
+                            }
+                            if(found.size()!=fields.length()||found.size()<12)throw new org.json.JSONException("field shape");
+                            summary="Unit detail capture preview\nFields captured: "+found.size()+"\nField labels: "+found+"\nCopy identity: unverified";
+                        }else if("unsupported".equals(kind)){
+                            String reason=result.optString("reason","");
+                            java.util.List<String> allowed=java.util.Arrays.asList("layout_limit","ambiguous_detail","layout_mismatch","row_limit","unsafe_row","text_limit");
+                            showCapturePreview("No supported unit capture. Reason: "+(allowed.contains(reason)?reason:"unknown"),"No data saved or sent.");return;
+                        }else throw new org.json.JSONException("kind");
+                        showCapturePreview(summary,preview.toString());
+                    }catch(org.json.JSONException e){showCapturePreview("Unit capture unavailable: invalid or unsupported rendered result.","No data saved or sent.");}
+                });
+            }).show();
+    }
+    private void showCapturePreview(String summary,String values){
+        status.setText("Provisional unit preview only; no inventory saved or uploaded.");
+        android.widget.ScrollView scroll=new android.widget.ScrollView(this);
+        TextView display=new TextView(this);display.setPadding(24,12,24,12);
+        display.setText(summary+"\n\n"+values);scroll.addView(display);
+        new AlertDialog.Builder(this).setTitle("Unit capture preview").setView(scroll)
+            .setPositiveButton("Close",null).setNeutralButton("Copy summary",(d,w)->{
+                android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                if(cm!=null)cm.setPrimaryClip(android.content.ClipData.newPlainText("BF capture summary",summary));
+            }).show();
     }
     private void chooseTracker() {
         if(checkingSheets||STORE_WORK.get())return;

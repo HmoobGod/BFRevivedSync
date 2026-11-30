@@ -1,0 +1,41 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const script=fs.readFileSync('app/src/main/assets/unit_capture.js','utf8');
+let n=0;function check(f){f();n++;}
+function el(t,opts={}){return {innerText:t,getClientRects:()=>opts.hidden?[]:[{}],closest:()=>opts.form?{}:null,querySelector:s=>opts.unsafe?{}:null,querySelectorAll:s=>s==='a[href]'?(opts.links||[]):(opts.rows||[]),getAttribute:()=>opts.href};}
+const base='https://bfrevive.net', location={origin:base,pathname:'/my-summoner/',href:base+'/my-summoner/'};
+function run({loc=location,head=[],lists=[],blocks=[]}={}){return vm.runInNewContext(script,{location:loc,URL,document:{querySelectorAll:s=>s.startsWith('h1')?head:s.startsWith('ul')?lists:blocks},getComputedStyle:()=>({visibility:'visible',display:'block'})});}
+const row=(t,href)=>el(t,{links:href?[el('unit',{href})]:[]});
+const list=rows=>({head:[el('Units')],lists:[el('',{rows})]});
+check(()=>assert.equal(run({loc:{...location,origin:'https://other.test'}}),null));
+check(()=>assert.equal(run({loc:{...location,pathname:'/other'}}),null));
+check(()=>assert.equal(run().kind,'unsupported'));
+check(()=>assert.equal(run({head:[el('Units')],lists:[el(''),el('')]}).kind,'unsupported'));
+let data=run(list([row('Fixture A','/my-summoner/detail-fixture-a'),row('Fixture A','/my-summoner/detail-fixture-b'),row('Fixture B','/my-summoner/detail-fixture-b')]));
+check(()=>assert.equal(data.kind,'list'));
+check(()=>assert.equal(data.rows.length,3));
+check(()=>assert.equal(data.linked,3));
+check(()=>assert.equal(data.distinctTargets,2));
+check(()=>assert(!JSON.stringify(data).includes('detail-fixture')));
+check(()=>assert.equal(run(list([row('Fixture','https://other.test/private')])).linked,0));
+check(()=>assert.equal(run(list([row('Fixture','/my-summoner/detail?token=secret')])).linked,0));
+check(()=>assert.equal(run(list([el('',{hidden:true}),row('Fixture')])).rows.length,1));
+check(()=>assert.equal(run(list([el('')])).unlabeled,1));
+check(()=>assert.equal(run(list([row('password secret')])).kind,'unsupported'));
+check(()=>assert.equal(run(list([row('test@example.test')])).kind,'unsupported'));
+check(()=>assert.equal(run(list([el('Fixture',{unsafe:true})])).kind,'unsupported'));
+check(()=>assert.equal(run(list(Array.from({length:1500},(_,i)=>row('Fixture '+i)))).rows.length,1500));
+check(()=>assert.equal(run(list(Array.from({length:2501},()=>row('Fixture')))).kind,'unsupported'));
+const panel='Lv. MAX Anima · Omni · Global · Female HP 999 +100 imp ATK 200 +20 imp DEF 300 +30 imp REC 400 +40 imp COST 60 SP 10/100 BB Lv. 10 SBB Lv. 10';
+const detail=run({blocks:[el(panel),el(panel+' Box stats: fixture only')]});
+check(()=>assert.equal(detail.kind,'detail'));
+check(()=>assert.equal(detail.fields.level,'MAX'));
+check(()=>assert.equal(detail.fields.type,'Anima'));
+check(()=>assert.equal(detail.fields.hp_imps,'100'));
+check(()=>assert.equal(detail.fields.sp_capacity,'100'));
+check(()=>assert.equal(detail.fields.sbb_level,'10'));
+check(()=>assert.equal(run({blocks:[el(panel),el(panel.replace('999','888'))]}).reason,'ambiguous_detail'));
+check(()=>assert.equal(run({blocks:[el(panel,{hidden:true})]}).kind,'unsupported'));
+check(()=>assert.equal(run({blocks:[el('HP 999 ATK 200 DEF 300 REC 400')]}).kind,'unsupported'));
+check(()=>assert.equal(run({blocks:[el(panel.replace(' +100 imp',''))]}).fields.hp_imps,undefined));
+check(()=>assert(!JSON.stringify(detail).includes('Box stats')));
+console.log(`${n}/${n} unit capture checks PASS`);
