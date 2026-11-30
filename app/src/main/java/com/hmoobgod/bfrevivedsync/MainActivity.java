@@ -37,6 +37,7 @@ public final class MainActivity extends Activity {
     // Ephemeral candidate continuity only; never logged, persisted or exported.
     private String previousDetailPath;
     private String pendingUploadAccount;
+    private ProvisionalUnitSnapshot pendingProvisional;
     private static final java.util.concurrent.atomic.AtomicBoolean STORE_WORK=new java.util.concurrent.atomic.AtomicBoolean();
     private static final int AUTH_REQUEST=604;
     private static final String DRIVE_FILE="https://www.googleapis.com/auth/drive.file";
@@ -71,6 +72,8 @@ public final class MainActivity extends Activity {
         add(captureBar, "Capture units", this::captureUnits);
         add(captureBar, "Collection", this::collectionMenu);
         add(captureBar, "Updates", this::checkUpdates);
+        LinearLayout syncBar=new LinearLayout(this);root.addView(syncBar);
+        add(syncBar,"Sync captured units",()->scanCollectionList(false,true));
         web = new WebView(this);
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
@@ -141,7 +144,7 @@ public final class MainActivity extends Activity {
         }
     }
     private void confirmClear() {
-        if (clearing) return;
+        if (clearing||checkingSheets||STORE_WORK.get()) return;
         new AlertDialog.Builder(this).setTitle("Clear app session?")
             .setMessage("Removes this app's local website cookies, storage and saved provisional collection; does not log out your browser or game.")
             .setNegativeButton("Cancel", null)
@@ -216,11 +219,13 @@ public final class MainActivity extends Activity {
                 else confirmDeleteCheckpoint();
             }).setNegativeButton("Close",null).show();
     }
-    private void scanCollectionList(){scanCollectionList(false);}
-    private void scanCollectionList(boolean openNext){
+    private void scanCollectionList(){scanCollectionList(false,false);}
+    private void scanCollectionList(boolean openNext){scanCollectionList(openNext,false);}
+    private void scanCollectionList(boolean openNext,boolean upload){
         if(destroyed||!foreground||!summonerPage()||checkingSheets||STORE_WORK.get()||checkpointBusy)return;
         final String url=web.getUrl(),path=collectionPath(url);
         final GuidedUnitCollection current=collection;
+        if(upload&&(current==null||current.captured()==0)){status.setText("Start or resume Collection and capture at least one unit first.");return;}
         if(path==null||current!=null&&(!current.active()||!current.isList(path))){status.setText("Return to the original Units list or start a new collection.");return;}
         final long ticket=navigation,gen=++collectionGeneration;
         final String script;
@@ -240,6 +245,7 @@ public final class MainActivity extends Activity {
                 if(current==null){restoreOrStart(new GuidedUnitCollection(path,paths,labels),ticket,gen,url);return;}
                 else current.compare(path,paths,labels);
                 status.setText(collectionStatus(collection));
+                if(upload&&current!=null&&current.active()){confirmProvisionalUpload(current,ticket,gen,url);return;}
                 if(openNext&&current!=null&&current.active()){
                     String next=current.nextPath();
                     if(next==null)status.setText("All visible candidate details collected. Coverage and identities remain provisional.");
@@ -250,6 +256,21 @@ public final class MainActivity extends Activity {
                 status.setText("No supported unique route manifest. Collection stopped; no inventory saved.");
             }
         });
+    }
+    /** Owner reviews an immutable, freshly rechecked subset before any Sheets write. */
+    private void confirmProvisionalUpload(GuidedUnitCollection current,long ticket,long gen,String url){
+        final String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
+        if(target.isEmpty()){status.setText("Use Check Sheets to authorize and verify your designated tracker first.");return;}
+        if(checkpointError||savedCount!=current.captured()){status.setText("Wait until all captured details are saved privately, or retry the checkpoint save.");saveCheckpoint(current);return;}
+        final ProvisionalUnitSnapshot snapshot;
+        try{snapshot=current.provisionalSnapshot();}
+        catch(java.io.IOException|RuntimeException e){status.setText("No matching captured subset available; nothing sent.");return;}
+        new AlertDialog.Builder(this).setTitle("Sync captured units as provisional?")
+            .setMessage(snapshot.details+" captured details; "+snapshot.labels+" rendered entry labels.\n\nDesignated tracker ID: "+target+"\nOnly BF Sync Observations v1 receives append-only PROVISIONAL rows. Account, copy identity and full inventory coverage are unverified. Original observation times are retained. No changes to game or manual tracker tabs.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Sync captured",(d,w)->{
+                if(destroyed||checkingSheets||STORE_WORK.get()||collection!=current||!current.active()||ticket!=navigation||gen!=collectionGeneration||!summonerPage()||!url.equals(web.getUrl())||!target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))){status.setText("Collection or tracker changed. Retry sync.");return;}
+                pendingTracker=target;pendingUploadAccount=null;pendingProvisional=snapshot;startSheetsAuth();
+            }).show();
     }
     private void restoreOrStart(GuidedUnitCollection fresh,long ticket,long gen,String url){
         checkpointBusy=true;final long action=++checkpointAction;
@@ -586,7 +607,7 @@ public final class MainActivity extends Activity {
     }
     private void chooseTracker() {
         if(checkingSheets||STORE_WORK.get())return;
-        pendingUploadAccount=null;
+        pendingUploadAccount=null;pendingProvisional=null;
         android.widget.EditText input=new android.widget.EditText(this);
         input.setSingleLine(true);input.setHint("Designated Google Sheets URL or ID");
         input.setText(getPreferences(MODE_PRIVATE).getString("tracker",""));
@@ -630,7 +651,7 @@ public final class MainActivity extends Activity {
             .setMessage("Account "+account.fingerprint.substring(0,16)+"\n"+account.snapshots+" locally saved snapshots. No new game data will be captured.\n\nDesignated tracker ID: "+target+"\nOnly the BF Sync Observations v1 tab is writable. Existing manual tabs are not touched.")
             .setNegativeButton("Cancel",null).setPositiveButton("Authorize upload",(d,w)->{
                 if(checkingSheets||STORE_WORK.get()||!target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))){status.setText("Tracker or operation changed; retry.");return;}
-                pendingTracker=target;pendingUploadAccount=account.key;startSheetsAuth();
+                pendingTracker=target;pendingUploadAccount=account.key;pendingProvisional=null;startSheetsAuth();
             }).show();
     }
     private void startSheetsAuth() {
@@ -640,7 +661,7 @@ public final class MainActivity extends Activity {
             com.google.android.gms.auth.api.identity.AuthorizationRequest.builder()
             .setRequestedScopes(java.util.Collections.singletonList(new com.google.android.gms.common.api.Scope(DRIVE_FILE)))
             .setOptOutIncludingGrantedScopes(true);
-        if(pendingUploadAccount==null){
+        if(pendingUploadAccount==null&&pendingProvisional==null){
             builder.setPrompt(com.google.android.gms.auth.api.identity.AuthorizationRequest.Prompt.CONSENT)
                 .addResourceParameter(com.google.android.gms.auth.api.identity.AuthorizationRequest.ResourceParameter.PICKER_OAUTH_TRIGGER,"true")
                 .addResourceParameter(com.google.android.gms.auth.api.identity.AuthorizationRequest.ResourceParameter.PICKER_MIMETYPES,"application/vnd.google-apps.spreadsheet")
@@ -668,18 +689,25 @@ public final class MainActivity extends Activity {
         String token=result.getAccessToken();
         android.os.Bundle params=result.getTokenResponseParams();
         String picked=params==null?null:params.getString("picked_file_ids");
-        if(token==null||token.isEmpty()||!TrackerGrant.allowed(pendingTracker,result.getGrantedScopes(),picked,pendingUploadAccount==null)){finishCheck("The designated file and exact drive.file scope were not confirmed. Nothing sent. Retry Check Sheets and select the specified tracker.");return;}
+        if(token==null||token.isEmpty()||!TrackerGrant.allowed(pendingTracker,result.getGrantedScopes(),picked,pendingUploadAccount==null&&pendingProvisional==null)){finishCheck("The designated file and exact drive.file scope were not confirmed. Nothing sent. Retry Check Sheets and select the specified tracker.");return;}
         final String target=pendingTracker;
         final String uploadAccount=pendingUploadAccount;
+        final ProvisionalUnitSnapshot provisional=pendingProvisional;
+        if((provisional!=null||uploadAccount!=null)&&!target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))){finishCheck("Approved tracker changed. Nothing sent.");return;}
+        if(provisional!=null&&uploadAccount!=null){finishCheck("Conflicting upload mode. Nothing sent.");return;}
         if(!STORE_WORK.compareAndSet(false,true)){finishCheck("Another operation is in progress.");return;}
-        status.setText(uploadAccount==null?"Checking sync tab header...":"Verifying destination and uploading saved snapshots...");
+        status.setText(provisional!=null?"Verifying destination and uploading provisional details...":uploadAccount==null?"Checking sync tab header...":"Verifying destination and uploading saved snapshots...");
         new Thread(()->{
             String message;
             boolean verified=false;
             try{
                 GoogleSheetsTransport transport=new GoogleSheetsTransport(target,()->token);
                 if(!SheetsSnapshot.HEADER.equals(transport.readHeader()))message="Sync tab header mismatch. Nothing sent.";
-                else if(uploadAccount==null){verified=true;message="Tracker sync header verified. Live capture is awaiting verification.";}
+                else if(provisional!=null){
+                    SheetsWriter.Outcome outcome=new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),new SheetsWriter(transport)).publishProvisionalUnits(provisional);
+                    message="Provisional subset confirmed by readback. Details: "+provisional.details+"; "+(outcome==SheetsWriter.Outcome.WRITTEN?"new snapshot written":"identical snapshot already present")+". Account and copy identity remain unverified.";
+                }
+                else if(uploadAccount==null){verified=true;message="Tracker sync header verified. Use Sync captured units for provisional collection uploads.";}
                 else{
                     SyncCoordinator.Report report=new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),new SheetsWriter(transport)).uploadSaved(uploadAccount);
                     StringBuilder detail=new StringBuilder("Saved history only. Confirmed snapshots: ").append(report.confirmedSnapshots()).append("\nCategories with failures: ").append(report.failures());
@@ -698,13 +726,13 @@ public final class MainActivity extends Activity {
                 if(destroyed)return;
                 if(connected)getPreferences(MODE_PRIVATE).edit().putString("approved_tracker",target).apply();
                 finishCheck(shown);
-                if(uploadAccount!=null)new AlertDialog.Builder(this).setTitle("Upload saved result").setMessage(shown).setPositiveButton("Close",null).show();
+                if(uploadAccount!=null||provisional!=null)new AlertDialog.Builder(this).setTitle(provisional!=null?"Provisional sync result":"Upload saved result").setMessage(shown).setPositiveButton("Close",null).show();
             });
         },"sheets-sync-worker").start();
     }
-    private void finishCheck(String message){pendingTracker=null;pendingUploadAccount=null;checkingSheets=false;if(!destroyed)status.setText(message);}
+    private void finishCheck(String message){pendingTracker=null;pendingUploadAccount=null;pendingProvisional=null;checkingSheets=false;if(!destroyed)status.setText(message);}
     @Override protected void onDestroy() {
-        discardCollection(); destroyed=true; pendingTracker=null; pendingUploadAccount=null; checkingSheets=false; previousDetailPath=null; navigation++;
+        discardCollection(); destroyed=true; pendingTracker=null; pendingUploadAccount=null; pendingProvisional=null; checkingSheets=false; previousDetailPath=null; navigation++;
         if (web != null) { web.stopLoading(); web.destroy(); }
         super.onDestroy();
     }

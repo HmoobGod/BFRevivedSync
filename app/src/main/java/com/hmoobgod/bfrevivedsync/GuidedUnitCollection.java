@@ -16,6 +16,7 @@ public final class GuidedUnitCollection {
     private final Set<String> failed=new HashSet<>();
     private boolean active=true, changed=false;
     private int comparisons=0;
+    private boolean comparedAfterCapture;
     public GuidedUnitCollection(String listPath,List<String> paths,List<String> labels){
         if(!validListPath(listPath))throw new IllegalArgumentException("list path");
         this.listPath=listPath;entries=manifest(listPath,paths,labels);
@@ -44,12 +45,12 @@ public final class GuidedUnitCollection {
     public boolean compare(String path,List<String> paths,List<String> labels){
         if(!active)return false;
         if(!isList(path)||!entries.equals(manifest(path,paths,labels))){changed=true;active=false;return false;}
-        comparisons++;return true;
+        comparisons++;comparedAfterCapture=true;return true;
     }
     public void fail(String path){if(needs(path))failed.add(path);}
     public boolean accept(String path,Map<String,String> fields){
         if(!needs(path)||!validFields(fields))return false;
-        observed.put(path,Collections.unmodifiableMap(new LinkedHashMap<>(fields)));observedAt.put(path,System.currentTimeMillis());failed.remove(path);return true;
+        observed.put(path,Collections.unmodifiableMap(new LinkedHashMap<>(fields)));observedAt.put(path,System.currentTimeMillis());failed.remove(path);comparedAfterCapture=false;return true;
     }
     private static boolean validFields(Map<String,String> fields){
         if(fields==null||!fields.keySet().equals(new HashSet<>(CORE)))return false;
@@ -101,7 +102,17 @@ public final class GuidedUnitCollection {
             }
             if(in.read()!=-1)throw new IOException("trailing data");
         }
-        observed.putAll(staged);observedAt.putAll(times);restored=staged.size();return restored;
+        observed.putAll(staged);observedAt.putAll(times);restored=staged.size();comparedAfterCapture=false;return restored;
+    }
+    /** Snapshot-local observations, not a verified account, membership or copy record.
+     * Caller rechecks the current rendered list before requesting export. */
+    public ProvisionalUnitSnapshot provisionalSnapshot() throws IOException {
+        if(!active||!comparedAfterCapture||observed.isEmpty())throw new IOException("fresh matching list and captured details required");
+        List<ProvisionalUnitSnapshot.Entry> entriesForExport=new ArrayList<>();
+        for(String path:new TreeSet<>(observed.keySet())){
+            entriesForExport.add(new ProvisionalUnitSnapshot.Entry(entries.get(path),observedAt.get(path),observed.get(path)));
+        }
+        return ProvisionalUnitSnapshot.create(manifestDigest(),entriesForExport);
     }
     public int restored(){return restored;}
     /** Owner-triggered navigation only; fresh manifest comparison is required by caller. */

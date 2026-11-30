@@ -15,7 +15,13 @@ public final class SheetsWriter {
     private final Transport transport;
     public SheetsWriter(Transport transport){this.transport=Objects.requireNonNull(transport);}
     public synchronized Outcome publish(EvidenceStore.State state)throws IOException {
-        List<List<String>> expected=SheetsSnapshot.rows(state);
+        return publishExact(SheetsSnapshot.rows(state));
+    }
+    /** Explicitly provisional export, same append/readback guarantees, no merge or deletion. */
+    public synchronized Outcome publishProvisional(ProvisionalUnitSnapshot snapshot)throws IOException {
+        return publishExact(Objects.requireNonNull(snapshot).rows());
+    }
+    private Outcome publishExact(List<List<String>> expected)throws IOException {
         if(contains(transport.readForSnapshots(Collections.singleton(expected.get(0).get(0))),expected))return Outcome.ALREADY_PRESENT;
         try {transport.appendRaw(expected);} catch(IOException uncertain) {
             // No blind retry: the server may already have committed the append.

@@ -24,34 +24,34 @@ jobs:
       - name: Pagination regression tests
         run: |
           out=$(mktemp -d)
-          javac --release 8 -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java app/src/main/java/com/hmoobgod/bfrevivedsync/PageBatch.java tests/com/hmoobgod/bfrevivedsync/PageBatchTest.java
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java app/src/main/java/com/hmoobgod/bfrevivedsync/PageBatch.java tests/com/hmoobgod/bfrevivedsync/PageBatchTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.PageBatchTest
       - name: Evidence store regression tests
         run: |
           out=$(mktemp -d)
-          javac --release 8 -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java app/src/main/java/com/hmoobgod/bfrevivedsync/EvidenceStore.java tests/com/hmoobgod/bfrevivedsync/EvidenceStoreTest.java
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java app/src/main/java/com/hmoobgod/bfrevivedsync/EvidenceStore.java tests/com/hmoobgod/bfrevivedsync/EvidenceStoreTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.EvidenceStoreTest
       - name: History and Sheets regression tests
         run: |
           out=$(mktemp -d)
-          javac --release 8 -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java app/src/main/java/com/hmoobgod/bfrevivedsync/EvidenceStore.java app/src/main/java/com/hmoobgod/bfrevivedsync/HistoryBackend.java app/src/main/java/com/hmoobgod/bfrevivedsync/SheetsSnapshot.java app/src/main/java/com/hmoobgod/bfrevivedsync/SheetsWriter.java tests/com/hmoobgod/bfrevivedsync/HistorySheetsTest.java tests/com/hmoobgod/bfrevivedsync/SheetsWriterTest.java
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java app/src/main/java/com/hmoobgod/bfrevivedsync/EvidenceStore.java app/src/main/java/com/hmoobgod/bfrevivedsync/HistoryBackend.java app/src/main/java/com/hmoobgod/bfrevivedsync/SheetsSnapshot.java app/src/main/java/com/hmoobgod/bfrevivedsync/SheetsWriter.java tests/com/hmoobgod/bfrevivedsync/HistorySheetsTest.java tests/com/hmoobgod/bfrevivedsync/SheetsWriterTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.HistorySheetsTest
           java -cp "$out" com.hmoobgod.bfrevivedsync.SheetsWriterTest
       - name: Android connection diagnostics regressions
         run: |
           out=$(mktemp -d)
-          javac --release 8 -d "$out" app/src/main/java/com/hmoobgod/bfrevivedsync/TrackerTarget.java tests/TrackerTargetTest.java
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -d "$out" app/src/main/java/com/hmoobgod/bfrevivedsync/TrackerTarget.java tests/TrackerTargetTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.TrackerTargetTest
           node tests/page_probe_test.js
       - name: Synchronization controller regressions
         run: |
           out=$(mktemp -d)
-          javac --release 8 -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java app/src/main/java/com/hmoobgod/bfrevivedsync/{PageBatch,EvidenceStore,HistoryBackend,SheetsSnapshot,SheetsWriter,SyncCoordinator}.java tests/com/hmoobgod/bfrevivedsync/SyncCoordinatorTest.java
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java app/src/main/java/com/hmoobgod/bfrevivedsync/{PageBatch,EvidenceStore,HistoryBackend,SheetsSnapshot,SheetsWriter,SyncCoordinator}.java tests/com/hmoobgod/bfrevivedsync/SyncCoordinatorTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.SyncCoordinatorTest
       - name: Bounded Sheets readback regressions
         run: |
           out=$(mktemp -d)
-          javac --release 8 -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java app/src/main/java/com/hmoobgod/bfrevivedsync/{EvidenceStore,SheetsSnapshot,SheetsWriter,PagedSheetRead}.java tests/com/hmoobgod/bfrevivedsync/PagedSheetReadTest.java
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java app/src/main/java/com/hmoobgod/bfrevivedsync/{EvidenceStore,SheetsSnapshot,SheetsWriter,PagedSheetRead}.java tests/com/hmoobgod/bfrevivedsync/PagedSheetReadTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.PagedSheetReadTest
       - name: Rendered unit capture regressions
         run: |
@@ -60,11 +60,13 @@ jobs:
       - name: Guided collection regressions
         run: |
           out=$(mktemp -d)
-          javac --release 8 -d "$out" app/src/main/java/com/hmoobgod/bfrevivedsync/GuidedUnitCollection.java tests/com/hmoobgod/bfrevivedsync/GuidedUnitCollectionTest.java tests/com/hmoobgod/bfrevivedsync/ProvisionalCheckpointTest.java
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -d "$out" app/src/main/java/com/hmoobgod/bfrevivedsync/GuidedUnitCollection.java tests/com/hmoobgod/bfrevivedsync/GuidedUnitCollectionTest.java tests/com/hmoobgod/bfrevivedsync/ProvisionalCheckpointTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.GuidedUnitCollectionTest
           java -cp "$out" com.hmoobgod.bfrevivedsync.ProvisionalCheckpointTest
-          javac --release 8 -cp "$out" -d "$out" app/src/main/java/com/hmoobgod/bfrevivedsync/{TrackerTarget,TrackerGrant,ReleasePolicy}.java tests/com/hmoobgod/bfrevivedsync/R16IntegrationTest.java
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" app/src/main/java/com/hmoobgod/bfrevivedsync/{TrackerTarget,TrackerGrant,ReleasePolicy}.java tests/com/hmoobgod/bfrevivedsync/R16IntegrationTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R16IntegrationTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java tests/com/hmoobgod/bfrevivedsync/ProvisionalSyncTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.ProvisionalSyncTest
       - name: Use hosted runner Android SDK
         shell: bash
         run: |
@@ -87,6 +89,6 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r16-picker-guided
+          name: bf-sync-r17-provisional-sync
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

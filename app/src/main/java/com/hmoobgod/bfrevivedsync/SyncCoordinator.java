@@ -51,6 +51,12 @@ public final class SyncCoordinator {
         }
         return new Report(results);
     }
+    /** Owner-authorized provisional observations only. Never opens verified stores,
+     * promotes a route to an account/copy identity, or executes a game request. */
+    public synchronized SheetsWriter.Outcome publishProvisionalUnits(ProvisionalUnitSnapshot snapshot)throws IOException {
+        if(writer==null)throw new IllegalStateException("Authorized writer required");
+        return writer.publishProvisional(Objects.requireNonNull(snapshot));
+    }
     /** Future verified source entry point. A failed capture never publishes old data as fresh.
      * Save each category atomically before any remote operation; retry via uploadSaved. */
     public synchronized Report syncAll(String account,Source source){
