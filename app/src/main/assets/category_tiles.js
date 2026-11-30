@@ -64,6 +64,25 @@
    if(unsafeLabel)return {reason:'unsafe'};
    const q=s.match(/^quantity\s*:\s*([0-9,]+)$/i);
    const quantity=q&&numeric(q[1])?q[1]:null;
+   // R29: observed My Summoner labels explicitly say "name, N owned".
+   // Bare "N worn" identifies no item, even when a numeric overlay is visible.
+   if(categories.some(c=>c==='ITEMS'||c==='SPHERES')){
+     const owned=new Map();const candidates=[s,...labels];
+     const ownedLabel=/^(.+?),\s*((?:[0-9]{1,3}(?:,[0-9]{3}){1,3}|[0-9]{1,12})) owned$/i;
+     for(const value of candidates){const m=value.match(ownedLabel);if(m&&nameLike(m[1])&&numeric(m[2]))owned.set(m[1]+'\u0000'+m[2],{name:m[1],quantity:m[2]});}
+     if(owned.size>1)return {reason:'conflicting'};
+     if(owned.size===1){const row=[...owned.values()][0];
+       if([...labels].some(l=>l!==row.name&&!(l.match(ownedLabel)&&owned.has(l.match(ownedLabel)[1]+'\u0000'+l.match(ownedLabel)[2]))&&!/^([0-9,]+) worn$/i.test(l)))return {reason:'conflicting'};
+       if(quantity&&quantity!==row.quantity)return {reason:'conflicting'};
+       row.quantity_source='VISIBLE_OWNED_LABEL';if(labels.size){row.name_source='VISIBLE_ACCESSIBILITY_LABEL';d.accessibilityNames++;}d.explicitQuantities++;
+       if(catalogId){row.catalog_item_id=catalogId;row.catalog_match_source='VISIBLE_PUBLIC_ITEM_LINK';}return {row};
+     }
+     const worn=candidates.filter(v=>/^([0-9,]+) worn$/i.test(v)&&numeric(v.split(' ')[0]));
+     if(worn.length){if(new Set(worn).size>1)return {reason:'conflicting'};
+       // Do not infer which sphere wears this count, even from the graphic.
+       return {row:{rendered_entry_label:worn[0]}};
+     }
+   }
    if(s&&!numeric(s)&&!quantity&&!generic(s)){const row={rendered_entry_label:s};if(catalogId){row.catalog_item_id=catalogId;row.catalog_match_source='VISIBLE_PUBLIC_ITEM_LINK';}return {row};}
    if(labels.size>1)return {reason:'conflicting'};
    if(labels.size===1){const row={name:[...labels][0],name_source:'VISIBLE_ACCESSIBILITY_LABEL'};d.accessibilityNames++;

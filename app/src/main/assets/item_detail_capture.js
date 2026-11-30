@@ -19,6 +19,26 @@
   const q=s.match(/^(?:Quantity|Owned quantity|Quantity owned)\s*:\s*((?:[0-9]{1,3}(?:,[0-9]{3}){1,3}|[0-9]{1,12}))$/i);if(q)quantities.add(q[1]);
   if(e.tagName==='A'){const href=e.getAttribute('href')||'';if(href.length<=300){const m=href.match(/^(?:https:\/\/bfrevive\.net)?\/items\/([1-9][0-9]{0,9})-[a-z0-9]+(?:-[a-z0-9]+)*\/$/);if(m)ids.add(m[1]);}}
  }
+ // R29 owner screenshot: name, "Sphere · 2★", effect, "Held 2", "Worn by",
+ // then recommendations. Require the sphere marker, bounded title and held label
+ // within the single dialog. Never take quantity or names from advice below it.
+ const ordered=Array.from(nodes).filter(e=>visible(e)&&!e.querySelector(forbidden)).map(e=>({e,s:text(e)})).filter(x=>x.s&&x.s.length<=256);
+ const markers=ordered.filter(x=>/^Sphere\s*[·•]\s*[1-8][★☆]$/i.test(x.s));
+ if(markers.length){
+   if(new Set(markers.map(x=>x.s)).size!==1||ids.size>1||names.size>1||cats.size>1||cats.has('ITEMS'))return failure('ambiguous_detail');
+   const start=ordered.indexOf(markers[0]);
+   const before=ordered.slice(0,start);const header=new Set(before.filter(x=>x.e.matches('h1,h2,h3,h4,[role="heading"]')&&safe(x.s)&&! /^(?:back|sphere|details?)$/i.test(x.s)).map(x=>x.s));
+   if(header.size!==1)return failure('missing_item_identity');
+   const name=[...header][0];if(names.size&& !names.has(name))return failure('ambiguous_detail');
+   const end=ordered.findIndex((x,i)=>i>start&&/^Suits in Squad\s+[0-9]+$/i.test(x.s));const body=ordered.slice(start+1,end<0?undefined:end);
+   const held=new Set(),effects=new Set();let worn=false,noWear=false;
+   for(const x of body){const h=x.s.match(/^Held\s*:?\s*((?:[0-9]{1,3}(?:,[0-9]{3}){1,3}|[0-9]{1,12}))$/i);if(h)held.add(h[1]);if(/^Worn by$/i.test(x.s))worn=true;if(worn&&/^No unit wears it\.$/i.test(x.s))noWear=true;if(!held.size&&/^Boosts\s+/i.test(x.s)&&safe(x.s))effects.add(x.s);}
+   if(held.size!==1)return failure('ambiguous_detail');
+   const row={name,rarity:markers[0].s.match(/[1-8][★☆]$/)[0],held_quantity:[...held][0]};
+   if(effects.size===1)row.sphere_effect=[...effects][0];if(noWear)row.worn_status='NO_UNIT_WEARS_IT_DISPLAYED';
+   if(ids.size===1){row.catalog_item_id=[...ids][0];row.catalog_match_source='VISIBLE_PUBLIC_ITEM_LINK';}
+   return {version:1,kind:'detail',categories:['SPHERES'],row,quantityConflict:false};
+ }
  if(ids.size>1||names.size>1||cats.size>1)return failure('ambiguous_detail');
  // Only explicit item/sphere name or a unique heading associated with a public item link.
  if(!names.size&&ids.size===1&&titles.size===1)names.add([...titles][0]);

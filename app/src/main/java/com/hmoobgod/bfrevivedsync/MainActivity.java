@@ -433,14 +433,15 @@ public final class MainActivity extends Activity {
                     StringBuilder hex=new StringBuilder();for(byte b:digest)hex.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
                     tab="Detail "+hex.toString();
                 }
-                new AlertDialog.Builder(this).setTitle("Confirm currently open item detail")
-                    .setItems(choices,(d,i)->{
+                java.util.function.Consumer<Integer> reviewDetail=i->{
                         if(!validCategoryView(ticket,gen,url))return;
                         try{
                             ProvisionalCategorySnapshot snap=categorySnapshot(choices[i],tab,false,new org.json.JSONArray().put(row),1);
                             reviewCategory(snap,ticket,gen,url,script,raw,true);
                         }catch(java.io.IOException|org.json.JSONException|RuntimeException e){status.setText("Item detail could not be validated. Nothing saved.");}
-                    }).setNegativeButton("Cancel",null).show();
+                    };
+                if(choices.length==1)reviewDetail.accept(0);
+                else new AlertDialog.Builder(this).setTitle("Confirm currently open item detail").setItems(choices,(d,i)->reviewDetail.accept(i)).setNegativeButton("Cancel",null).show();
             }catch(org.json.JSONException|RuntimeException e){status.setText("Item detail could not be validated. Nothing saved.");}
         });
     }
@@ -473,9 +474,9 @@ public final class MainActivity extends Activity {
         for(int i=0;i<rows.length();i++){
             org.json.JSONObject row=rows.getJSONObject(i);if(row.length()>12)throw new org.json.JSONException("row size");
             java.util.Map<String,String> fields=new java.util.LinkedHashMap<>();java.util.Iterator<String> keys=row.keys();
-            while(keys.hasNext()){String key=keys.next();Object value=row.get(key);if(!(value instanceof String))throw new org.json.JSONException("field");fields.put(key,(String)value);}data.add(PublicItemCatalog.enrich(cat,fields,catalog));
+            while(keys.hasNext()){String key=keys.next();Object value=row.get(key);if(!(value instanceof String))throw new org.json.JSONException("field");fields.put(key,(String)value);}data.add(fields.getOrDefault("rendered_entry_label","").matches("(?i)[0-9,]+ worn")?fields:PublicItemCatalog.enrich(cat,fields,catalog));
         }
-        return ProvisionalCategorySnapshot.createTileTab(cat,tab,empty,System.currentTimeMillis(),data,visibleRows);
+        return ProvisionalCategorySnapshot.createObservedTab(cat,tab,empty,System.currentTimeMillis(),data,visibleRows,visibleRows>=0&&PublicItemCatalog.item(cat));
     }
     private void captureCategoryFallback(long ticket,long gen,String url){
         if(!validCategoryView(ticket,gen,url))return;
@@ -509,6 +510,12 @@ public final class MainActivity extends Activity {
                 final int visibleRows=o.getInt("listItems"), unresolved=o.getInt("unreadable");
                 if(visibleRows<0||visibleRows>2500||unresolved<0||rows.length()+unresolved!=visibleRows||empty!=(visibleRows==0)||empty!=(rows.length()==0))throw new org.json.JSONException("coverage");
                 final int hint=o.optInt("hint",-1);
+                if(hint>=0&&hint<tabChoices.length&&o.getInt("ariaSelected")==1){
+                    String label=tabChoices[hint];String direct=label.matches("Spheres [0-9]{1,6}")?"SPHERES":label.matches("(Usable|Materials|Evolution) [0-9]{1,6}")?"ITEMS":null;
+                    if(direct!=null&&java.util.Arrays.asList(catChoices).contains(direct)){
+                        reviewCategory(categorySnapshot(direct,label,empty,rows,visibleRows),ticket,gen,url,script,raw,false);return;
+                    }
+                }
                 java.util.function.Consumer<String> chooseTab=cat->{
                     if(!validCategoryView(ticket,gen,url))return;
                     String[] display=tabChoices.clone();
@@ -546,6 +553,13 @@ public final class MainActivity extends Activity {
     private void reviewCategory(ProvisionalCategorySnapshot snap,long ticket,long gen,String url,String script,String original,boolean ownerSelected){
         if(!validCategoryView(ticket,gen,url))return;
         StringBuilder preview=new StringBuilder("Provisional "+snap.draftKey()+" observations: "+snap.records+"\nNot verified inventory totals or account identity.\n"+(snap.visibleRows>=0?"Readable observations: "+snap.records+" / "+snap.visibleRows+" visible entries. Unresolved: "+(snap.visibleRows-snap.records)+". Numeric text is not a verified quantity. Accessibility labels are provisional.\n":"")+(ownerSelected?"Category and tab selected by you; confirm the currently displayed list matches.\n":"")+(snap.noVisibleRows?"No visible rows in selected tab; earlier observations are retained.\n":""));
+        if(PublicItemCatalog.item(snap.category)&&snap.visibleRows>=0){
+            preview.append("Named or catalog-linked candidates: ").append(snap.identifiedRows).append(" / ").append(snap.records)
+                .append(" readable rows. Anonymous readable rows: ").append(snap.records-snap.identifiedRows).append(".\n");
+            if(snap.displayedTabCount>=0)preview.append("Displayed tab count hint: ").append(snap.displayedTabCount).append("; rendered entries: ").append(snap.visibleRows)
+                .append(snap.displayedTabCount>snap.visibleRows?". Some entries are not represented in this capture. No completeness claim.\n":". Coverage remains provisional.\n");
+            preview.append("Owned quantity and Held are separate observations. Anonymous worn counts are not item identities.\n");
+        }
         for(java.util.List<String> row:snap.rows())if(!row.get(7).isEmpty())preview.append(row.get(5)).append(" ").append(row.get(7)).append(": ").append(row.get(8)).append("\n");
         android.widget.ScrollView scroll=new android.widget.ScrollView(this);TextView view=new TextView(this);view.setText(preview.toString());scroll.addView(view);
         new AlertDialog.Builder(this).setTitle("Review captured category").setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Keep draft",(d,w)->{
