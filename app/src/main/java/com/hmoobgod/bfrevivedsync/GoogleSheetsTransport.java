@@ -12,33 +12,51 @@ import org.json.*;
  * Call off the UI thread; caller must prevent concurrent writers to the same sheet. */
 public final class GoogleSheetsTransport implements SheetsWriter.Transport {
     public interface AuthorizedToken { String accessToken() throws IOException; }
-    private final String base;
+    private final String base, spreadsheet;
     private final AuthorizedToken auth;
     public GoogleSheetsTransport(String approvedTrackerId, AuthorizedToken auth){
         if(approvedTrackerId==null||!approvedTrackerId.matches("[A-Za-z0-9_-]{15,200}"))throw new IllegalArgumentException("Invalid approved tracker ID");
         this.auth=Objects.requireNonNull(auth);
-        try {base="https://sheets.googleapis.com/v4/spreadsheets/"+approvedTrackerId+"/values/"+URLEncoder.encode("'"+SheetsSnapshot.TAB+"'!A:L","UTF-8").replace("+","%20");}
+        spreadsheet="https://sheets.googleapis.com/v4/spreadsheets/"+approvedTrackerId;
+        base=rangeUrl("A:L");
+    }
+    private String rangeUrl(String cells){
+        try{return spreadsheet+"/values/"+URLEncoder.encode("'"+SheetsSnapshot.TAB+"'!"+cells,"UTF-8").replace("+","%20");}
         catch(UnsupportedEncodingException e){throw new AssertionError(e);}
     }
-    /** Bounded, read-only connection check: never reads inventory rows. */
-    public List<String> readHeader() throws IOException {
-        try {
-            String headerUrl=base.replace("A%3AL","A1%3AL1");
-            if(headerUrl.equals(base))throw new IOException("Header range unavailable");
-            JSONArray values=request("GET",headerUrl+"?valueRenderOption=UNFORMATTED_VALUE",null).optJSONArray("values");
-            if(values==null||values.length()!=1)return Collections.emptyList();
-            JSONArray row=values.getJSONArray(0);List<String> cells=new ArrayList<>();
-            for(int i=0;i<row.length();i++){Object v=row.get(i);if(!(v instanceof String))throw new IOException("Invalid header");cells.add((String)v);}
-            return cells;
-        }catch(JSONException e){throw new IOException("Invalid header response",e);}
+    /** Bounded read-only connection check. */
+    public List<String> readHeader()throws IOException{
+        List<List<String>> rows=readRange("A1:L1");
+        return rows.size()==1?rows.get(0):Collections.emptyList();
     }
-    @Override public List<List<String>> readOwnedTab()throws IOException {
-        try {
-            JSONArray values=request("GET",base+"?valueRenderOption=UNFORMATTED_VALUE",null).optJSONArray("values");
+    @Override public List<List<String>> readOwnedTab()throws IOException{
+        List<List<String>> rows=readRange("A:L");
+        for(List<String> row:rows)if(row.size()!=SheetsSnapshot.HEADER.size())throw new IOException("Unexpected owned tab row shape");
+        return rows;
+    }
+    @Override public List<List<String>> readForSnapshots(Set<String> ids)throws IOException{
+        try{
+            JSONObject meta=request("GET",spreadsheet+"?fields=sheets%28properties%28title%2CgridProperties%28rowCount%2CcolumnCount%29%29%29",null);
+            JSONArray sheets=meta.getJSONArray("sheets");int count=-1;
+            for(int i=0;i<sheets.length();i++){
+                JSONObject p=sheets.getJSONObject(i).getJSONObject("properties");
+                if(!SheetsSnapshot.TAB.equals(p.getString("title")))continue;
+                if(count!=-1)throw new IOException("Duplicate managed tab");
+                JSONObject grid=p.getJSONObject("gridProperties");
+                if(grid.getInt("columnCount")<12)throw new IOException("Managed grid too narrow");
+                count=grid.getInt("rowCount");
+            }
+            return PagedSheetRead.scan(count,ids,(start,end)->readRange("A"+start+":L"+end));
+        }catch(JSONException e){throw new IOException("Invalid Sheets grid metadata",e);}
+    }
+    private List<List<String>> readRange(String cells)throws IOException{
+        try{
+            JSONArray values=request("GET",rangeUrl(cells)+"?valueRenderOption=UNFORMATTED_VALUE",null).optJSONArray("values");
             List<List<String>> result=new ArrayList<>();if(values==null)return result;
             for(int i=0;i<values.length();i++){
-                JSONArray cells=values.getJSONArray(i);if(cells.length()!=SheetsSnapshot.HEADER.size())throw new IOException("Unexpected owned tab row shape");
-                List<String> row=new ArrayList<>();for(int j=0;j<cells.length();j++){Object v=cells.get(j);if(!(v instanceof String))throw new IOException("Unexpected non-text cell in owned tab");row.add((String)v);}result.add(row);
+                JSONArray row=values.getJSONArray(i);List<String> items=new ArrayList<>();
+                for(int j=0;j<row.length();j++){Object v=row.get(j);if(!(v instanceof String))throw new IOException("Unexpected non-text cell in owned tab");items.add((String)v);}
+                result.add(items);
             }return result;
         }catch(JSONException e){throw new IOException("Invalid Sheets response",e);}
     }
@@ -59,7 +77,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport {
             if(body!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json; charset=utf-8");c.setFixedLengthStreamingMode(body.length);try(OutputStream out=c.getOutputStream()){out.write(body);}}
             int code=c.getResponseCode();if(code<200||code>=300)throw new IOException("Sheets request failed (HTTP "+code+")");
             try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
-                byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>EvidenceStore.LIMIT)throw new IOException("Sheets read limit exceeded; archive required");out.write(buf,0,n);}return new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));
+                byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>EvidenceStore.LIMIT)throw new PagedSheetRead.TooLarge();out.write(buf,0,n);}return new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));
             }
         }finally{c.disconnect();}
     }

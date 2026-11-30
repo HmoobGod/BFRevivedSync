@@ -34,6 +34,11 @@ jobs:
           out=$(mktemp -d)
           javac --release 8 -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java app/src/main/java/com/hmoobgod/bfrevivedsync/{PageBatch,EvidenceStore,HistoryBackend,SheetsSnapshot,SheetsWriter,SyncCoordinator}.java tests/com/hmoobgod/bfrevivedsync/SyncCoordinatorTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.SyncCoordinatorTest
+      - name: Bounded Sheets readback regressions
+        run: |
+          out=$(mktemp -d)
+          javac --release 8 -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java app/src/main/java/com/hmoobgod/bfrevivedsync/{EvidenceStore,SheetsSnapshot,SheetsWriter,PagedSheetRead}.java tests/com/hmoobgod/bfrevivedsync/PagedSheetReadTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.PagedSheetReadTest
       - name: Use hosted SDK
         shell: bash
         run: |

@@ -9,20 +9,21 @@ public final class SheetsWriter {
     public interface Transport {
         List<List<String>> readOwnedTab() throws IOException;
         void appendRaw(List<List<String>> rows) throws IOException;
+        default List<List<String>> readForSnapshots(Set<String> ids)throws IOException{return readOwnedTab();}
     }
     public enum Outcome { WRITTEN, ALREADY_PRESENT }
     private final Transport transport;
     public SheetsWriter(Transport transport){this.transport=Objects.requireNonNull(transport);}
     public synchronized Outcome publish(EvidenceStore.State state)throws IOException {
         List<List<String>> expected=SheetsSnapshot.rows(state);
-        if(contains(transport.readOwnedTab(),expected))return Outcome.ALREADY_PRESENT;
+        if(contains(transport.readForSnapshots(Collections.singleton(expected.get(0).get(0))),expected))return Outcome.ALREADY_PRESENT;
         try {transport.appendRaw(expected);} catch(IOException uncertain) {
             // No blind retry: the server may already have committed the append.
-            try {if(contains(transport.readOwnedTab(),expected))return Outcome.WRITTEN;}
+            try {if(contains(transport.readForSnapshots(Collections.singleton(expected.get(0).get(0))),expected))return Outcome.WRITTEN;}
             catch(IOException readFailure){uncertain.addSuppressed(readFailure);}
             throw uncertain;
         }
-        if(!contains(transport.readOwnedTab(),expected))throw new IOException("Sheets append not confirmed by readback");
+        if(!contains(transport.readForSnapshots(Collections.singleton(expected.get(0).get(0))),expected))throw new IOException("Sheets append not confirmed by readback");
         return Outcome.WRITTEN;
     }
     /** Batch saved history per category: one preflight, one RAW append, one readback.
@@ -41,7 +42,7 @@ public final class SheetsWriter {
             List<List<String>> rows=SheetsSnapshot.rows(state);
             if(expected.put(rows.get(0).get(0),rows)!=null)throw new IOException("Duplicate snapshot in batch");
         }
-        Map<String,List<List<String>>> prior=index(transport.readOwnedTab());
+        Map<String,List<List<String>>> prior=index(transport.readForSnapshots(expected.keySet()));
         List<List<String>> missing=new ArrayList<>();int already=0;
         for(Map.Entry<String,List<List<String>>> entry:expected.entrySet()){
             List<List<String>> match=prior.get(entry.getKey());
@@ -51,11 +52,11 @@ public final class SheetsWriter {
         }
         if(missing.isEmpty())return new BatchOutcome(0,already);
         try{transport.appendRaw(missing);}catch(IOException uncertain){
-            try{if(allConfirmed(index(transport.readOwnedTab()),expected))return new BatchOutcome(expected.size()-already,already);}
+            try{if(allConfirmed(index(transport.readForSnapshots(expected.keySet())),expected))return new BatchOutcome(expected.size()-already,already);}
             catch(IOException readFailure){uncertain.addSuppressed(readFailure);}
             throw uncertain;
         }
-        if(!allConfirmed(index(transport.readOwnedTab()),expected))throw new IOException("Batch append not confirmed by readback");
+        if(!allConfirmed(index(transport.readForSnapshots(expected.keySet())),expected))throw new IOException("Batch append not confirmed by readback");
         return new BatchOutcome(expected.size()-already,already);
     }
     private static boolean allConfirmed(Map<String,List<List<String>>> actual,Map<String,List<List<String>>> expected){

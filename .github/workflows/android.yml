@@ -48,6 +48,11 @@ jobs:
           out=$(mktemp -d)
           javac --release 8 -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java app/src/main/java/com/hmoobgod/bfrevivedsync/{PageBatch,EvidenceStore,HistoryBackend,SheetsSnapshot,SheetsWriter,SyncCoordinator}.java tests/com/hmoobgod/bfrevivedsync/SyncCoordinatorTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.SyncCoordinatorTest
+      - name: Bounded Sheets readback regressions
+        run: |
+          out=$(mktemp -d)
+          javac --release 8 -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java app/src/main/java/com/hmoobgod/bfrevivedsync/{EvidenceStore,SheetsSnapshot,SheetsWriter,PagedSheetRead}.java tests/com/hmoobgod/bfrevivedsync/PagedSheetReadTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.PagedSheetReadTest
       - name: Use hosted runner Android SDK
         shell: bash
         run: |
@@ -70,6 +75,6 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r07-diagnostic
+          name: bf-sync-r08-diagnostic
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
