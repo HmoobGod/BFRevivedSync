@@ -1,6 +1,11 @@
 name: Owner signed Android build
 on:
   workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact reviewed main commit SHA (40 lowercase hex characters)
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -13,6 +18,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Verify exact owner-approved signing head
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: bash scripts/check-signing-head.sh "$EXPECTED_SHA"
+      - name: Test signing head guard
+        run: bash tests/check_signing_head_test.sh
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
