@@ -27,6 +27,10 @@ public final class MainActivity extends Activity {
     private boolean checkingSheets;
     private boolean destroyed;
     private GuidedUnitCollection collection;
+    private static final java.util.concurrent.ExecutorService CHECKPOINT_IO=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private boolean checkpointBusy,checkpointError;
+    private long checkpointAction;
+    private int savedCount;
     private long collectionGeneration;
     private boolean foreground;
     // Ephemeral candidate continuity only; never logged, persisted or exported.
@@ -137,10 +141,10 @@ public final class MainActivity extends Activity {
     private void confirmClear() {
         if (clearing) return;
         new AlertDialog.Builder(this).setTitle("Clear app session?")
-            .setMessage("Removes this app's local website cookies and storage; does not log out your browser or game.")
+            .setMessage("Removes this app's local website cookies, storage and saved provisional collection; does not log out your browser or game.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Clear", (d,w) -> {
-                clearing = true; loaded=false; navigation++; previousDetailPath=null; discardCollection();
+                clearing = true; loaded=false; navigation++; previousDetailPath=null; discardCollection(); deleteCheckpoint();
                 web.stopLoading();
                 web.loadUrl("about:blank");
                 web.clearHistory();
@@ -181,13 +185,13 @@ public final class MainActivity extends Activity {
         }
     }
     private void collectionMenu(){
-        if(checkingSheets||STORE_WORK.get())return;
+        if(checkingSheets||STORE_WORK.get()||checkpointBusy)return;
         if(collection==null){
             if(!summonerPage()){status.setText("Open your Units inventory first.");return;}
             final String url=web.getUrl();final long ticket=navigation;
-            new AlertDialog.Builder(this).setTitle("Start guided unit collection?")
-                .setMessage("Start on the Units list. Open unit detail links normally; the app captures six supported fields automatically. Review or recheck the list using Collection. No additional game requests, persistent inventory or uploads. Leaving this list and its known detail routes may discard the session.")
-                .setNegativeButton("Cancel",null).setPositiveButton("Start",(d,w)->{
+            new AlertDialog.Builder(this).setTitle("Start or resume guided collection?")
+                .setMessage("Confirm you are using the same Revived account as any saved collection. Resume requires a fresh exact route and label match. Open unit detail links normally; the six supported fields and observation times are saved privately. No additional game requests, verified inventory or uploads. Delete saved collection to start over after an account or list change.")
+                .setNegativeButton("Cancel",null).setNeutralButton("Delete saved",(d,w)->confirmDeleteCheckpoint()).setPositiveButton("Start / resume",(d,w)->{
                     if(ticket==navigation&&url.equals(web.getUrl()))scanCollectionList();
                 }).show();return;
         }
@@ -195,19 +199,18 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Guided collection — "+current.captured()+"/"+current.size())
             .setItems(new String[]{"Review results","Recheck current Units list","Retry current detail","Reload Units list","Discard collection"},(d,i)->{
                 if(current!=collection)return;
-                if(i==0)showCapturePreview(current.summary(),current.preview());
+                if(i==0)showCapturePreview(current.summary()+"\nSaved provisional details: "+savedCount+(checkpointError?" (latest save failed)":"") ,current.preview());
                 else if(i==1)scanCollectionList();
                 else if(i==2)scheduleCollectionCapture();
                 else if(i==3){
                     if(current.active()&&summonerPage()&&current.isList(collectionPath(web.getUrl()))){web.reload();}
                     else status.setText("Return to the original Units list first.");
                 }
-                else new AlertDialog.Builder(this).setTitle("Discard local collection?").setMessage("This clears the temporary observations, not your account.")
-                    .setNegativeButton("Keep",null).setPositiveButton("Discard",(dd,ww)->{if(collection==current){discardCollection();status.setText("Collection discarded.");}}).show();
+                else confirmDeleteCheckpoint();
             }).setNegativeButton("Close",null).show();
     }
     private void scanCollectionList(){
-        if(destroyed||!foreground||!summonerPage()||checkingSheets||STORE_WORK.get())return;
+        if(destroyed||!foreground||!summonerPage()||checkingSheets||STORE_WORK.get()||checkpointBusy)return;
         final String url=web.getUrl(),path=collectionPath(url);
         final GuidedUnitCollection current=collection;
         if(path==null||current!=null&&(!current.active()||!current.isList(path))){status.setText("Return to the original Units list or start a new collection.");return;}
@@ -226,7 +229,7 @@ public final class MainActivity extends Activity {
                 if(count<1||count>2500||routes.length()!=count||obj.getInt("linked")!=count||obj.getInt("distinctTargets")!=count||obj.getInt("unlabeled")!=0)throw new org.json.JSONException("manifest");
                 java.util.List<String> paths=new java.util.ArrayList<>(),labels=new java.util.ArrayList<>();
                 for(int i=0;i<count;i++){paths.add(routes.getString(i));labels.add(rows.getString(i));}
-                if(current==null)collection=new GuidedUnitCollection(path,paths,labels);
+                if(current==null){restoreOrStart(new GuidedUnitCollection(path,paths,labels),ticket,gen,url);return;}
                 else current.compare(path,paths,labels);
                 status.setText(collectionStatus(collection));
             }catch(org.json.JSONException|IllegalArgumentException e){
@@ -235,7 +238,51 @@ public final class MainActivity extends Activity {
             }
         });
     }
-    private String collectionStatus(GuidedUnitCollection c){return "Collection: "+c.captured()+"/"+c.size()+" details; "+c.failed()+" errors; "+c.comparisons()+" matching list checks"+(c.active()?".":"; stopped.");}
+    private void restoreOrStart(GuidedUnitCollection fresh,long ticket,long gen,String url){
+        checkpointBusy=true;final long action=++checkpointAction;
+        final ProvisionalCheckpointFile disk=new ProvisionalCheckpointFile(getApplicationContext());
+        status.setText("Checking private provisional checkpoint...");
+        CHECKPOINT_IO.execute(()->{
+            boolean ok=false;
+            try{byte[] bytes=disk.read();if(bytes!=null)fresh.restore(bytes);ok=true;}
+            catch(java.io.IOException|RuntimeException ignored){}
+            final boolean accepted=ok;
+            runOnUiThread(()->{
+                if(destroyed||action!=checkpointAction)return;
+                checkpointBusy=false;
+                if(!foreground||ticket!=navigation||gen!=collectionGeneration||collection!=null||!summonerPage()||!url.equals(web.getUrl()))return;
+                if(!accepted){status.setText("Saved collection could not be matched or read. It was not overwritten. Delete saved collection explicitly to start over.");return;}
+                collection=fresh;savedCount=fresh.restored();checkpointError=false;
+                status.setText(collectionStatus(fresh));saveCheckpoint(fresh);
+            });
+        });
+    }
+    private void saveCheckpoint(GuidedUnitCollection c){
+        if(c!=collection||!c.active())return;
+        final byte[] bytes;final int count=c.captured();
+        try{bytes=c.checkpoint();}catch(java.io.IOException|RuntimeException e){checkpointError=true;status.setText(collectionStatus(c));return;}
+        final ProvisionalCheckpointFile disk=new ProvisionalCheckpointFile(getApplicationContext());
+        CHECKPOINT_IO.execute(()->{
+            boolean ok=false;try{disk.write(bytes);ok=true;}catch(java.io.IOException|RuntimeException ignored){}
+            final boolean saved=ok;
+            runOnUiThread(()->{if(!destroyed&&collection==c){checkpointError=!saved;if(saved)savedCount=count;status.setText(collectionStatus(c));}});
+        });
+    }
+    private void confirmDeleteCheckpoint(){
+        new AlertDialog.Builder(this).setTitle("Delete provisional collection?")
+            .setMessage("Deletes this app's temporary and saved provisional unit observations, not your game account or verified inventory.")
+            .setNegativeButton("Keep",null).setPositiveButton("Delete",(d,w)->{discardCollection();deleteCheckpoint();}).show();
+    }
+    private void deleteCheckpoint(){
+        checkpointBusy=true;final long action=++checkpointAction;
+        final ProvisionalCheckpointFile disk=new ProvisionalCheckpointFile(getApplicationContext());
+        CHECKPOINT_IO.execute(()->{
+            boolean ok=false;try{disk.delete();ok=true;}catch(java.io.IOException|RuntimeException ignored){}
+            final boolean deleted=ok;
+            runOnUiThread(()->{if(!destroyed&&action==checkpointAction){checkpointBusy=false;savedCount=0;checkpointError=!deleted;if(!deleted)status.setText("Saved collection deletion could not be verified. Retry Delete saved.");else if(!clearing)status.setText("Provisional collection deleted.");}});
+        });
+    }
+    private String collectionStatus(GuidedUnitCollection c){return "Collection: "+c.captured()+"/"+c.size()+" details; "+c.failed()+" errors; "+c.comparisons()+" matching list checks; saved "+savedCount+(checkpointError?" (save failed)":"")+(c.active()?".":"; stopped.");}
     private void scheduleCollectionCapture(){
         if(collection==null||!foreground||!summonerPage()||checkingSheets||STORE_WORK.get())return;
         final String url=web.getUrl(),path=collectionPath(url);
@@ -268,7 +315,7 @@ public final class MainActivity extends Activity {
                 if(!full&&partial.length()!=GuidedUnitCollection.CORE.size())throw new org.json.JSONException("field count");
                 java.util.Map<String,String> values=new java.util.LinkedHashMap<>();
                 for(String key:GuidedUnitCollection.CORE){String v=partial.getString(key);if(!v.equals(fields.getString(key)))throw new org.json.JSONException("field disagreement");values.put(key,v);}
-                if(current.accept(path,values)){status.setText(collectionStatus(current));return;}
+                if(current.accept(path,values)){status.setText(collectionStatus(current));saveCheckpoint(current);return;}
             }catch(org.json.JSONException ignored){}
             if(attempt<3)web.postDelayed(()->attemptCollectionCapture(current,ticket,gen,url,path,attempt+1),1000);
             else{current.fail(path);status.setText(collectionStatus(current)+" Retry by reopening the detail.");}
