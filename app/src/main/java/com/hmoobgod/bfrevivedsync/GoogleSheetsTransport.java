@@ -20,6 +20,18 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport {
         try {base="https://sheets.googleapis.com/v4/spreadsheets/"+approvedTrackerId+"/values/"+URLEncoder.encode("'"+SheetsSnapshot.TAB+"'!A:L","UTF-8").replace("+","%20");}
         catch(UnsupportedEncodingException e){throw new AssertionError(e);}
     }
+    /** Bounded, read-only connection check: never reads inventory rows. */
+    public List<String> readHeader() throws IOException {
+        try {
+            String headerUrl=base.replace("A%3AL","A1%3AL1");
+            if(headerUrl.equals(base))throw new IOException("Header range unavailable");
+            JSONArray values=request("GET",headerUrl+"?valueRenderOption=UNFORMATTED_VALUE",null).optJSONArray("values");
+            if(values==null||values.length()!=1)return Collections.emptyList();
+            JSONArray row=values.getJSONArray(0);List<String> cells=new ArrayList<>();
+            for(int i=0;i<row.length();i++){Object v=row.get(i);if(!(v instanceof String))throw new IOException("Invalid header");cells.add((String)v);}
+            return cells;
+        }catch(JSONException e){throw new IOException("Invalid header response",e);}
+    }
     @Override public List<List<String>> readOwnedTab()throws IOException {
         try {
             JSONArray values=request("GET",base+"?valueRenderOption=UNFORMATTED_VALUE",null).optJSONArray("values");
