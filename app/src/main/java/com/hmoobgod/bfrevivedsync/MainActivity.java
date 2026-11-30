@@ -309,8 +309,11 @@ public final class MainActivity extends Activity {
     private void keepCategory(ProvisionalCategorySnapshot snapshot,long ticket,String url){
         if(!categoriesLoaded||categoryBusy||checkingSheets||STORE_WORK.get())return;
         java.util.Map<String,ProvisionalCategorySnapshot> staged=new java.util.LinkedHashMap<>(categoryDrafts);
-        if(snapshot.sameObservation(staged.get(snapshot.draftKey()))){status.setText("Identical tab observation already saved. Original timestamp retained.");return;}
-        staged.put(snapshot.draftKey(),snapshot);
+        final ProvisionalCategorySnapshot prepared;
+        try{prepared=CategoryDraftArchive.prepareDraft(snapshot,staged.values());}
+        catch(java.io.IOException|RuntimeException e){status.setText("View could not be saved. Previous drafts retained.");return;}
+        if(prepared==null||prepared.sameObservation(staged.get(prepared.draftKey()))){status.setText("Identical tab observation already saved. Original timestamp retained.");return;}
+        staged.put(prepared.draftKey(),prepared);
         final byte[] data;try{data=CategoryDraftArchive.encode(staged.values());}catch(java.io.IOException|RuntimeException e){status.setText("Category draft exceeds storage limit. Previous drafts retained.");return;}
         categoryBusy=true;final long epoch=categoryEpoch;final ProvisionalCheckpointFile disk=new ProvisionalCheckpointFile(getApplicationContext(),true);
         CHECKPOINT_IO.execute(()->{
@@ -319,7 +322,7 @@ public final class MainActivity extends Activity {
             runOnUiThread(()->{if(destroyed)return;categoryBusy=false;if(epoch!=categoryEpoch)return;
                 if(!saved){detachCategories();status.setText("Category draft write could not be confirmed. Resume saved drafts before continuing.");return;}
                 if(ticket!=navigation||!summonerPage()||!url.equals(web.getUrl())){detachCategories();return;}
-                categoryDrafts.clear();categoryDrafts.putAll(staged);status.setText("Privately saved category drafts: "+categoryDrafts.keySet()+". No upload yet.");
+                categoryDrafts.clear();categoryDrafts.putAll(staged);status.setText("Privately saved category drafts: "+categoryDrafts.size()+". Distinct views kept separately. No upload yet.");
             });
         });
     }
@@ -559,6 +562,7 @@ public final class MainActivity extends Activity {
             if(snap.displayedTabCount>=0)preview.append("Displayed tab count hint: ").append(snap.displayedTabCount).append("; rendered entries: ").append(snap.visibleRows)
                 .append(snap.displayedTabCount>snap.visibleRows?". Some entries are not represented in this capture. No completeness claim.\n":". Coverage remains provisional.\n");
             preview.append("Owned quantity and Held are separate observations. Anonymous worn counts are not item identities.\n");
+            if(snap.canPreserveView())preview.append("Distinct rendered views are preserved separately. If normal scrolling reveals additional entries, capture again. Overlapping views are not combined into totals.\n");
         }
         for(java.util.List<String> row:snap.rows())if(!row.get(7).isEmpty())preview.append(row.get(5)).append(" ").append(row.get(7)).append(": ").append(row.get(8)).append("\n");
         android.widget.ScrollView scroll=new android.widget.ScrollView(this);TextView view=new TextView(this);view.setText(preview.toString());scroll.addView(view);

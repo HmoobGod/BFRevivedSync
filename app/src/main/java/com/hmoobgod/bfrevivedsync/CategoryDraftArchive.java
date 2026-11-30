@@ -6,6 +6,13 @@ import java.security.MessageDigest;
 final class CategoryDraftArchive {
  static final int LIMIT=4*1024*1024;
  static final int MAX_DRAFTS=2048;
+ /** New visible windows stay separate; identical existing observations retain their original IDs and times. */
+ static ProvisionalCategorySnapshot prepareDraft(ProvisionalCategorySnapshot candidate,Collection<ProvisionalCategorySnapshot> existing)throws IOException{
+  if(!candidate.canPreserveView())return candidate;
+  ProvisionalCategorySnapshot view=candidate.asObservedView();
+  for(ProvisionalCategorySnapshot prior:existing)if(view.sameRenderedView(prior))return null;
+  return view;
+ }
  static byte[] encode(Collection<ProvisionalCategorySnapshot> drafts)throws IOException{
   if(drafts==null||drafts.size()>MAX_DRAFTS)throw new IOException("draft count");
   TreeMap<String,ProvisionalCategorySnapshot> sorted=new TreeMap<>();

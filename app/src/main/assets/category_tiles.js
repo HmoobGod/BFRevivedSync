@@ -80,7 +80,11 @@
      const worn=candidates.filter(v=>/^([0-9,]+) worn$/i.test(v)&&numeric(v.split(' ')[0]));
      if(worn.length){if(new Set(worn).size>1)return {reason:'conflicting'};
        // Do not infer which sphere wears this count, even from the graphic.
-       return {row:{rendered_entry_label:worn[0]}};
+       const row={rendered_entry_label:worn[0]};
+       // An explicit same-row public catalog link is evidence of a catalog entry,
+       // not an inferred name, equipped copy ID, or ownership quantity.
+       if(catalogId){row.catalog_item_id=catalogId;row.catalog_match_source='VISIBLE_PUBLIC_ITEM_LINK';}
+       return {row};
      }
    }
    if(s&&!numeric(s)&&!quantity&&!generic(s)){const row={rendered_entry_label:s};if(catalogId){row.catalog_item_id=catalogId;row.catalog_match_source='VISIBLE_PUBLIC_ITEM_LINK';}return {row};}

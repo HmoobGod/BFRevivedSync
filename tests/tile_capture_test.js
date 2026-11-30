@@ -17,3 +17,4 @@ r=run([tile('',[img('Fixture, 2 owned'),img('Fixture, 3 owned')])]);check(()=>as
 r=run([tile('Quantity: 3',[img('Fixture, 2 owned')])]);check(()=>assert.equal(r.kind,'unsupported'));check(()=>assert.equal(r.conflicting,1));
 r=run([tile('',[img('1 worn')])]);check(()=>assert.equal(r.rows[0].rendered_entry_label,'1 worn'));check(()=>assert.equal(r.rows[0].name,undefined));
 console.log('18/18 R29 owned/worn tile checks PASS');
+r=run([tile('1 worn',[],[el('',{tag:'A',href:'/items/123-fixture/'})])]);check(()=>assert.equal(r.rows[0].catalog_item_id,'123'));check(()=>assert.equal(r.rows[0].rendered_entry_label,'1 worn'));check(()=>assert.equal(r.rows[0].quantity,undefined));check(()=>assert.equal(r.rows[0].name,undefined));console.log('4/4 explicit worn-link checks PASS');
