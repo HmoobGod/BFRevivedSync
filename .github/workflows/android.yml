@@ -109,7 +109,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - run: gradle --no-daemon :app:assembleDebug
+      - run: gradle --no-daemon :app:assembleDebug :app:assembleRelease
       - name: APK receipt
         run: |
           sha256sum app/build/outputs/apk/debug/app-debug.apk
@@ -118,4 +118,25 @@ jobs:
         with:
           name: bf-sync-r30-rendered-views
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Verify canonical unsigned APK for owner-local signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -f "$apk"
+          tools="$ANDROID_HOME/build-tools/34.0.0"
+          package=$("$tools/aapt" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          test "$package" = com.hmoobgod.bfrevivedsync
+          if "$tools/apksigner" verify "$apk" >/dev/null 2>&1; then echo 'Expected an unsigned artifact'; exit 1; fi
+          mkdir -p owner-local
+          cp "$apk" owner-local/BF-Revived-Sync-UNSIGNED.apk
+          (cd owner-local && sha256sum BF-Revived-Sync-UNSIGNED.apk > SHA256SUMS.txt)
+          printf '%s\n' "$GITHUB_SHA" > owner-local/SOURCE_COMMIT.txt
+          "$tools/aapt" dump badging "$apk" | sed -n '/^package:/p' > owner-local/PACKAGE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bf-sync-canonical-UNSIGNED-owner-local
+          path: owner-local/
           if-no-files-found: error
