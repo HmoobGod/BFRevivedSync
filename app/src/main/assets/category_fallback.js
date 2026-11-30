@@ -1,0 +1,44 @@
+(function(){
+ 'use strict';
+ // Owner-confirmed fallback, based on the same visible structure as page_probe.js.
+ // Never clicks, fetches, reads form values, hidden application state or raw paths.
+ const d={version:1,kind:'unsupported',reason:'origin',tabs:0,lists:0,listItems:0,tables:0,ariaSelected:0,dataActive:0,ariaCurrent:0,ariaPressed:0,strictLists:0,contextCount:0,unreadable:0};
+ const fail=reason=>{d.reason=reason;return d;};
+ if(location.origin!=='https://bfrevive.net'||!location.pathname.startsWith('/my-summoner/'))return d;
+ const forbidden='[hidden],[aria-hidden="true"],form,input,textarea,select,script,style,template,[contenteditable="true"]';
+ const visible=e=>e&&e.getClientRects().length>0&&getComputedStyle(e).visibility==='visible'&&getComputedStyle(e).display!=='none'&&!e.closest(forbidden);
+ const norm=s=>s.replace(/\s+/g,' ').trim();
+ const safe=s=>s.length>0&&s.length<=256&&!/(?:https?:|www\.|\/my-summoner|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b(?:password|access token|refresh token|session token|authorization code|api key|cookie)\b|[\x00-\x1f\x7f])/i.test(s);
+ // Use innerText for ordinary visible rows. For mixed visibility, read only
+ // eligible visible descendant text; a hidden child never invalidates its list.
+ function read(e){
+   if(!visible(e))return '';
+   if(!e.querySelector(forbidden))return norm(e.innerText||'');
+   let chunks=[],budget=0,chars=0,overflow=false;
+   function walk(node){if(++budget>2000){overflow=true;return;}if(node.nodeType===3){const s=node.nodeValue||'';chars+=s.length;if(chars>2048){overflow=true;return;}chunks.push(s);return;}if(node.nodeType!==1||!visible(node))return;for(const child of node.childNodes){walk(child);if(overflow)return;}}
+   walk(e);return overflow?'':norm(chunks.join(' '));
+ }
+ function query(scope,selector,max){const nodes=scope.querySelectorAll(selector);return nodes.length>max?null:Array.from(nodes).filter(visible);}
+ const tabs=query(document,'[role="tab"]',64),lists=query(document,'ul,ol,[role="list"]',2500),entries=query(document,'li,[role="listitem"]',10000),tables=query(document,'table,[role="table"],[role="grid"]',1000);
+ if(!tabs||!lists||!entries||!tables)return fail('structure_limit');
+ d.tabs=tabs.length;d.lists=lists.length;d.listItems=entries.length;d.tables=tables.length;d.strictLists=lists.filter(e=>!e.querySelector(forbidden)).length;
+ d.ariaSelected=tabs.filter(t=>t.getAttribute('aria-selected')==='true').length;d.dataActive=tabs.filter(t=>t.getAttribute('data-state')==='active').length;d.ariaCurrent=tabs.filter(t=>['true','page'].includes(t.getAttribute('aria-current'))).length;d.ariaPressed=tabs.filter(t=>t.getAttribute('aria-pressed')==='true').length;
+ const nodes=query(document,'h1,h2,h3,h4,th,[role="columnheader"],[role="tab"],button',2000);if(!nodes)return fail('context_limit');
+ const labels=new Set(nodes.map(e=>read(e).toLowerCase()).filter(s=>['items','spheres','squads','account'].includes(s)));
+ const categories=[];if(labels.has('items')||labels.has('spheres'))categories.push('ITEMS','SPHERES');if(labels.has('squads'))categories.push('SQUADS');d.contextCount=categories.length;
+ if(!categories.length)return fail('context_missing');
+ if(tabs.length<2||tabs.length>32)return fail('tab_count');
+ const tabLabels=tabs.map(read);if(tabLabels.some(s=>!safe(s)||s.length>80)||new Set(tabLabels).size!==tabLabels.length)return fail('tab_label_unreadable_or_duplicate');
+ // These are hints only, not automatic proof of the selected tab.
+ const signals=['aria-selected','data-state','aria-current','aria-pressed'];const selected=tabs.map((t,i)=>({i,on:signals.some(k=>k==='data-state'?t.getAttribute(k)==='active':k==='aria-current'?['true','page'].includes(t.getAttribute(k)):t.getAttribute(k)==='true')})).filter(x=>x.on);
+ if(tables.length)return fail('table_present');
+ if(lists.length>1)return fail('multiple_visible_lists');
+ if(entries.length>2500)return fail('row_limit');
+ if(!lists.length&&entries.length)return fail('orphan_rows');
+ const rows=[];if(lists.length){
+   const local=query(lists[0],'li,[role="listitem"]',10000);if(!local||local.length!==entries.length)return fail('row_scope_mismatch');
+   let chars=0;for(const e of local){const nested=query(e,'li,[role="listitem"]',2500);if(!nested||nested.length)return fail('nested_visible_rows');const s=read(e);if(!safe(s)){d.unreadable++;continue;}chars+=s.length;if(chars>250000)return fail('text_limit');rows.push({rendered_entry_label:s});}
+ }
+ if(d.unreadable)return fail('unreadable_or_unsafe_rows');
+ return {...d,kind:'candidate',reason:'owner_confirmation_required',categories,tabLabels,hint:selected.length===1?selected[0].i:-1,rows,noVisibleRows:rows.length===0};
+})()

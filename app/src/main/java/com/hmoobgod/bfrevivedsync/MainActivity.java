@@ -329,34 +329,113 @@ public final class MainActivity extends Activity {
             final boolean deleted=ok;runOnUiThread(()->{if(destroyed)return;categoryBusy=false;categoriesLoaded=false;status.setText(deleted?"Private category drafts deleted.":"Category draft deletion not confirmed. Retry deletion.");});
         });
     }
+    private boolean validCategoryView(long ticket,long gen,String url){
+        return !destroyed&&foreground&&!categoryBusy&&!checkingSheets&&!STORE_WORK.get()&&categoriesLoaded&&ticket==navigation&&gen==collectionGeneration&&summonerPage()&&url.equals(web.getUrl());
+    }
     private void captureCategory(){
         if(categoryBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         if(!categoriesLoaded){resumeCategories(true);return;}
         final long ticket=navigation,gen=++collectionGeneration;final String url=web.getUrl();
         final String script;try{script=collectionScript("category_capture.js");}catch(java.io.IOException e){status.setText("Category capture unavailable.");return;}
         web.evaluateJavascript(script,raw->{
-            if(destroyed||!foreground||ticket!=navigation||gen!=collectionGeneration||!summonerPage()||!url.equals(web.getUrl()))return;
+            if(!validCategoryView(ticket,gen,url))return;
             try{
                 if(raw==null||raw.length()>1000000)throw new org.json.JSONException("size");
                 org.json.JSONObject o=new org.json.JSONObject(raw);int v=o.getInt("version");if(v!=1&&v!=2)throw new org.json.JSONException("version");
                 String tab=v==2?o.getString("tab"):null;boolean empty=v==2&&o.getBoolean("noVisibleRows");
-                org.json.JSONArray rows=o.getJSONArray("rows");if(rows.length()>2500||empty!=(rows.length()==0))throw new org.json.JSONException("rows");
-                java.util.List<java.util.Map<String,String>> data=new java.util.ArrayList<>();
-                for(int i=0;i<rows.length();i++){
-                    org.json.JSONObject row=rows.getJSONObject(i);if(row.length()>12)throw new org.json.JSONException("row size");
-                    java.util.Map<String,String> fields=new java.util.LinkedHashMap<>();java.util.Iterator<String> keys=row.keys();
-                    while(keys.hasNext()){String key=keys.next();Object value=row.get(key);if(!(value instanceof String))throw new org.json.JSONException("field");fields.put(key,(String)value);}data.add(fields);
-                }
-                final ProvisionalCategorySnapshot snap=ProvisionalCategorySnapshot.createTab(o.getString("category"),tab,empty,System.currentTimeMillis(),data);
-                StringBuilder preview=new StringBuilder("Provisional "+snap.draftKey()+" observations: "+snap.records+"\nNot verified inventory totals or account identity.\n"+(snap.noVisibleRows?"No visible rows in selected tab; earlier observations are retained.\n":""));
-                for(java.util.List<String> row:snap.rows())if(!row.get(7).isEmpty())preview.append(row.get(5)).append(" ").append(row.get(7)).append(": ").append(row.get(8)).append("\n");
-                android.widget.ScrollView scroll=new android.widget.ScrollView(this);TextView view=new TextView(this);view.setText(preview.toString());scroll.addView(view);
-                new AlertDialog.Builder(this).setTitle("Review captured category").setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Keep draft",(d,w)->{
-                    if(destroyed||checkingSheets||ticket!=navigation||gen!=collectionGeneration||!summonerPage()||!url.equals(web.getUrl()))return;
-                    keepCategory(snap,ticket,url);
-                }).show();
-            }catch(org.json.JSONException|java.io.IOException|RuntimeException e){status.setText("No supported category structure. Nothing captured; existing drafts unchanged.");}
+                ProvisionalCategorySnapshot snap=categorySnapshot(o.getString("category"),tab,empty,o.getJSONArray("rows"));
+                reviewCategory(snap,ticket,gen,url,script,raw,false);
+            }catch(org.json.JSONException|java.io.IOException|RuntimeException e){captureCategoryFallback(ticket,gen,url);}
         });
+    }
+    private ProvisionalCategorySnapshot categorySnapshot(String cat,String tab,boolean empty,org.json.JSONArray rows)throws java.io.IOException,org.json.JSONException{
+        if(rows.length()>2500||empty!=(rows.length()==0))throw new org.json.JSONException("rows");
+        java.util.List<java.util.Map<String,String>> data=new java.util.ArrayList<>();
+        for(int i=0;i<rows.length();i++){
+            org.json.JSONObject row=rows.getJSONObject(i);if(row.length()>12)throw new org.json.JSONException("row size");
+            java.util.Map<String,String> fields=new java.util.LinkedHashMap<>();java.util.Iterator<String> keys=row.keys();
+            while(keys.hasNext()){String key=keys.next();Object value=row.get(key);if(!(value instanceof String))throw new org.json.JSONException("field");fields.put(key,(String)value);}data.add(fields);
+        }
+        return ProvisionalCategorySnapshot.createTab(cat,tab,empty,System.currentTimeMillis(),data);
+    }
+    private void captureCategoryFallback(long ticket,long gen,String url){
+        if(!validCategoryView(ticket,gen,url))return;
+        final String script;try{script=collectionScript("category_fallback.js");}catch(java.io.IOException e){status.setText("Category fallback asset unavailable.");return;}
+        web.evaluateJavascript(script,raw->{
+            if(!validCategoryView(ticket,gen,url))return;
+            try{
+                if(raw==null||raw.length()>1000000)throw new org.json.JSONException("size");
+                org.json.JSONObject o=new org.json.JSONObject(raw);
+                if(o.getInt("version")!=1)throw new org.json.JSONException("version");
+                String summary=categoryDiagnostic(o);
+                if(!"candidate".equals(o.getString("kind"))){showCategoryFailure(summary);return;}
+                org.json.JSONArray cats=o.getJSONArray("categories"),tabs=o.getJSONArray("tabLabels"),rows=o.getJSONArray("rows");
+                if(cats.length()<1||cats.length()>3||tabs.length()<2||tabs.length()>32)throw new org.json.JSONException("choices");
+                boolean empty=o.getBoolean("noVisibleRows");
+                String[] catChoices=new String[cats.length()],tabChoices=new String[tabs.length()];
+                java.util.Set<String> seen=new java.util.HashSet<>();
+                for(int i=0;i<catChoices.length;i++){
+                    String c=cats.getString(i);
+                    if(!java.util.Arrays.asList("ITEMS","SPHERES","SQUADS").contains(c)||!seen.add(c))throw new org.json.JSONException("category");
+                    catChoices[i]=c;
+                }
+                seen.clear();
+                for(int i=0;i<tabChoices.length;i++){
+                    String t=tabs.getString(i);
+                    if(!seen.add(t))throw new org.json.JSONException("tab duplicate");
+                    // Reuse native tab-label grammar, without admitting a draft.
+                    ProvisionalCategorySnapshot.createTab(catChoices[0],t,true,1,java.util.Collections.emptyList());
+                    tabChoices[i]=t;
+                }
+                if(rows.length()>2500||empty!=(rows.length()==0))throw new org.json.JSONException("rows");
+                final int hint=o.optInt("hint",-1);
+                java.util.function.Consumer<String> chooseTab=cat->{
+                    if(!validCategoryView(ticket,gen,url))return;
+                    String[] display=tabChoices.clone();
+                    if(hint>=0&&hint<display.length)display[hint]+=" (website selection hint)";
+                    new AlertDialog.Builder(this).setTitle("Confirm the tab currently visible")
+                        .setItems(display,(dialog,index)->{
+                            if(!validCategoryView(ticket,gen,url))return;
+                            try{reviewCategory(categorySnapshot(cat,tabChoices[index],empty,rows),ticket,gen,url,script,raw,true);}
+                            catch(java.io.IOException|org.json.JSONException|RuntimeException e){showCategoryFailure(summary+"\nNative row validation failed.");}
+                        }).setNegativeButton("Cancel",null).show();
+                };
+                if(catChoices.length==1)chooseTab.accept(catChoices[0]);
+                else new AlertDialog.Builder(this).setTitle("Which inventory is currently visible?")
+                    .setItems(catChoices,(dialog,index)->chooseTab.accept(catChoices[index])).setNegativeButton("Cancel",null).show();
+            }catch(org.json.JSONException|java.io.IOException|RuntimeException e){showCategoryFailure("Category fallback result could not be validated. Nothing captured.");}
+        });
+    }
+    private String categoryDiagnostic(org.json.JSONObject o)throws org.json.JSONException{
+        String reason=o.getString("reason");
+        if(!java.util.Arrays.asList("origin","structure_limit","context_limit","context_missing","tab_count","tab_label_unreadable_or_duplicate","table_present","multiple_visible_lists","row_limit","orphan_rows","row_scope_mismatch","nested_visible_rows","text_limit","unreadable_or_unsafe_rows","owner_confirmation_required").contains(reason))throw new org.json.JSONException("reason");
+        StringBuilder s=new StringBuilder("R23 category structure: ").append(reason);
+        for(String k:new String[]{"tabs","lists","listItems","tables","ariaSelected","dataActive","ariaCurrent","ariaPressed","strictLists","contextCount","unreadable"}){
+            int count=o.getInt(k);if(count<0||count>10000)throw new org.json.JSONException("count");s.append("\n").append(k).append(": ").append(count);
+        }
+        return s.toString();
+    }
+    private void showCategoryFailure(String summary){
+        status.setText("Category capture not saved. See structure report.");
+        new AlertDialog.Builder(this).setTitle("Category capture report").setMessage(summary)
+            .setNeutralButton("Copy summary",(d,w)->{
+                android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                if(cm!=null)cm.setPrimaryClip(android.content.ClipData.newPlainText("Category structure",summary));
+            }).setPositiveButton("Close",null).show();
+    }
+    private void reviewCategory(ProvisionalCategorySnapshot snap,long ticket,long gen,String url,String script,String original,boolean ownerSelected){
+        if(!validCategoryView(ticket,gen,url))return;
+        StringBuilder preview=new StringBuilder("Provisional "+snap.draftKey()+" observations: "+snap.records+"\nNot verified inventory totals or account identity.\n"+(ownerSelected?"Category and tab selected by you; confirm the currently displayed list matches.\n":"")+(snap.noVisibleRows?"No visible rows in selected tab; earlier observations are retained.\n":""));
+        for(java.util.List<String> row:snap.rows())if(!row.get(7).isEmpty())preview.append(row.get(5)).append(" ").append(row.get(7)).append(": ").append(row.get(8)).append("\n");
+        android.widget.ScrollView scroll=new android.widget.ScrollView(this);TextView view=new TextView(this);view.setText(preview.toString());scroll.addView(view);
+        new AlertDialog.Builder(this).setTitle("Review captured category").setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Keep draft",(d,w)->{
+            if(!validCategoryView(ticket,gen,url))return;
+            web.evaluateJavascript(script,again->{
+                if(!validCategoryView(ticket,gen,url))return;
+                if(!original.equals(again)){status.setText("Visible category changed during review. Capture again; previous drafts retained.");return;}
+                keepCategory(snap,ticket,url);
+            });
+        }).show();
     }
     private void syncCategories(){
         if(categoryBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;

@@ -78,6 +78,7 @@ jobs:
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/TabSyncTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.TabSyncTest
           node tests/tab_capture_test.js
+          node tests/category_fallback_test.js
       - name: Use hosted runner Android SDK
         shell: bash
         run: |
@@ -100,6 +101,6 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r22-tab-aware-sync
+          name: bf-sync-r23-category-fallback
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

@@ -75,6 +75,7 @@ jobs:
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/TabSyncTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.TabSyncTest
           node tests/tab_capture_test.js
+          node tests/category_fallback_test.js
       - name: Use hosted SDK
         shell: bash
         run: |
