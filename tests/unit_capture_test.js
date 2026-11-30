@@ -3,7 +3,7 @@ const script=fs.readFileSync('app/src/main/assets/unit_capture.js','utf8');
 let n=0;function check(f){f();n++;}
 function el(t,opts={}){return {innerText:t,getClientRects:()=>opts.hidden?[]:[{}],closest:()=>opts.form?{}:null,querySelector:s=>opts.unsafe?{}:null,querySelectorAll:s=>s==='a[href]'?(opts.links||[]):(opts.rows||[]),getAttribute:()=>opts.href};}
 const base='https://bfrevive.net', location={origin:base,pathname:'/my-summoner/',href:base+'/my-summoner/'};
-function run({loc=location,head=[],lists=[],blocks=[]}={}){return vm.runInNewContext(script,{location:loc,URL,document:{querySelectorAll:s=>s.startsWith('h1')?head:s.startsWith('ul')?lists:blocks},getComputedStyle:()=>({visibility:'visible',display:'block'})});}
+function run({loc=location,head=[],lists=[],blocks=[],anchors=[]}={}){return vm.runInNewContext(script,{location:loc,URL,document:{querySelectorAll:s=>s.startsWith('h1')?head:s.startsWith('ul')?lists:s==='a[href]'?anchors:blocks},getComputedStyle:()=>({visibility:'visible',display:'block'})});}
 const row=(t,href)=>el(t,{links:href?[el('unit',{href})]:[]});
 const list=rows=>({head:[el('Units')],lists:[el('',{rows})]});
 check(()=>assert.equal(run({loc:{...location,origin:'https://other.test'}}),null));
@@ -38,4 +38,26 @@ check(()=>assert.equal(run({blocks:[el(panel,{hidden:true})]}).kind,'unsupported
 check(()=>assert.equal(run({blocks:[el('HP 999 ATK 200 DEF 300 REC 400')]}).kind,'unsupported'));
 check(()=>assert.equal(run({blocks:[el(panel.replace(' +100 imp',''))]}).fields.hp_imps,undefined));
 check(()=>assert(!JSON.stringify(detail).includes('Box stats')));
+const link=(t,href,opts={})=>el(t,{href,...opts});
+const details=anchors=>run({blocks:[el(panel)],anchors}).fields;
+const catalog=link('See it in the unit finder','/units/123456-synthetic-fixture/');
+const squad=link('See the plan for Squad 1','/my-summoner/synthetic-squad/');
+const raid=link('See the plan for Raid squad 1','/my-summoner/synthetic-raid/');
+check(()=>assert.equal(details([catalog]).catalog_unit_id,'123456'));
+check(()=>assert.equal(details([catalog,catalog]).catalog_unit_id,'123456'));
+check(()=>assert.equal(details([catalog,link('See it in the unit finder','/units/999999-other/')]).catalog_unit_id,undefined));
+check(()=>assert.equal(details([link('See it in the unit finder','https://example.test/units/123456-fixture/')]).catalog_unit_id,undefined));
+check(()=>assert.equal(details([link('See it in the unit finder','/units/123456-fixture/?token=secret')]).catalog_unit_id,undefined));
+check(()=>assert.equal(details([link('Other label','/units/123456-fixture/')]).catalog_unit_id,undefined));
+check(()=>assert.equal(details([link('See it in the unit finder','/units/123456-fixture/',{hidden:true})]).catalog_unit_id,undefined));
+check(()=>assert.equal(details([link('See it in the unit finder','/my-summoner/synthetic-copy/')]).catalog_unit_id,undefined));
+check(()=>assert.equal(details([squad,raid,squad]).squad_assignments,'Raid squad 1; Squad 1'));
+check(()=>assert.equal(details([]).squad_assignments,undefined));
+check(()=>assert.equal(details([link('See the plan for Squad 1','https://example.test/my-summoner/synthetic/')]).squad_assignments,undefined));
+check(()=>assert.equal(details([link('See the plan for Squad 1','/my-summoner/synthetic/?token=secret')]).squad_assignments,undefined));
+check(()=>assert.equal(details([link('See the plan for Squad 1','/my-summoner/synthetic/',{hidden:true})]).squad_assignments,undefined));
+check(()=>assert.equal(details([link('Advice: See the plan for Squad 1','/my-summoner/synthetic/')]).squad_assignments,undefined));
+check(()=>assert.equal(details([link('See the plan for Squad 0','/my-summoner/synthetic/')]).squad_assignments,undefined));
+check(()=>assert(!JSON.stringify(details([catalog,squad])).includes('synthetic-')));
+check(()=>assert.equal(details([catalog]).copy_id,undefined));
 console.log(`${n}/${n} unit capture checks PASS`);

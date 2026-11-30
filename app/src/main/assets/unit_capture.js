@@ -21,7 +21,40 @@
     const fields={};keys.forEach((k,i)=>{if(m[i+1]!==undefined)fields[k]=m[i+1];});
     matches.set(JSON.stringify(fields),fields);
   }
-  if(matches.size===1)return {version:1,kind:'detail',fields:Array.from(matches.values())[0]};
+  if(matches.size===1){
+    const fields=Array.from(matches.values())[0];
+    // The owner detail screenshot exposes "See it in the unit finder" and
+    // "See the plan for Squad N" links. Public catalog IDs are NOT owned-copy IDs.
+    const catalogIds=new Set(), assignments=new Set();
+    const anchors=document.querySelectorAll('a[href]');
+    if(anchors.length>5000)return {version:1,kind:'unsupported',reason:'layout_limit'};
+    for(const a of anchors){
+      if(!visible(a))continue;
+      const label=text(a);
+      try{
+        const u=new URL(a.getAttribute('href'),location.href);
+        if(u.origin!==location.origin||u.username||u.password)continue;
+        if(/^see it in the unit finder$/i.test(label)&&!u.search&&!u.hash){
+          const m=u.pathname.match(/^\/units\/([0-9]{1,10})-[a-z0-9-]+\/?$/i);
+          if(m)catalogIds.add(m[1]);
+        }
+        // Only the explicit plan-link wording, never a mention inside skill advice.
+        // Keep navigation disabled. The destination is not used as an identifier.
+        const squad=label.match(/^see the plan for (raid squad|squad) ([1-9][0-9]?)$/i);
+        if(squad&&u.pathname.startsWith('/my-summoner/')&&!u.search&&!u.hash){
+          assignments.add((squad[1].toLowerCase()==='raid squad'?'Raid squad ':'Squad ')+squad[2]);
+        }
+      }catch(e){}
+    }
+    if(catalogIds.size===1)fields.catalog_unit_id=Array.from(catalogIds)[0];
+    // Absence is unknown, not evidence that no squad is assigned.
+    if(assignments.size>0&&assignments.size<=10){
+      const names=Array.from(assignments).sort();
+      const joined=names.join('; ');
+      if(joined.length<=160)fields.squad_assignments=joined;
+    }
+    return {version:1,kind:'detail',fields};
+  }
   if(matches.size>1)return {version:1,kind:'unsupported',reason:'ambiguous_detail'};
   // One semantic list and Units heading observed on the owner device. No guess about
   // the number of copies, pagination, row selectors, or whether a link denotes a copy.

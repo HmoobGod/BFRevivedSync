@@ -213,15 +213,17 @@ public final class MainActivity extends Activity {
                             summary="Unit list capture preview\nRendered entries: "+n+"\nEntries with text: "+(n-unlabeled)+"\nEntries with one candidate detail link: "+linked+"\nDistinct candidate links: "+distinct+"\nCoverage and stable copy identities: unverified";
                         }else if("detail".equals(kind)){
                             org.json.JSONObject fields=result.getJSONObject("fields");
-                            String[] allowed={"level","type","rarity","hp","hp_imps","atk","atk_imps","def","def_imps","rec","rec_imps","cost","sp_spent","sp_capacity","bb_level","sbb_level"};
+                            String[] allowed={"level","type","rarity","hp","hp_imps","atk","atk_imps","def","def_imps","rec","rec_imps","cost","sp_spent","sp_capacity","bb_level","sbb_level","catalog_unit_id","squad_assignments"};
                             java.util.List<String> found=new java.util.ArrayList<>();
                             for(String key:allowed)if(fields.has(key)){
                                 String value=fields.getString(key);
-                                if(value.isEmpty()||value.length()>64)throw new org.json.JSONException("field size");
+                                if(value.isEmpty()||value.length()>("squad_assignments".equals(key)?160:64))throw new org.json.JSONException("field size");
+                                if("catalog_unit_id".equals(key)&&!value.matches("[0-9]{1,10}"))throw new org.json.JSONException("catalog ID");
+                                if("squad_assignments".equals(key)&&!value.matches("(?:Raid squad|Squad) [1-9][0-9]?(?:; (?:Raid squad|Squad) [1-9][0-9]?){0,9}"))throw new org.json.JSONException("squad assignment");
                                 found.add(key);preview.append(key).append(": ").append(value).append("\n");
                             }
                             if(found.size()!=fields.length()||found.size()<12)throw new org.json.JSONException("field shape");
-                            summary="Unit detail capture preview\nFields captured: "+found.size()+"\nField labels: "+found+"\nCopy identity: unverified";
+                            summary="Unit detail capture preview\nFields captured: "+found.size()+"\nField labels: "+found+"\nCatalog ID is not an owned-copy ID.\nCopy identity: unverified";
                         }else if("unsupported".equals(kind)){
                             String reason=result.optString("reason","");
                             java.util.List<String> allowed=java.util.Arrays.asList("layout_limit","ambiguous_detail","layout_mismatch","row_limit","unsafe_row","text_limit");
