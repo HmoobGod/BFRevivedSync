@@ -104,6 +104,14 @@ public final class GuidedUnitCollection {
         observed.putAll(staged);observedAt.putAll(times);restored=staged.size();return restored;
     }
     public int restored(){return restored;}
+    /** Owner-triggered navigation only; fresh manifest comparison is required by caller. */
+    public String nextPath(){
+        if(!active)return null;
+        for(String path:entries.keySet())if(needs(path)&&!failed.contains(path))return path;
+        for(String path:entries.keySet())if(needs(path))return path;
+        return null;
+    }
+    public String listPath(){return active?listPath:null;}
     public String summary(){return "Guided unit collection R15\nCandidate routes: "+size()+"\nCaptured details: "+captured()+"\nUncaptured routes with errors: "+failed()+"\nMatching list comparisons: "+comparisons()+"\nRestored provisional details: "+restored+"\nCollection: "+(changed?"list changed; stopped":active?"active":"stopped")+"\nRoute identifiers are provisional. No verified inventory saved or uploaded.";}
     public String preview(){StringBuilder out=new StringBuilder();int i=0;for(Map.Entry<String,String> row:entries.entrySet()){
         out.append(++i).append(". ").append(row.getValue());Map<String,String> fields=observed.get(row.getKey());

@@ -49,6 +49,8 @@ jobs:
           javac --release 8 -d "$out" app/src/main/java/com/hmoobgod/bfrevivedsync/GuidedUnitCollection.java tests/com/hmoobgod/bfrevivedsync/GuidedUnitCollectionTest.java tests/com/hmoobgod/bfrevivedsync/ProvisionalCheckpointTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.GuidedUnitCollectionTest
           java -cp "$out" com.hmoobgod.bfrevivedsync.ProvisionalCheckpointTest
+          javac --release 8 -cp "$out" -d "$out" app/src/main/java/com/hmoobgod/bfrevivedsync/{TrackerTarget,TrackerGrant,ReleasePolicy}.java tests/com/hmoobgod/bfrevivedsync/R16IntegrationTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.R16IntegrationTest
       - name: Use hosted SDK
         shell: bash
         run: |

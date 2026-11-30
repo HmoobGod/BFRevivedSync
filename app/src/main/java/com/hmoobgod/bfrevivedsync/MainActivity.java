@@ -25,6 +25,7 @@ public final class MainActivity extends Activity {
     private boolean loaded;
     private String pendingTracker;
     private boolean checkingSheets;
+    private boolean checkingUpdates;
     private boolean destroyed;
     private GuidedUnitCollection collection;
     private static final java.util.concurrent.ExecutorService CHECKPOINT_IO=java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -69,6 +70,7 @@ public final class MainActivity extends Activity {
         root.addView(captureBar);
         add(captureBar, "Capture units", this::captureUnits);
         add(captureBar, "Collection", this::collectionMenu);
+        add(captureBar, "Updates", this::checkUpdates);
         web = new WebView(this);
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
@@ -197,7 +199,7 @@ public final class MainActivity extends Activity {
         }
         final GuidedUnitCollection current=collection;
         new AlertDialog.Builder(this).setTitle("Guided collection — "+current.captured()+"/"+current.size())
-            .setItems(new String[]{"Review results","Recheck current Units list","Retry current detail","Reload Units list","Discard collection"},(d,i)->{
+            .setItems(new String[]{"Review results","Recheck current Units list","Retry current detail","Reload Units list","Open next uncaptured unit","Return to Units list","Discard collection"},(d,i)->{
                 if(current!=collection)return;
                 if(i==0)showCapturePreview(current.summary()+"\nSaved provisional details: "+savedCount+(checkpointError?" (latest save failed)":"") ,current.preview());
                 else if(i==1)scanCollectionList();
@@ -206,10 +208,16 @@ public final class MainActivity extends Activity {
                     if(current.active()&&summonerPage()&&current.isList(collectionPath(web.getUrl()))){web.reload();}
                     else status.setText("Return to the original Units list first.");
                 }
+                else if(i==4)scanCollectionList(true);
+                else if(i==5){
+                    if(current.active()&&summonerPage()&&current.isKnown(collectionPath(web.getUrl())))web.loadUrl("https://bfrevive.net"+current.listPath());
+                    else status.setText("Open a known detail page first.");
+                }
                 else confirmDeleteCheckpoint();
             }).setNegativeButton("Close",null).show();
     }
-    private void scanCollectionList(){
+    private void scanCollectionList(){scanCollectionList(false);}
+    private void scanCollectionList(boolean openNext){
         if(destroyed||!foreground||!summonerPage()||checkingSheets||STORE_WORK.get()||checkpointBusy)return;
         final String url=web.getUrl(),path=collectionPath(url);
         final GuidedUnitCollection current=collection;
@@ -232,6 +240,11 @@ public final class MainActivity extends Activity {
                 if(current==null){restoreOrStart(new GuidedUnitCollection(path,paths,labels),ticket,gen,url);return;}
                 else current.compare(path,paths,labels);
                 status.setText(collectionStatus(collection));
+                if(openNext&&current!=null&&current.active()){
+                    String next=current.nextPath();
+                    if(next==null)status.setText("All visible candidate details collected. Coverage and identities remain provisional.");
+                    else if(current.isKnown(next)&&GuidedUnitCollection.validListPath(next))web.loadUrl("https://bfrevive.net"+next);
+                }
             }catch(org.json.JSONException|IllegalArgumentException e){
                 if(current!=null)current.invalidate();
                 status.setText("No supported unique route manifest. Collection stopped; no inventory saved.");
@@ -518,6 +531,59 @@ public final class MainActivity extends Activity {
                 if(cm!=null)cm.setPrimaryClip(android.content.ClipData.newPlainText("BF capture summary",summary));
             }).show();
     }
+    /** Metadata only. Never downloads or installs updates, never follows redirects. */
+    private void checkUpdates(){
+        if(checkingUpdates)return;
+        if(!"com.hmoobgod.bfrevivedsync".equals(getPackageName())){
+            new AlertDialog.Builder(this).setTitle("Diagnostic package")
+                .setMessage("This diagnostic build cannot upgrade to the canonical signed package in place. Future release updates require the permanent owner signing key.")
+                .setPositiveButton("Open release page",(d,w)->openExternal(Uri.parse(ReleasePolicy.PAGE))).setNegativeButton("Close",null).show();return;
+        }
+        final int version;
+        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionCode;}
+        catch(android.content.pm.PackageManager.NameNotFoundException e){status.setText("Installed version unavailable.");return;}
+        checkingUpdates=true;status.setText("Checking published release metadata...");
+        new Thread(()->{
+            String message="Update check unavailable.";String release=null;
+            javax.net.ssl.HttpsURLConnection conn=null;
+            try{
+                conn=(javax.net.ssl.HttpsURLConnection)new java.net.URL(ReleasePolicy.API).openConnection();
+                conn.setInstanceFollowRedirects(false);conn.setConnectTimeout(10000);conn.setReadTimeout(10000);
+                conn.setRequestProperty("Accept","application/vnd.github+json");
+                conn.setRequestProperty("User-Agent","BF-Revived-Sync");
+                int code=conn.getResponseCode();
+                if(code==404)message="No published canonical release found.";
+                else if(code==200){
+                    byte[] bytes;
+                    try(java.io.InputStream in=conn.getInputStream();java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
+                        byte[] b=new byte[4096];int k;while((k=in.read(b))!=-1){if(out.size()+k>262144)throw new java.io.IOException("metadata limit");out.write(b,0,k);}bytes=out.toByteArray();
+                    }
+                    org.json.JSONObject o=new org.json.JSONObject(new String(bytes,java.nio.charset.StandardCharsets.UTF_8));
+                    String tag=o.getString("tag_name"),page=o.getString("html_url");
+                    org.json.JSONArray assets=o.getJSONArray("assets");
+                    if(assets.length()>100)throw new java.io.IOException("asset limit");
+                    int matches=0;boolean accepted=false;
+                    for(int i=0;i<assets.length();i++){
+                        org.json.JSONObject item=assets.getJSONObject(i);
+                        if(ReleasePolicy.ASSET.equals(item.optString("name"))){matches++;
+                            accepted=ReleasePolicy.eligible(version,tag,o.getBoolean("draft"),o.getBoolean("prerelease"),page,item.optString("name"),item.optString("digest"),item.optLong("size",-1))&&"uploaded".equals(item.optString("state"));
+                        }
+                    }
+                    if(matches==1&&accepted){release=page;message="Newer canonical release metadata found. APK signature has not been verified by this check. Use Android's normal installer only for a trusted owner-signed release.";}
+                    else if(ReleasePolicy.version(tag)>0&&ReleasePolicy.version(tag)<=version)message="No newer canonical version reported.";
+                    else message="No eligible canonical update metadata.";
+                }
+            }catch(java.io.IOException|org.json.JSONException|RuntimeException ignored){}
+            finally{if(conn!=null)conn.disconnect();}
+            final String shown=message,link=release;
+            runOnUiThread(()->{
+                checkingUpdates=false;if(destroyed)return;
+                AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Release check").setMessage(shown).setNegativeButton("Close",null);
+                if(link!=null)dialog.setPositiveButton("Open release",(d,w)->openExternal(Uri.parse(link)));
+                dialog.show();
+            });
+        },"release-metadata-check").start();
+    }
     private void chooseTracker() {
         if(checkingSheets||STORE_WORK.get())return;
         pendingUploadAccount=null;
@@ -525,7 +591,7 @@ public final class MainActivity extends Activity {
         input.setSingleLine(true);input.setHint("Designated Google Sheets URL or ID");
         input.setText(getPreferences(MODE_PRIVATE).getString("tracker",""));
         new AlertDialog.Builder(this).setTitle("Check designated tracker")
-            .setMessage("Read only: checks the existing sync-tab header. Google may require a per-file grant; a URL alone does not grant access. No inventory will be sent.")
+            .setMessage("Select the exact designated spreadsheet in Google’s file picker to grant per-file access. The app will only check the existing sync-tab header. No inventory will be sent.")
             .setView(input).setNegativeButton("Cancel",null)
             .setPositiveButton("Authorize",(d,w)->{
                 try{pendingTracker=TrackerTarget.parse(input.getText().toString());}
@@ -570,9 +636,18 @@ public final class MainActivity extends Activity {
     private void startSheetsAuth() {
         checkingSheets=true;
         status.setText("Requesting Google file authorization...");
-        com.google.android.gms.auth.api.identity.AuthorizationRequest req=
+        com.google.android.gms.auth.api.identity.AuthorizationRequest.Builder builder=
             com.google.android.gms.auth.api.identity.AuthorizationRequest.builder()
-            .setRequestedScopes(java.util.Collections.singletonList(new com.google.android.gms.common.api.Scope(DRIVE_FILE))).build();
+            .setRequestedScopes(java.util.Collections.singletonList(new com.google.android.gms.common.api.Scope(DRIVE_FILE)))
+            .setOptOutIncludingGrantedScopes(true);
+        if(pendingUploadAccount==null){
+            builder.setPrompt(com.google.android.gms.auth.api.identity.AuthorizationRequest.Prompt.CONSENT)
+                .addResourceParameter(com.google.android.gms.auth.api.identity.AuthorizationRequest.ResourceParameter.PICKER_OAUTH_TRIGGER,"true")
+                .addResourceParameter(com.google.android.gms.auth.api.identity.AuthorizationRequest.ResourceParameter.PICKER_MIMETYPES,"application/vnd.google-apps.spreadsheet")
+                .addResourceParameter(com.google.android.gms.auth.api.identity.AuthorizationRequest.ResourceParameter.PICKER_FILE_IDS,pendingTracker)
+                .addResourceParameter(com.google.android.gms.auth.api.identity.AuthorizationRequest.ResourceParameter.PICKER_ALLOW_MULTIPLE,"false");
+        }
+        com.google.android.gms.auth.api.identity.AuthorizationRequest req=builder.build();
         com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(this).authorize(req)
             .addOnSuccessListener(this,r->{
                 if(destroyed||!checkingSheets)return;
@@ -591,7 +666,9 @@ public final class MainActivity extends Activity {
     }
     private void checkHeader(com.google.android.gms.auth.api.identity.AuthorizationResult result){
         String token=result.getAccessToken();
-        if(token==null||token.isEmpty()||result.getGrantedScopes()==null||!result.getGrantedScopes().contains(DRIVE_FILE)||pendingTracker==null){finishCheck("Required Google file permission not granted.");return;}
+        android.os.Bundle params=result.getTokenResponseParams();
+        String picked=params==null?null:params.getString("picked_file_ids");
+        if(token==null||token.isEmpty()||!TrackerGrant.allowed(pendingTracker,result.getGrantedScopes(),picked,pendingUploadAccount==null)){finishCheck("The designated file and exact drive.file scope were not confirmed. Nothing sent. Retry Check Sheets and select the specified tracker.");return;}
         final String target=pendingTracker;
         final String uploadAccount=pendingUploadAccount;
         if(!STORE_WORK.compareAndSet(false,true)){finishCheck("Another operation is in progress.");return;}
