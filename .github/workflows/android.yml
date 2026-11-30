@@ -99,6 +99,8 @@ jobs:
           out=$(mktemp -d)
           javac --release 8 -d "$out" app/src/main/java/com/hmoobgod/bfrevivedsync/CompanionReference.java tests/com/hmoobgod/bfrevivedsync/CompanionReferenceTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.CompanionReferenceTest
+          javac --release 8 -cp "$out" -d "$out" app/src/main/java/com/hmoobgod/bfrevivedsync/CompanionCache.java tests/com/hmoobgod/bfrevivedsync/CompanionCacheTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.CompanionCacheTest
       - name: Use hosted runner Android SDK
         shell: bash
         run: |

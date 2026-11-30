@@ -46,6 +46,7 @@ public final class MainActivity extends Activity {
     private static final int AUTH_REQUEST=604, COMPANION_REQUEST=605;
     private CompanionReference companionReference;
     private boolean companionBusy;
+    private boolean companionCacheError;
     private static final String DRIVE_FILE="https://www.googleapis.com/auth/drive.file";
 
     static boolean trusted(Uri uri) {
@@ -128,6 +129,7 @@ public final class MainActivity extends Activity {
                 if (request.isForMainFrame()) { loaded=false; navigation++; collectionGeneration++; if(collection!=null)collection.fail(collectionPath(request.getUrl().toString())); status.setText("Page failed to load. Retry My Summoner or Browser."); }
             }
         });
+        restoreCompanion();
         web.loadUrl(HOME);
     }
     private void add(LinearLayout bar, String text, Runnable action) {
@@ -275,8 +277,9 @@ public final class MainActivity extends Activity {
     private void companionMenu(){
         if(destroyed||companionBusy||checkingSheets||STORE_WORK.get())return;
         String state=companionReference==null?"No private reference loaded.":companionReference.size()+" private catalog entries loaded.";
-        new AlertDialog.Builder(this).setTitle("Companion reference").setMessage(state+"\nSelect your own BF Companion 5.6.110 APK in the Android file picker. The exact SHA256 is checked; only catalog metadata is read, never installed or executed. Reference is held in memory until app restart and never sent to Sheets.")
-            .setNegativeButton("Close",null).setNeutralButton("Clear reference",(d,w)->{companionReference=null;status.setText("Private reference cleared.");})
+        if(companionCacheError)state+=" Saved reference unreadable or not verified. Choose APK again or clear it.";
+        new AlertDialog.Builder(this).setTitle("Companion reference").setMessage(state+"\nSelect your own BF Companion 5.6.110 APK in the Android file picker. The exact SHA256 is checked; only catalog metadata is read, never installed or executed. Reference is saved in private no-backup storage and restored locally on restart. It is never sent to Sheets.")
+            .setNegativeButton("Close",null).setNeutralButton("Clear reference",(d,w)->clearCompanion())
             .setPositiveButton("Choose APK",(d,w)->{
                 if(companionBusy||checkingSheets||STORE_WORK.get())return;
                 Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT);pick.addCategory(Intent.CATEGORY_OPENABLE);pick.setType("*/*");pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -287,18 +290,44 @@ public final class MainActivity extends Activity {
         if(destroyed||companionBusy||checkingSheets||STORE_WORK.get()||uri==null||!"content".equals(uri.getScheme()))return;
         companionBusy=true;status.setText("Verifying private Companion APK locally...");
         final android.content.Context ctx=getApplicationContext();
-        new Thread(()->{
+        CHECKPOINT_IO.execute(()->{
             CompanionReference loadedRef=null;
             try(java.io.InputStream in=ctx.getContentResolver().openInputStream(uri)){
                 if(in==null)throw new java.io.IOException("No input");
-                loadedRef=CompanionReference.load(in,ctx.getCacheDir(),CompanionJson::decode);
+                loadedRef=CompanionReference.load(in,ctx.getCacheDir(),(v,u,i)->{
+                    CompanionReference ref=CompanionJson.decode(v,u,i);
+                    new CompanionCacheFile(ctx).write(CompanionCache.pack(v,u,i));
+                    return ref;
+                });
             }catch(java.io.IOException|RuntimeException ignored){}
             final CompanionReference result=loadedRef;
             runOnUiThread(()->{if(destroyed)return;companionBusy=false;
-                if(result==null){status.setText("Companion import rejected or unreadable; previous reference unchanged.");return;}
-                companionReference=result;status.setText("Private Companion reference loaded: "+result.size()+" entries. Capture or review observations to see candidates; no tracker changes.");
+                if(result==null){companionCacheError=true;status.setText("Companion import or private save not verified; existing in-memory reference retained.");return;}
+                companionCacheError=false;companionReference=result;status.setText("Private Companion reference saved and loaded: "+result.size()+" entries. No tracker changes.");
             });
-        },"companion-reference").start();
+        });
+    }
+    private void restoreCompanion(){
+        companionBusy=true;
+        final CompanionCacheFile disk=new CompanionCacheFile(getApplicationContext());
+        CHECKPOINT_IO.execute(()->{
+            CompanionReference restored=null;boolean error=false;
+            try{byte[] bytes=disk.read();if(bytes!=null)restored=CompanionCache.restore(bytes,CompanionJson::decode);}
+            catch(java.io.IOException|RuntimeException e){error=true;}
+            final CompanionReference ref=restored;final boolean failed=error;
+            runOnUiThread(()->{if(destroyed)return;companionReference=ref;companionCacheError=failed;companionBusy=false;});
+        });
+    }
+    private void clearCompanion(){
+        if(destroyed||companionBusy||checkingSheets||STORE_WORK.get())return;
+        companionBusy=true;final CompanionCacheFile disk=new CompanionCacheFile(getApplicationContext());
+        CHECKPOINT_IO.execute(()->{
+            boolean ok=false;try{disk.delete();ok=true;}catch(java.io.IOException|RuntimeException ignored){}
+            final boolean deleted=ok;runOnUiThread(()->{if(destroyed)return;companionBusy=false;companionCacheError=!deleted;
+                if(deleted)companionReference=null;
+                status.setText(deleted?"Private Companion reference cleared. Inventory drafts unchanged.":"Private reference deletion not verified.");
+            });
+        });
     }
     private String companionPreview(java.util.List<java.util.List<String>> rows){
         return companionReference==null?"":companionReference.preview(rows);
