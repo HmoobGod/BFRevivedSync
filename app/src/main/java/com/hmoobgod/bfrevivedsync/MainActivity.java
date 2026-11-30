@@ -192,13 +192,16 @@ public final class MainActivity extends Activity {
                 }).show();return;
         }
         final GuidedUnitCollection current=collection;
-        new AlertDialog.Builder(this).setTitle("Guided collection")
-            .setMessage(current.summary())
-            .setItems(new String[]{"Review results","Recheck current Units list","Retry current detail","Discard collection"},(d,i)->{
+        new AlertDialog.Builder(this).setTitle("Guided collection — "+current.captured()+"/"+current.size())
+            .setItems(new String[]{"Review results","Recheck current Units list","Retry current detail","Reload Units list","Discard collection"},(d,i)->{
                 if(current!=collection)return;
                 if(i==0)showCapturePreview(current.summary(),current.preview());
                 else if(i==1)scanCollectionList();
                 else if(i==2)scheduleCollectionCapture();
+                else if(i==3){
+                    if(current.active()&&summonerPage()&&current.isList(collectionPath(web.getUrl()))){web.reload();}
+                    else status.setText("Return to the original Units list first.");
+                }
                 else new AlertDialog.Builder(this).setTitle("Discard local collection?").setMessage("This clears the temporary observations, not your account.")
                     .setNegativeButton("Keep",null).setPositiveButton("Discard",(dd,ww)->{if(collection==current){discardCollection();status.setText("Collection discarded.");}}).show();
             }).setNegativeButton("Close",null).show();
@@ -225,13 +228,14 @@ public final class MainActivity extends Activity {
                 for(int i=0;i<count;i++){paths.add(routes.getString(i));labels.add(rows.getString(i));}
                 if(current==null)collection=new GuidedUnitCollection(path,paths,labels);
                 else current.compare(path,paths,labels);
-                status.setText(collection.summary());
+                status.setText(collectionStatus(collection));
             }catch(org.json.JSONException|IllegalArgumentException e){
                 if(current!=null)current.invalidate();
                 status.setText("No supported unique route manifest. Collection stopped; no inventory saved.");
             }
         });
     }
+    private String collectionStatus(GuidedUnitCollection c){return "Collection: "+c.captured()+"/"+c.size()+" details; "+c.failed()+" errors; "+c.comparisons()+" matching list checks"+(c.active()?".":"; stopped.");}
     private void scheduleCollectionCapture(){
         if(collection==null||!foreground||!summonerPage()||checkingSheets||STORE_WORK.get())return;
         final String url=web.getUrl(),path=collectionPath(url);
@@ -247,22 +251,27 @@ public final class MainActivity extends Activity {
     private void attemptCollectionCapture(GuidedUnitCollection current,long ticket,long gen,String url,String path,int attempt){
         if(!validCollectionAttempt(current,ticket,gen,url,path))return;
         final String script;
-        try{script=collectionScript("detail_evidence.js");}
-        catch(java.io.IOException e){current.fail(path);status.setText(current.summary());return;}
+        try{
+            // Use the previous parser's ambiguity gate before the evidence fallback.
+            script="(function(){const first="+collectionScript("unit_capture.js")+"; if(!first)return null; if(first.kind==='detail')return {version:1,kind:'full',fields:first.fields}; if(first.kind==='unsupported'&&first.reason==='layout_mismatch')return "+collectionScript("detail_evidence.js")+";return null;})()";
+        }
+        catch(java.io.IOException e){current.fail(path);status.setText(collectionStatus(current));return;}
         web.evaluateJavascript(script,raw->{
             if(!validCollectionAttempt(current,ticket,gen,url,path))return;
             try{
                 if(raw==null||raw.length()>100000)throw new org.json.JSONException("size");
                 org.json.JSONObject obj=new org.json.JSONObject(raw);
-                if(obj.getInt("version")!=1||!"evidence".equals(obj.getString("kind"))||!"label_neighborhoods".equals(obj.getString("reason"))||obj.getJSONArray("conflicts").length()!=0)throw new org.json.JSONException("evidence");
-                org.json.JSONObject partial=obj.getJSONObject("partialFields"),fields=obj.getJSONObject("fields");
-                if(partial.length()!=GuidedUnitCollection.CORE.size())throw new org.json.JSONException("field count");
+                if(obj.getInt("version")!=1)throw new org.json.JSONException("version");
+                boolean full="full".equals(obj.getString("kind"));
+                if(!full&&(!"evidence".equals(obj.getString("kind"))||!"label_neighborhoods".equals(obj.getString("reason"))||obj.getJSONArray("conflicts").length()!=0))throw new org.json.JSONException("evidence");
+                org.json.JSONObject fields=obj.getJSONObject("fields"),partial=full?fields:obj.getJSONObject("partialFields");
+                if(!full&&partial.length()!=GuidedUnitCollection.CORE.size())throw new org.json.JSONException("field count");
                 java.util.Map<String,String> values=new java.util.LinkedHashMap<>();
                 for(String key:GuidedUnitCollection.CORE){String v=partial.getString(key);if(!v.equals(fields.getString(key)))throw new org.json.JSONException("field disagreement");values.put(key,v);}
-                if(current.accept(path,values)){status.setText(current.summary());return;}
+                if(current.accept(path,values)){status.setText(collectionStatus(current));return;}
             }catch(org.json.JSONException ignored){}
             if(attempt<3)web.postDelayed(()->attemptCollectionCapture(current,ticket,gen,url,path,attempt+1),1000);
-            else{current.fail(path);status.setText(current.summary()+"\nRetry by reopening the detail.");}
+            else{current.fail(path);status.setText(collectionStatus(current)+" Retry by reopening the detail.");}
         });
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(web!=null)scheduleCollectionCapture();}
