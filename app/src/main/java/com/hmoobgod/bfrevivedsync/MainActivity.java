@@ -43,7 +43,9 @@ public final class MainActivity extends Activity {
     private boolean categoriesLoaded,categoryBusy;
     private long categoryEpoch;
     private static final java.util.concurrent.atomic.AtomicBoolean STORE_WORK=new java.util.concurrent.atomic.AtomicBoolean();
-    private static final int AUTH_REQUEST=604;
+    private static final int AUTH_REQUEST=604, COMPANION_REQUEST=605;
+    private CompanionReference companionReference;
+    private boolean companionBusy;
     private static final String DRIVE_FILE="https://www.googleapis.com/auth/drive.file";
 
     static boolean trusted(Uri uri) {
@@ -212,7 +214,7 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Guided collection — "+current.captured()+"/"+current.size())
             .setItems(new String[]{"Review results","Recheck current Units list","Retry current detail","Reload Units list","Open next uncaptured unit","Return to Units list","Discard collection"},(d,i)->{
                 if(current!=collection)return;
-                if(i==0)showCapturePreview(current.summary()+"\nSaved provisional details: "+savedCount+(checkpointError?" (latest save failed)":"") ,current.preview());
+                if(i==0)showCapturePreview(current.summary()+"\nSaved provisional details: "+savedCount+(checkpointError?" (latest save failed)":"") ,current.preview()+unitCompanionPreview(current));
                 else if(i==1)scanCollectionList();
                 else if(i==2)scheduleCollectionCapture();
                 else if(i==3){
@@ -270,10 +272,46 @@ public final class MainActivity extends Activity {
     private void detachCategories(){
         categoryEpoch++; categoriesLoaded=false; categoryDrafts.clear();
     }
+    private void companionMenu(){
+        if(destroyed||companionBusy||checkingSheets||STORE_WORK.get())return;
+        String state=companionReference==null?"No private reference loaded.":companionReference.size()+" private catalog entries loaded.";
+        new AlertDialog.Builder(this).setTitle("Companion reference").setMessage(state+"\nSelect your own BF Companion 5.6.110 APK in the Android file picker. The exact SHA256 is checked; only catalog metadata is read, never installed or executed. Reference is held in memory until app restart and never sent to Sheets.")
+            .setNegativeButton("Close",null).setNeutralButton("Clear reference",(d,w)->{companionReference=null;status.setText("Private reference cleared.");})
+            .setPositiveButton("Choose APK",(d,w)->{
+                if(companionBusy||checkingSheets||STORE_WORK.get())return;
+                Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT);pick.addCategory(Intent.CATEGORY_OPENABLE);pick.setType("*/*");pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try{startActivityForResult(pick,COMPANION_REQUEST);}catch(android.content.ActivityNotFoundException e){status.setText("Android file picker unavailable.");}
+            }).show();
+    }
+    private void importCompanion(Uri uri){
+        if(destroyed||companionBusy||checkingSheets||STORE_WORK.get()||uri==null||!"content".equals(uri.getScheme()))return;
+        companionBusy=true;status.setText("Verifying private Companion APK locally...");
+        final android.content.Context ctx=getApplicationContext();
+        new Thread(()->{
+            CompanionReference loadedRef=null;
+            try(java.io.InputStream in=ctx.getContentResolver().openInputStream(uri)){
+                if(in==null)throw new java.io.IOException("No input");
+                loadedRef=CompanionReference.load(in,ctx.getCacheDir(),CompanionJson::decode);
+            }catch(java.io.IOException|RuntimeException ignored){}
+            final CompanionReference result=loadedRef;
+            runOnUiThread(()->{if(destroyed)return;companionBusy=false;
+                if(result==null){status.setText("Companion import rejected or unreadable; previous reference unchanged.");return;}
+                companionReference=result;status.setText("Private Companion reference loaded: "+result.size()+" entries. Capture or review observations to see candidates; no tracker changes.");
+            });
+        },"companion-reference").start();
+    }
+    private String companionPreview(java.util.List<java.util.List<String>> rows){
+        return companionReference==null?"":companionReference.preview(rows);
+    }
+    private String unitCompanionPreview(GuidedUnitCollection current){
+        if(companionReference==null)return "";
+        try{return companionPreview(current.provisionalSnapshot().rows());}
+        catch(java.io.IOException|RuntimeException e){return "\n\nReference preview needs a freshly rechecked collection list.";}
+    }
     private void categoryMenu(){
         if(categoryBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         new AlertDialog.Builder(this).setTitle("Private provisional category drafts")
-            .setItems(new String[]{"Resume / initialize drafts","Review saved drafts","Sync non-unit categories","Sync captured units only","Open public item catalog","Delete saved category drafts"},(d,i)->{
+            .setItems(new String[]{"Resume / initialize drafts","Review saved drafts","Sync non-unit categories","Sync captured units only","Open public item catalog","Companion reference","Delete saved category drafts"},(d,i)->{
                 if(i==0)resumeCategories(false);
                 else if(i==1){
                     if(!categoriesLoaded){resumeCategories(false);return;}
@@ -283,6 +321,7 @@ public final class MainActivity extends Activity {
                 }else if(i==2)syncCategories();
                 else if(i==3)scanCollectionList(false,true);
                 else if(i==4)openPublicCatalog();
+                else if(i==5)companionMenu();
                 else new AlertDialog.Builder(this).setTitle("Delete local category drafts?").setMessage("This clears only private provisional category observations, not game data or tracker history.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(x,y)->deleteCategoryDrafts()).show();
             }).setNegativeButton("Close",null).show();
     }
@@ -565,6 +604,7 @@ public final class MainActivity extends Activity {
             if(snap.canPreserveView())preview.append("Distinct rendered views are preserved separately. If normal scrolling reveals additional entries, capture again. Overlapping views are not combined into totals.\n");
         }
         for(java.util.List<String> row:snap.rows())if(!row.get(7).isEmpty())preview.append(row.get(5)).append(" ").append(row.get(7)).append(": ").append(row.get(8)).append("\n");
+        preview.append(companionPreview(snap.rows()));
         android.widget.ScrollView scroll=new android.widget.ScrollView(this);TextView view=new TextView(this);view.setText(preview.toString());scroll.addView(view);
         new AlertDialog.Builder(this).setTitle("Review captured category").setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Keep draft",(d,w)->{
             if(!validCategoryView(ticket,gen,url))return;
@@ -1064,6 +1104,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==COMPANION_REQUEST){if(result==RESULT_OK&&data!=null)importCompanion(data.getData());return;}
         if(request!=AUTH_REQUEST)return;
         if(result!=RESULT_OK||data==null||pendingTracker==null||!checkingSheets){finishCheck("Google authorization canceled; no data sent.");return;}
         try{checkHeader(com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data));}

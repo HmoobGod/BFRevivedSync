@@ -94,6 +94,11 @@ jobs:
           java -cp "$out" com.hmoobgod.bfrevivedsync.SphereEvidenceTest
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/ViewCoverageTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.ViewCoverageTest
+      - name: Private Companion reference regression checks
+        run: |
+          out=$(mktemp -d)
+          javac --release 8 -d "$out" app/src/main/java/com/hmoobgod/bfrevivedsync/CompanionReference.java tests/com/hmoobgod/bfrevivedsync/CompanionReferenceTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.CompanionReferenceTest
       - name: Use hosted runner Android SDK
         shell: bash
         run: |
