@@ -28,8 +28,12 @@
   }
   const rules={HP:'hp',ATK:'atk',DEF:'def',REC:'rec',COST:'cost',SP:'sp',LV:'level',LEVEL:'level','BB LV':'bb_level','SBB LV':'sbb_level',BB:'bb_level',SBB:'sbb_level',TYPE:'type',RARITY:'rarity'};
   const num='(?:[0-9]{1,3}(?:,[0-9]{3}){1,3}|[0-9]{1,12})';
-  const values={};
-  function value(label,s){
+  const values={}, observedSpanValues={};
+  // R12 device report: exact label+value in a SPAN whose parent is SPAN.
+  // The six candidates have no conflicts. Do not infer SP/IMP/burst associations
+  // from masked samples; do not admit a generic global label as a unit copy ID.
+  const spanCore=['hp','atk','def','rec','cost','level'];
+  function value(label,s,observedSpan){
     const key=rules[label];if(!key)return;
     const prefix=label.replace(' ','\\s*')+'\\.?\\s*[:=]?\\s*';
     let pattern=num;
@@ -40,7 +44,11 @@
     if(key==='bb_level'||key==='sbb_level')pattern='[0-9]{1,3}';
     const m=s.match(new RegExp('^'+prefix+'('+pattern+')$','i'));
     if(!m)return;
-    (values[key]||(values[key]=new Set())).add(m[1].replace(/\s+/g,''));
+    const v=m[1].replace(/\s+/g,'');
+    (values[key]||(values[key]=new Set())).add(v);
+    if(observedSpan&&spanCore.includes(key)&&(key!=='level'||label==='LEVEL')){
+      (observedSpanValues[key]||(observedSpanValues[key]=new Set())).add(v);
+    }
   }
   const nodes=document.querySelectorAll('div,span,p,dt,dd,li,section,article,dl,strong,b,small,label,td,th,tr,h1,h2,h3,h4,a,main');
   if(nodes.length>30000)return {version:1,kind:'evidence',reason:'node_limit',samples:[],fields:{},conflicts:[],scanned:0};
@@ -56,7 +64,7 @@
     for(let depth=0;depth<=3&&e;depth++,e=e.parentElement){
       if(!visible(e)||e.querySelector('form,input,textarea,select,[hidden],[aria-hidden="true"]'))break;
       const t=txt(e);if(t.length>240)break;
-      value(label,t);
+      value(label,t,depth===0&&e.tagName==='SPAN'&&e.parentElement&&e.parentElement.tagName==='SPAN'&&visible(e.parentElement));
       const sh=shape(t);if(!sh)continue;
       const sample={label,tag:tag(e),parent:tag(e.parentElement||{}),depth,children:Math.min(e.children?e.children.length:0,99),shape:sh};
       const key=JSON.stringify(sample);
@@ -69,5 +77,11 @@
   for(const key of Object.keys(values).sort()){
     if(values[key].size===1)fields[key]=Array.from(values[key])[0];else conflicts.push(key);
   }
-  return {version:1,kind:'evidence',reason:samples.length?'label_neighborhoods':'no_recognized_labels',samples,fields,conflicts,scanned};
+  const result={version:1,kind:'evidence',reason:samples.length?'label_neighborhoods':'no_recognized_labels',samples,fields,conflicts,scanned};
+  // Preview-only admission. All six must match the observed structure and agree
+  // with broader label evidence. Never merge across copies or imply completeness.
+  if(conflicts.length===0&&spanCore.every(k=>observedSpanValues[k]&&observedSpanValues[k].size===1&&observedSpanValues[k].has(fields[k]))){
+    result.partialFields=Object.fromEntries(spanCore.map(k=>[k,fields[k]]));
+  }
+  return result;
 })()

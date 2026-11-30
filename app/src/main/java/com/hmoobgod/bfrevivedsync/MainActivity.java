@@ -305,6 +305,24 @@ public final class MainActivity extends Activity {
                     if(!keys.contains(key)||conflicted.contains(key)||found.contains(key))throw new org.json.JSONException("conflict");
                     conflicted.add(key);
                 }
+                if(result.has("partialFields")){
+                    org.json.JSONObject partial=result.getJSONObject("partialFields");
+                    java.util.List<String> core=java.util.Arrays.asList("hp","atk","def","rec","cost","level");
+                    if(partial.length()!=core.size()||!conflicted.isEmpty()||!"label_neighborhoods".equals(reason))throw new org.json.JSONException("partial fields");
+                    StringBuilder local=new StringBuilder("Partial detail observations (local only):\n");
+                    for(String key:core){
+                        String v=partial.getString(key);
+                        if(!found.contains(key)||!v.equals(fields.getString(key)))throw new org.json.JSONException("partial disagreement");
+                        local.append(key).append(": ").append(v).append("\n");
+                    }
+                    if("layout_mismatch".equals(failure)){
+                        Uri detail=Uri.parse(url);
+                        String path=detail.getEncodedPath();
+                        previousDetailPath=trusted(detail)&&detail.getEncodedQuery()==null&&detail.getEncodedFragment()==null&&path!=null&&path.matches("/my-summoner/[A-Za-z0-9_./-]{1,512}")?path:null;
+                        showCapturePreview("Partial unit detail capture R13\nFields captured: "+core.size()+"\nField labels: "+core+"\nUnresolved: type, rarity, Imps, SP, BB/SBB, equipment and copy identity.\nRoute comparison ready: "+(previousDetailPath!=null?"yes":"no")+"\nNo inventory saved or uploaded.",local.toString());
+                        return;
+                    }
+                }
                 summary.append("\nCandidate labels: ").append(found).append("\nConflicting labels: ").append(conflicted).append("\nNumbers and unknown text masked; no inventory saved.");
                 showCapturePreview(summary.toString(),preview.toString());
             }catch(org.json.JSONException e){showCapturePreview("Detail evidence rejected: unexpected result shape.","Nothing saved or uploaded.");}
