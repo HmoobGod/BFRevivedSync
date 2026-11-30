@@ -40,28 +40,39 @@
  const numeric=s=>/^(?:[0-9]{1,3}(?:,[0-9]{3}){1,3}|[0-9]{1,12})$/.test(s);
  const generic=s=>/^(?:image|icon|item|sphere|unknown|empty|details?|view details?|open|button|graphic|placeholder)$/i.test(s);
  const nameLike=s=>safe(s)&&/\p{L}/u.test(s)&&!generic(s)&&!/^quantity\s*:/i.test(s);
+ function catalogLink(nodes){
+   const ids=new Set();
+   for(const node of nodes){if(node.tagName!=='A')continue;const href=node.getAttribute('href');if(!href||href.length>300)continue;
+     const m=href.match(/^(?:https:\/\/bfrevive\.net)?\/items\/([1-9][0-9]{0,9})-[a-z0-9]+(?:-[a-z0-9]+)*\/$/);
+     if(m)ids.add(m[1]);
+   }
+   return ids.size===1?[...ids][0]:ids.size>1?false:null;
+ }
  function tile(e){
    const s=read(e),graphics=query(e,'img,svg,[role="img"]',128),controls=query(e,'a,button,[role="button"]',128);
    if(!graphics||!controls)return {reason:'oversized'};
-   const labels=new Set();let unsafeLabel=false;
+   const labels=new Set();let unsafeLabel=false;const catalogId=catalogLink(controls);
    for(const node of [e,...graphics,...controls]){
      const attrs=graphics.includes(node)?['alt','aria-label','title']:['aria-label','title'];
      for(const k of attrs){const raw=node.getAttribute(k);if(!raw)continue;const v=norm(raw);if(!v)continue;if(!safe(v)){unsafeLabel=true;continue;}if(nameLike(v))labels.add(v);}
    }
    // Accessible link text is a candidate label, never its private URL.
    for(const node of controls){const label=read(node);if(node.tagName==='A')d.detailLinks++;if(nameLike(label)&&!/^quantity\s*:/i.test(label))labels.add(label);}
+   if(catalogId===false)return {reason:'conflicting'};
    if(s.length>256)return {reason:'oversized'};
    if(s&&!safe(s))return {reason:'unsafe'};
    if(unsafeLabel)return {reason:'unsafe'};
    const q=s.match(/^quantity\s*:\s*([0-9,]+)$/i);
    const quantity=q&&numeric(q[1])?q[1]:null;
-   if(s&&!numeric(s)&&!quantity&&!generic(s))return {row:{rendered_entry_label:s}};
+   if(s&&!numeric(s)&&!quantity&&!generic(s)){const row={rendered_entry_label:s};if(catalogId){row.catalog_item_id=catalogId;row.catalog_match_source='VISIBLE_PUBLIC_ITEM_LINK';}return {row};}
    if(labels.size>1)return {reason:'conflicting'};
    if(labels.size===1){const row={name:[...labels][0],name_source:'VISIBLE_ACCESSIBILITY_LABEL'};d.accessibilityNames++;
      if(quantity){row.quantity=quantity;d.explicitQuantities++;}
      else if(numeric(s)){row.visible_numeric_text=s;d.numericOverlays++;}
+     if(catalogId&&categories.some(c=>c==='ITEMS'||c==='SPHERES')){row.catalog_item_id=catalogId;row.catalog_match_source='VISIBLE_PUBLIC_ITEM_LINK';}
      return {row};
    }
+   if(catalogId&&categories.some(c=>c==='ITEMS'||c==='SPHERES'))return {row:{catalog_item_id:catalogId,catalog_match_source:'VISIBLE_PUBLIC_ITEM_LINK'}};
    return {reason:numeric(s)||quantity?'numericOnly':graphics.length?'graphical':'blank'};
  }
  const rows=[];if(lists.length){

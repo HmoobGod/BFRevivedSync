@@ -82,6 +82,9 @@ jobs:
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/TileSyncTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.TileSyncTest
           node tests/tile_capture_test.js
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/PublicItemCatalogTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.PublicItemCatalogTest
+          node tests/public_item_catalog_test.js
       - name: Use hosted runner Android SDK
         shell: bash
         run: |
@@ -104,6 +107,6 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r24-graphical-tiles
+          name: bf-sync-r25-public-catalog
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

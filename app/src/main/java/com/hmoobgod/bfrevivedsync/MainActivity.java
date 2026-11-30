@@ -273,7 +273,7 @@ public final class MainActivity extends Activity {
     private void categoryMenu(){
         if(categoryBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         new AlertDialog.Builder(this).setTitle("Private provisional category drafts")
-            .setItems(new String[]{"Resume / initialize drafts","Review saved drafts","Sync non-unit categories","Sync captured units only","Delete saved category drafts"},(d,i)->{
+            .setItems(new String[]{"Resume / initialize drafts","Review saved drafts","Sync non-unit categories","Sync captured units only","Open public item catalog","Delete saved category drafts"},(d,i)->{
                 if(i==0)resumeCategories(false);
                 else if(i==1){
                     if(!categoriesLoaded){resumeCategories(false);return;}
@@ -282,6 +282,7 @@ public final class MainActivity extends Activity {
                     new AlertDialog.Builder(this).setTitle("Private category drafts").setMessage(summary.toString()+"\nAccount identity is unverified.").setPositiveButton("Close",null).show();
                 }else if(i==2)syncCategories();
                 else if(i==3)scanCollectionList(false,true);
+                else if(i==4)openPublicCatalog();
                 else new AlertDialog.Builder(this).setTitle("Delete local category drafts?").setMessage("This clears only private provisional category observations, not game data or tracker history.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(x,y)->deleteCategoryDrafts()).show();
             }).setNegativeButton("Close",null).show();
     }
@@ -332,7 +333,77 @@ public final class MainActivity extends Activity {
     private boolean validCategoryView(long ticket,long gen,String url){
         return !destroyed&&foreground&&!categoryBusy&&!checkingSheets&&!STORE_WORK.get()&&categoriesLoaded&&ticket==navigation&&gen==collectionGeneration&&summonerPage()&&url.equals(web.getUrl());
     }
+    private String publicCatalogSection(){
+        if(!loaded||web==null)return null;
+        Uri u=Uri.parse(web.getUrl()==null?"":web.getUrl());
+        if(!trusted(u)||u.getEncodedQuery()!=null||u.getEncodedFragment()!=null||!PublicItemCatalog.sections().contains(u.getEncodedPath()))return null;
+        return u.getEncodedPath();
+    }
+    private void openPublicCatalog(){
+        if(categoryBusy||checkingSheets||STORE_WORK.get())return;
+        String[] sections=PublicItemCatalog.sections().toArray(new String[0]);
+        new AlertDialog.Builder(this).setTitle("Open public catalog (optional)")
+            .setItems(sections,(d,i)->{
+                if(destroyed||categoryBusy||checkingSheets||STORE_WORK.get())return;
+                web.loadUrl("https://bfrevive.net"+sections[i]);
+                status.setText("After the public list loads, press Capture category to import public item references. Private drafts remain on disk.");
+            }).setNegativeButton("Cancel",null).show();
+    }
+    private java.util.Map<String,String> parsePublicCatalog(String section,String raw)throws java.io.IOException,org.json.JSONException{
+        if(raw==null||raw.length()>1000000)throw new org.json.JSONException("catalog size");
+        org.json.JSONObject o=new org.json.JSONObject(raw);
+        if(o.getInt("version")!=1||!section.equals(o.getString("section")))throw new org.json.JSONException("catalog section");
+        org.json.JSONArray rows=o.getJSONArray("entries");
+        if(rows.length()<1||rows.length()>2500)throw new org.json.JSONException("catalog count");
+        java.util.Map<String,String> values=new java.util.LinkedHashMap<>();
+        for(int i=0;i<rows.length();i++){
+            org.json.JSONObject r=rows.getJSONObject(i);
+            if(r.length()!=2||!(r.get("id") instanceof String)||!(r.get("label") instanceof String)||values.put(r.getString("id"),r.getString("label"))!=null)throw new org.json.JSONException("catalog row");
+        }
+        return PublicItemCatalog.validate(section,values);
+    }
+    private java.util.Map<String,java.util.Map<String,String>> publicCatalog(){
+        java.util.Map<String,java.util.Map<String,String>> result=new java.util.LinkedHashMap<>();
+        android.content.SharedPreferences prefs=getSharedPreferences("public_catalog_v1",MODE_PRIVATE);
+        for(String section:PublicItemCatalog.sections()){
+            try{String raw=prefs.getString(section,null);if(raw!=null)result.put(section,parsePublicCatalog(section,raw));}
+            catch(java.io.IOException|org.json.JSONException|RuntimeException ignored){}
+        }
+        return result;
+    }
+    private void importPublicCatalog(String section){
+        if(categoryBusy||checkingSheets||STORE_WORK.get())return;
+        final long ticket=navigation,gen=++collectionGeneration;
+        final String script;try{script=collectionScript("public_item_catalog.js");}catch(java.io.IOException e){status.setText("Public catalog importer unavailable.");return;}
+        web.evaluateJavascript(script,raw->{
+            if(destroyed||!foreground||ticket!=navigation||gen!=collectionGeneration||!section.equals(publicCatalogSection()))return;
+            try{
+                java.util.Map<String,String> entries=parsePublicCatalog(section,raw);
+                new AlertDialog.Builder(this).setTitle("Import public catalog references?")
+                    .setMessage(entries.size()+" public ID/label pairs from "+section+". These are reference data, not owned inventory. No game data or tracker changes.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Import",(d,w)->{
+                        if(destroyed||ticket!=navigation||gen!=collectionGeneration||!section.equals(publicCatalogSection()))return;
+                        web.evaluateJavascript(script,again->{
+                            if(destroyed||!foreground||ticket!=navigation||gen!=collectionGeneration||!section.equals(publicCatalogSection()))return;
+                            if(!raw.equals(again)){status.setText("Public list changed. Reopen and capture again.");return;}
+                            // Save only canonical allowlisted ID/label pairs, not the raw result.
+                            try{
+                                org.json.JSONObject canonical=new org.json.JSONObject();canonical.put("version",1);canonical.put("section",section);
+                                org.json.JSONArray arr=new org.json.JSONArray();for(java.util.Map.Entry<String,String> e:entries.entrySet()){
+                                    org.json.JSONObject item=new org.json.JSONObject();item.put("id",e.getKey());item.put("label",e.getValue());arr.put(item);
+                                }canonical.put("entries",arr);
+                                String data=canonical.toString();
+                                if(data.length()>1000000)throw new org.json.JSONException("catalog size");
+                                boolean ok=getSharedPreferences("public_catalog_v1",MODE_PRIVATE).edit().putString(section,data).commit();
+                                status.setText(ok?"Public catalog saved: "+entries.size()+" references. Return to My Summoner for inventory capture.":"Public catalog save not confirmed.");
+                            }catch(org.json.JSONException|RuntimeException e){status.setText("Public catalog could not be saved.");}
+                        });
+                    }).show();
+            }catch(java.io.IOException|org.json.JSONException|RuntimeException e){status.setText("No supported public catalog list. Existing references retained.");}
+        });
+    }
     private void captureCategory(){
+        String section=publicCatalogSection();if(section!=null){importPublicCatalog(section);return;}
         if(categoryBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         if(!categoriesLoaded){resumeCategories(true);return;}
         final long ticket=navigation,gen=++collectionGeneration;final String url=web.getUrl();
@@ -359,10 +430,11 @@ public final class MainActivity extends Activity {
     private ProvisionalCategorySnapshot categorySnapshot(String cat,String tab,boolean empty,org.json.JSONArray rows,int visibleRows)throws java.io.IOException,org.json.JSONException{
         if(rows.length()>2500||empty!=(rows.length()==0))throw new org.json.JSONException("rows");
         java.util.List<java.util.Map<String,String>> data=new java.util.ArrayList<>();
+        java.util.Map<String,java.util.Map<String,String>> catalog=visibleRows>=0&&PublicItemCatalog.item(cat)?publicCatalog():java.util.Collections.emptyMap();
         for(int i=0;i<rows.length();i++){
             org.json.JSONObject row=rows.getJSONObject(i);if(row.length()>12)throw new org.json.JSONException("row size");
             java.util.Map<String,String> fields=new java.util.LinkedHashMap<>();java.util.Iterator<String> keys=row.keys();
-            while(keys.hasNext()){String key=keys.next();Object value=row.get(key);if(!(value instanceof String))throw new org.json.JSONException("field");fields.put(key,(String)value);}data.add(fields);
+            while(keys.hasNext()){String key=keys.next();Object value=row.get(key);if(!(value instanceof String))throw new org.json.JSONException("field");fields.put(key,(String)value);}data.add(PublicItemCatalog.enrich(cat,fields,catalog));
         }
         return ProvisionalCategorySnapshot.createTileTab(cat,tab,empty,System.currentTimeMillis(),data,visibleRows);
     }
