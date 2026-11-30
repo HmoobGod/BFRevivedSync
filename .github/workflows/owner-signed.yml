@@ -53,6 +53,9 @@ jobs:
           java -cp "$out" com.hmoobgod.bfrevivedsync.R16IntegrationTest
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java tests/com/hmoobgod/bfrevivedsync/ProvisionalSyncTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.ProvisionalSyncTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/ExpandedUnitTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.ExpandedUnitTest
+          node tests/detail_optional_test.js
       - name: Use hosted SDK
         shell: bash
         run: |

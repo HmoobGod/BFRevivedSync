@@ -23,12 +23,14 @@ public final class ProvisionalUnitSnapshot {
         if(manifest==null||manifest.length!=32||entries==null||entries.isEmpty()||entries.size()>2500)throw new IOException("provisional scope");
         long latest=0; int labelCount=0;
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        boolean extended=false;for(Entry e:entries)if(e!=null&&e.fields.size()>GuidedUnitCollection.CORE.size())extended=true;
         try(DataOutputStream out=new DataOutputStream(bytes)){
-            out.writeUTF("bf-provisional-export-v1");out.write(manifest);out.writeInt(entries.size());
+            out.writeUTF(extended?"bf-provisional-export-v2":"bf-provisional-export-v1");out.write(manifest);out.writeInt(entries.size());
             for(Entry e:entries){
-                if(e==null||e.at<=0||!e.fields.keySet().equals(new HashSet<>(GuidedUnitCollection.CORE)))throw new IOException("entry shape");
+                if(e==null||e.at<=0||!GuidedUnitCollection.validFields(e.fields))throw new IOException("entry shape");
                 latest=Math.max(latest,e.at);out.writeLong(e.at);String l=label(e.label);out.writeUTF(l);if(!l.isEmpty())labelCount++;
-                for(String k:GuidedUnitCollection.CORE){String v=e.fields.get(k);String grammar=k.equals("level")?"(?i:MAX|[0-9]{1,4})":"(?:[0-9]{1,3}(?:,[0-9]{3}){1,3}|[0-9]{1,12})";if(v==null||!v.matches(grammar))throw new IOException("invalid observed field");out.writeUTF(v);}
+                for(String k:GuidedUnitCollection.CORE)out.writeUTF(e.fields.get(k));
+                if(extended)GuidedUnitCollection.writeOptional(out,e.fields);
             }
         }
         String id="provisional-"+hex(EvidenceStore.hash(bytes.toByteArray()));String snapshotAt=Long.toString(latest);
@@ -37,7 +39,7 @@ public final class ProvisionalUnitSnapshot {
             String rec="observation-"+(++i),at=Long.toString(e.at);
             rows.add(row(id,snapshotAt,rec,at,"","","","PROVISIONAL_RECORD"));
             String l=label(e.label);if(!l.isEmpty())rows.add(row(id,snapshotAt,rec,at,"rendered_entry_label",l,"","PROVISIONAL_LIST_LABEL"));
-            for(String k:GuidedUnitCollection.CORE)rows.add(row(id,snapshotAt,rec,at,k,e.fields.get(k),at,"PROVISIONAL_FIELD"));
+            for(String k:GuidedUnitCollection.fieldKeys(e.fields))rows.add(row(id,snapshotAt,rec,at,k,e.fields.get(k),at,"PROVISIONAL_FIELD"));
         }
         return new ProvisionalUnitSnapshot(rows,entries.size(),labelCount);
     }

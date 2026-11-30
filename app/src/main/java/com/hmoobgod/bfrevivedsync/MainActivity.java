@@ -195,7 +195,7 @@ public final class MainActivity extends Activity {
             if(!summonerPage()){status.setText("Open your Units inventory first.");return;}
             final String url=web.getUrl();final long ticket=navigation;
             new AlertDialog.Builder(this).setTitle("Start or resume guided collection?")
-                .setMessage("Confirm you are using the same Revived account as any saved collection. Resume requires a fresh exact route and label match. Open unit detail links normally; the six supported fields and observation times are saved privately. No additional game requests, verified inventory or uploads. Delete saved collection to start over after an account or list change.")
+                .setMessage("Confirm you are using the same Revived account as any saved collection. Resume requires a fresh exact route and label match. Open unit detail links normally; supported fields and observation times are saved privately. No additional game requests, verified inventory or uploads. Delete saved collection to start over after an account or list change.")
                 .setNegativeButton("Cancel",null).setNeutralButton("Delete saved",(d,w)->confirmDeleteCheckpoint()).setPositiveButton("Start / resume",(d,w)->{
                     if(ticket==navigation&&url.equals(web.getUrl()))scanCollectionList();
                 }).show();return;
@@ -316,7 +316,7 @@ public final class MainActivity extends Activity {
             runOnUiThread(()->{if(!destroyed&&action==checkpointAction){checkpointBusy=false;savedCount=0;checkpointError=!deleted;if(!deleted)status.setText("Saved collection deletion could not be verified. Retry Delete saved.");else if(!clearing)status.setText("Provisional collection deleted.");}});
         });
     }
-    private String collectionStatus(GuidedUnitCollection c){return "Collection: "+c.captured()+"/"+c.size()+" details; "+c.failed()+" errors; "+c.comparisons()+" matching list checks; saved "+savedCount+(checkpointError?" (save failed)":"")+(c.active()?".":"; stopped.");}
+    private String collectionStatus(GuidedUnitCollection c){return "Collection: "+c.captured()+"/"+c.size()+" details; "+c.optionalObservations()+" optional fields; "+c.failed()+" errors; "+c.comparisons()+" matching list checks; saved "+savedCount+(checkpointError?" (save failed)":"")+(c.active()?".":"; stopped.");}
     private void scheduleCollectionCapture(){
         if(collection==null||!foreground||!summonerPage()||checkingSheets||STORE_WORK.get())return;
         final String url=web.getUrl(),path=collectionPath(url);
@@ -334,7 +334,7 @@ public final class MainActivity extends Activity {
         final String script;
         try{
             // Use the previous parser's ambiguity gate before the evidence fallback.
-            script="(function(){const first="+collectionScript("unit_capture.js")+"; if(!first)return null; if(first.kind==='detail')return {version:1,kind:'full',fields:first.fields}; if(first.kind==='unsupported'&&first.reason==='layout_mismatch')return "+collectionScript("detail_evidence.js")+";return null;})()";
+            script="(function(){const first="+collectionScript("unit_capture.js")+"; if(!first)return null; let result=null; if(first.kind==='detail')result={version:1,kind:'full',fields:first.fields}; else if(first.kind==='unsupported'&&first.reason==='layout_mismatch')result="+collectionScript("detail_evidence.js")+"; if(!result)return null; const core=result.kind==='full'?result.fields:result.partialFields; if(core){try{result.optionalFields="+collectionScript("detail_optional.js").replace("null /* R18_CORE */","core")+";}catch(e){}}return result;})()";
         }
         catch(java.io.IOException e){current.fail(path);status.setText(collectionStatus(current));return;}
         web.evaluateJavascript(script,raw->{
@@ -349,6 +349,19 @@ public final class MainActivity extends Activity {
                 if(!full&&partial.length()!=GuidedUnitCollection.CORE.size())throw new org.json.JSONException("field count");
                 java.util.Map<String,String> values=new java.util.LinkedHashMap<>();
                 for(String key:GuidedUnitCollection.CORE){String v=partial.getString(key);if(!v.equals(fields.getString(key)))throw new org.json.JSONException("field disagreement");values.put(key,v);}
+                // Optional enrichment never invalidates the six supported core fields.
+                org.json.JSONObject optional=obj.optJSONObject("optionalFields");
+                if(optional!=null){
+                    java.util.Map<String,String> enriched=new java.util.LinkedHashMap<>(values);
+                    java.util.Iterator<String> names=optional.keys();
+                    boolean safe=true;
+                    while(names.hasNext()){
+                        String key=names.next();Object v=optional.opt(key);
+                        if(!GuidedUnitCollection.OPTIONAL.contains(key)||!(v instanceof String)||!GuidedUnitCollection.validField(key,(String)v)){safe=false;break;}
+                        enriched.put(key,(String)v);
+                    }
+                    if(safe&&GuidedUnitCollection.validFields(enriched))values=enriched;
+                }
                 if(current.accept(path,values)){status.setText(collectionStatus(current));saveCheckpoint(current);return;}
             }catch(org.json.JSONException ignored){}
             if(attempt<3)web.postDelayed(()->attemptCollectionCapture(current,ticket,gen,url,path,attempt+1),1000);
