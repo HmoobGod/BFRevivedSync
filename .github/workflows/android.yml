@@ -77,6 +77,6 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r10-capture-preview
+          name: bf-sync-r11-capture-preview
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

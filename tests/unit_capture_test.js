@@ -3,7 +3,7 @@ const script=fs.readFileSync('app/src/main/assets/unit_capture.js','utf8');
 let n=0;function check(f){f();n++;}
 function el(t,opts={}){return {innerText:t,getClientRects:()=>opts.hidden?[]:[{}],closest:()=>opts.form?{}:null,querySelector:s=>opts.unsafe?{}:null,querySelectorAll:s=>s==='a[href]'?(opts.links||[]):(opts.rows||[]),getAttribute:()=>opts.href};}
 const base='https://bfrevive.net', location={origin:base,pathname:'/my-summoner/',href:base+'/my-summoner/'};
-function run({loc=location,head=[],lists=[],blocks=[],anchors=[]}={}){return vm.runInNewContext(script,{location:loc,URL,document:{querySelectorAll:s=>s.startsWith('h1')?head:s.startsWith('ul')?lists:s==='a[href]'?anchors:blocks},getComputedStyle:()=>({visibility:'visible',display:'block'})});}
+function run({loc=location,head=[],lists=[],blocks=[],anchors=[],previousDetailPath=null}={}){return vm.runInNewContext(script.replace('null /* R11_PREVIOUS_DETAIL */',JSON.stringify(previousDetailPath)),{location:loc,URL,document:{querySelectorAll:s=>s.startsWith('h1')?head:s.startsWith('ul')?lists:s==='a[href]'?anchors:blocks},getComputedStyle:()=>({visibility:'visible',display:'block'})});}
 const row=(t,href)=>el(t,{links:href?[el('unit',{href})]:[]});
 const list=rows=>({head:[el('Units')],lists:[el('',{rows})]});
 check(()=>assert.equal(run({loc:{...location,origin:'https://other.test'}}),null));
@@ -60,4 +60,31 @@ check(()=>assert.equal(details([link('Advice: See the plan for Squad 1','/my-sum
 check(()=>assert.equal(details([link('See the plan for Squad 0','/my-summoner/synthetic/')]).squad_assignments,undefined));
 check(()=>assert(!JSON.stringify(details([catalog,squad])).includes('synthetic-')));
 check(()=>assert.equal(details([catalog]).copy_id,undefined));
+// Variations of the screenshot's labels; synthetic values only.
+const parse=t=>run({blocks:[el(t)]});
+const joined='Lv.MAXAnima·Omni·Global·FemaleHP999+100impATK200+20impDEF300+30impREC400+40impCOST60SP10/100BBLv.10SBBLv.10';
+check(()=>assert.equal(parse(joined).fields.hp,'999'));
+check(()=>assert.equal(parse(joined).fields.rec_imps,'40'));
+check(()=>assert.equal(parse(joined).fields.sbb_level,'10'));
+check(()=>assert.equal(parse('Lv. 120 Breaker · Omni HP: 999 DEF: 300 REC: 400 ATK: 200 COST: 60').fields.level,'120'));
+check(()=>assert.equal(parse('Lv. 120 Breaker · Omni HP: 999 DEF: 300 REC: 400 ATK: 200 COST: 60').fields.bb_level,undefined));
+check(()=>assert.equal(parse('Lv. MAX Anima · Omni HP 999 ATK 200 DEF 300 REC 400 SP 10 / 100').fields.sp_capacity,'100'));
+check(()=>assert.equal(parse('Lv. MAX Anima · Omni HP 9,999+1,200 imps ATK 200 DEF 300 REC 400 COST 60').fields.hp_imps,'1,200'));
+check(()=>assert.equal(parse('Lv.MAX Anima · 7★ HP 999 ATK 200 DEF 300 REC 400 COST 60').fields.rarity,'7★'));
+check(()=>assert.equal(parse('Lv.MAX Anima · Omni HP 999 ATK 200 DEF 300 REC 400').kind,'unsupported'));
+check(()=>assert.equal(parse('Lv.MAX Anima · Omni HP 999 ATK 200 DEF 300 COST 60').kind,'unsupported'));
+check(()=>assert.equal(parse('Lv.MAX Anima · Omni HP 999 HP 888 ATK 200 DEF 300 REC 400 COST 60').kind,'unsupported'));
+check(()=>assert.equal(parse('Lv.MAX Anima · Omni HP 9,99 ATK 200 DEF 300 REC 400 COST 60').kind,'unsupported'));
+check(()=>assert.equal(parse('PlayerLv.MAX Anima · Omni HP 999 ATK 200 DEF 300 REC 400 COST 60').kind,'unsupported'));
+check(()=>assert.equal(parse(panel+' '+panel.replace('999','888')).reason,'ambiguous_detail'));
+const core='Lv. MAX Anima · Omni HP 999 ATK 200 DEF 300 REC 400 COST 60';
+check(()=>assert.equal(run({blocks:[el(core),el(core+' SP 10/100')]}).fields.sp_spent,'10'));
+check(()=>assert.equal(run({blocks:[el(core+' SP 10/100'),el(core+' BB Lv. 10')]}).reason,'ambiguous_detail'));
+const routeList=list([row('Fixture A','/my-summoner/detail-fixture-a'),row('Fixture B','/my-summoner/detail-fixture-b')]);
+check(()=>assert.equal(run({...routeList,previousDetailPath:'/my-summoner/detail-fixture-b'}).previousDetailMatches,1));
+check(()=>assert.equal(run({...routeList,previousDetailPath:'/my-summoner/other'}).previousDetailMatches,0));
+check(()=>assert.equal(run(routeList).previousDetailMatches,undefined));
+check(()=>assert(!JSON.stringify(run({...routeList,previousDetailPath:'/my-summoner/detail-fixture-b'})).includes('detail-fixture')));
+check(()=>assert.equal(run({...list([row('Fixture','https://user:secret@bfrevive.net/my-summoner/detail-fixture-a')]),previousDetailPath:'/my-summoner/detail-fixture-a'}).previousDetailMatches,0));
+check(()=>assert.equal(run({...list([row('Fixture A','/my-summoner/detail-fixture-a'),row('Fixture B','/my-summoner/detail-fixture-a')]),previousDetailPath:'/my-summoner/detail-fixture-a'}).previousDetailMatches,2));
 console.log(`${n}/${n} unit capture checks PASS`);

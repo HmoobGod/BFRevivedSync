@@ -1,4 +1,4 @@
-(function () {
+(function (previousDetailPath) {
   'use strict';
   // Owner-initiated, same-origin rendered DOM only. Never click, fetch, read storage,
   // access forms, cookies or hidden app state. No URLs or account identifiers returned.
@@ -7,22 +7,61 @@
   const text = el => (el.innerText || '').replace(/\s+/g,' ').trim();
   const safe = s => s.length <= 512 && !/(?:https?:\/\/|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|\b(?:password|access token|refresh token|session token|authorization code|api key|cookie)\b)/i.test(s);
   const headers = Array.from(document.querySelectorAll('h1,h2,h3,h4,[role="heading"]')).filter(visible).map(text);
-  // Detail labels are transcribed from the owner's rendered stat panel. Require the
-  // whole ordered sequence, not global searches that could match account HUD or advice.
-  const stat = /(?:^|\s)Lv\.\s*(MAX|\d{1,4})\s+(Anima|Breaker|Guardian|Oracle|Lord|Rex|Alpha)\s*·\s*(Omni\+?\d*|[1-8]\s*[★☆]?)\s*·\s*(?:Global|JP|EU|KR)\s*·\s*(?:Female|Male|Unknown|Other|Genderless)\s+HP\s+([\d,]{1,12})(?:\s+\+([\d,]{1,9})\s*imp)?\s+ATK\s+([\d,]{1,12})(?:\s+\+([\d,]{1,9})\s*imp)?\s+DEF\s+([\d,]{1,12})(?:\s+\+([\d,]{1,9})\s*imp)?\s+REC\s+([\d,]{1,12})(?:\s+\+([\d,]{1,9})\s*imp)?\s+COST\s+(\d{1,4})\s+SP\s+(\d{1,4})\s*\/\s*(\d{1,4})\s+BB\s*Lv\.\s*(\d{1,3})\s+SBB\s*Lv\.\s*(\d{1,3})(?=\s|$)/i;
-  const keys=['level','type','rarity','hp','hp_imps','atk','atk_imps','def','def_imps','rec','rec_imps','cost','sp_spent','sp_capacity','bb_level','sbb_level'];
+  // The screenshot supplies visible labels, not DOM spacing or tag boundaries.
+  // Parse a bounded, self-contained stat panel; do not scan arbitrary advice or HUD
+  // for individual numbers. Whitespace/colon variations and row ordering are allowed.
+  const header = /Lv\.?\s*(MAX|\d{1,4})\s*(Anima|Breaker|Guardian|Oracle|Lord|Rex|Alpha)\s*[·•|]?\s*(Omni\+?\d*|[1-8]\s*[★☆]?)\s*(?:[·•|]\s*(?:Global|JP|EU|KR))?\s*(?:[·•|]\s*(?:Female|Male|Unknown|Other|Genderless))?\s*/gi;
+  const num = '(?:[0-9]{1,3}(?:,[0-9]{3}){1,3}|[0-9]{1,12})(?![0-9,])';
+  const statRow = new RegExp('^(HP|ATK|DEF|REC):?('+num+')(?:\\+('+num+')imp(?:s)?)?','i');
+  const costRow = /^COST:?(\d{1,4})(?!\d)/i;
+  const spRow = /^SP:?(\d{1,4})\/(\d{1,4})(?!\d)/i;
+  const burstRow = /^(SBB|BB)Lv\.?:?(\d{1,3})(?!\d)/i;
+  const core=['level','type','rarity','hp','atk','def','rec'];
+  function parsePanel(s){
+    const found=[];
+    header.lastIndex=0;
+    let h;
+    while((h=header.exec(s))!==null){
+      // Avoid recognizing the middle of a word such as "PlayerLv".
+      if(h.index>0&&/[A-Za-z]/.test(s[h.index-1]))continue;
+      let rest=s.slice(h.index+h[0].length).replace(/\s+/g,'');
+      const fields={level:h[1].toUpperCase(),type:h[2][0].toUpperCase()+h[2].slice(1).toLowerCase(),rarity:h[3].replace(/\s+/g,'')};
+      let invalid=false; const seen=new Set();
+      function put(k,v){if(seen.has(k)){invalid=true;return;}seen.add(k);fields[k]=v;}
+      for(let i=0;i<12&&rest;i++){
+        rest=rest.replace(/^[·•|]+/,'');
+        let m;
+        if((m=rest.match(statRow))){const k=m[1].toLowerCase();put(k,m[2]);if(m[3]!==undefined)put(k+'_imps',m[3]);}
+        else if((m=rest.match(costRow))){put('cost',m[1]);}
+        else if((m=rest.match(spRow))){put('sp_spent',m[1]);put('sp_capacity',m[2]);}
+        else if((m=rest.match(burstRow))){put(m[1].toLowerCase()+'_level',m[2]);}
+        else break;
+        rest=rest.slice(m[0].length);
+      }
+      // A level/type/rarity header, all four stats and at least one explicit
+      // progression marker are required. Optional fields are never invented.
+      if(!invalid&&core.every(k=>Object.prototype.hasOwnProperty.call(fields,k))&&['cost','sp_spent','bb_level','sbb_level'].some(k=>Object.prototype.hasOwnProperty.call(fields,k)))found.push(fields);
+    }
+    return found;
+  }
   const matches=new Map();
   const blocks=document.querySelectorAll('div,section,article,dl');
   if(blocks.length>20000) return {version:1,kind:'unsupported',reason:'layout_limit'};
   for(const el of blocks){
     if(!visible(el)||el.querySelector('form,input,textarea,select'))continue;
     const s=text(el); if(s.length>4096)continue;
-    const m=s.match(stat);if(!m)continue;
-    const fields={};keys.forEach((k,i)=>{if(m[i+1]!==undefined)fields[k]=m[i+1];});
-    matches.set(JSON.stringify(fields),fields);
+    for(const fields of parsePanel(s)){
+      const canonical=Object.keys(fields).sort().map(k=>[k,fields[k]]);
+      matches.set(JSON.stringify(canonical),fields);
+    }
   }
-  if(matches.size===1){
-    const fields=Array.from(matches.values())[0];
+  // Ancestor and descendant blocks can repeat the same core panel with more
+  // optional fields. Admit only a single maximal observation, never union fields
+  // across different panels. Conflicting observations remain ambiguous.
+  const candidates=Array.from(matches.values());
+  const maximal=candidates.filter(a=>!candidates.some(b=>Object.keys(b).length>Object.keys(a).length&&Object.keys(a).every(k=>a[k]===b[k])));
+  if(maximal.length===1){
+    const fields=maximal[0];
     // The owner detail screenshot exposes "See it in the unit finder" and
     // "See the plan for Squad N" links. Public catalog IDs are NOT owned-copy IDs.
     const catalogIds=new Set(), assignments=new Set();
@@ -55,14 +94,14 @@
     }
     return {version:1,kind:'detail',fields};
   }
-  if(matches.size>1)return {version:1,kind:'unsupported',reason:'ambiguous_detail'};
+  if(maximal.length>1)return {version:1,kind:'unsupported',reason:'ambiguous_detail'};
   // One semantic list and Units heading observed on the owner device. No guess about
   // the number of copies, pagination, row selectors, or whether a link denotes a copy.
   const lists=Array.from(document.querySelectorAll('ul,ol,[role="list"]')).filter(visible);
   if(!headers.some(h=>h.toLowerCase()==='units')||lists.length!==1)return {version:1,kind:'unsupported',reason:'layout_mismatch'};
   const nodes=Array.from(lists[0].querySelectorAll('li,[role="listitem"]')).filter(visible);
   if(nodes.length<1||nodes.length>2500)return {version:1,kind:'unsupported',reason:'row_limit'};
-  const rows=[], targets=new Set();let linked=0, unlabeled=0, chars=0;
+  const rows=[], targets=new Set();let linked=0, unlabeled=0, chars=0, previousDetailMatches=0;
   for(const el of nodes){
     if(el.querySelector('form,input,textarea,select,li,[role="listitem"]'))return {version:1,kind:'unsupported',reason:'unsafe_row'};
     const s=text(el); if(!safe(s))return {version:1,kind:'unsupported',reason:'unsafe_row'};
@@ -74,9 +113,14 @@
     const candidates=new Set();
     for(const a of el.querySelectorAll('a[href]')){
       if(!visible(a))continue;
-      try{const u=new URL(a.getAttribute('href'),location.href);if(u.origin===location.origin&&u.pathname.startsWith('/my-summoner/')&&!u.search&&!u.hash&&u.href!==location.href)candidates.add(u.href);}catch(e){}
+      try{const u=new URL(a.getAttribute('href'),location.href);if(u.origin===location.origin&&!u.username&&!u.password&&u.pathname.startsWith('/my-summoner/')&&!u.search&&!u.hash&&u.href!==location.href)candidates.add(u.href);}catch(e){}
     }
-    if(candidates.size===1){linked++;targets.add(Array.from(candidates)[0]);}
+    if(candidates.size===1){
+      linked++;const target=Array.from(candidates)[0];targets.add(target);
+      if(typeof previousDetailPath==='string'&&new URL(target).pathname===previousDetailPath)previousDetailMatches++;
+    }
   }
-  return {version:1,kind:'list',rows,linked,distinctTargets:targets.size,unlabeled};
-})()
+  const result={version:1,kind:'list',rows,linked,distinctTargets:targets.size,unlabeled};
+  if(typeof previousDetailPath==='string')result.previousDetailMatches=previousDetailMatches;
+  return result;
+})(null /* R11_PREVIOUS_DETAIL */)

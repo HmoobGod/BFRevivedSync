@@ -26,6 +26,8 @@ public final class MainActivity extends Activity {
     private String pendingTracker;
     private boolean checkingSheets;
     private boolean destroyed;
+    // Ephemeral candidate continuity only; never logged, persisted or exported.
+    private String previousDetailPath;
     private String pendingUploadAccount;
     private static final java.util.concurrent.atomic.AtomicBoolean STORE_WORK=new java.util.concurrent.atomic.AtomicBoolean();
     private static final int AUTH_REQUEST=604;
@@ -82,6 +84,7 @@ public final class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, String url) { return route(Uri.parse(url)); }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
                 navigation++; loaded=false;
+                if(!trusted(Uri.parse(url)))previousDetailPath=null;
             }
             @Override public void onPageFinished(WebView view, String url) {
                 if (!clearing && trusted(Uri.parse(url))) {
@@ -105,6 +108,7 @@ public final class MainActivity extends Activity {
     private boolean route(Uri uri) {
         if (clearing) return true;
         if (trusted(uri)) return false;
+        previousDetailPath=null;
         if ("https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null && uri.getUserInfo() == null) {
             status.setText("External sign-in opens in browser. Browser session may not transfer to this app.");
             openExternal(uri);
@@ -123,7 +127,7 @@ public final class MainActivity extends Activity {
             .setMessage("Removes this app's local website cookies and storage; does not log out your browser or game.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Clear", (d,w) -> {
-                clearing = true; loaded=false; navigation++;
+                clearing = true; loaded=false; navigation++; previousDetailPath=null;
                 web.stopLoading();
                 web.loadUrl("about:blank");
                 web.clearHistory();
@@ -188,7 +192,9 @@ public final class MainActivity extends Activity {
                     byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){if(out.size()+n>32768)throw new java.io.IOException("asset limit");out.write(b,0,n);}
                     script=new String(out.toByteArray(),java.nio.charset.StandardCharsets.UTF_8);
                 }catch(java.io.IOException e){status.setText("Unit capture unavailable.");return;}
-                web.evaluateJavascript(script,raw->{
+                final String prior=previousDetailPath;
+                final String input=prior==null?"null":org.json.JSONObject.quote(prior);
+                web.evaluateJavascript(script.replace("null /* R11_PREVIOUS_DETAIL */",input),raw->{
                     if(destroyed||ticket!=navigation||!summonerPage()||!url.equals(web.getUrl()))return;
                     try{
                         if(raw==null||raw.length()>1600000)throw new org.json.JSONException("capture size");
@@ -210,7 +216,10 @@ public final class MainActivity extends Activity {
                                 preview.append(i+1).append(". ").append(value.isEmpty()?"[no visible text]":value).append("\n");
                             }
                             if(blank!=unlabeled)throw new org.json.JSONException("blank count");
+                            int routeMatches=result.optInt("previousDetailMatches",-1);
+                            if(prior!=null&&(routeMatches<0||routeMatches>linked)||prior==null&&result.has("previousDetailMatches"))throw new org.json.JSONException("route count");
                             summary="Unit list capture preview\nRendered entries: "+n+"\nEntries with text: "+(n-unlabeled)+"\nEntries with one candidate detail link: "+linked+"\nDistinct candidate links: "+distinct+"\nCoverage and stable copy identities: unverified";
+                            if(prior!=null){summary+="\nPreviously opened detail matching visible links: "+routeMatches;previousDetailPath=null;}
                         }else if("detail".equals(kind)){
                             org.json.JSONObject fields=result.getJSONObject("fields");
                             String[] allowed={"level","type","rarity","hp","hp_imps","atk","atk_imps","def","def_imps","rec","rec_imps","cost","sp_spent","sp_capacity","bb_level","sbb_level","catalog_unit_id","squad_assignments"};
@@ -222,7 +231,11 @@ public final class MainActivity extends Activity {
                                 if("squad_assignments".equals(key)&&!value.matches("(?:Raid squad|Squad) [1-9][0-9]?(?:; (?:Raid squad|Squad) [1-9][0-9]?){0,9}"))throw new org.json.JSONException("squad assignment");
                                 found.add(key);preview.append(key).append(": ").append(value).append("\n");
                             }
-                            if(found.size()!=fields.length()||found.size()<12)throw new org.json.JSONException("field shape");
+                            if(found.size()!=fields.length()||!found.containsAll(java.util.Arrays.asList("level","type","rarity","hp","atk","def","rec"))||!(found.contains("cost")||found.contains("sp_spent")||found.contains("bb_level")||found.contains("sbb_level")))throw new org.json.JSONException("field shape");
+                            if(found.contains("sp_spent")!=found.contains("sp_capacity"))throw new org.json.JSONException("SP pair");
+                            Uri detail=Uri.parse(url);
+                            String path=detail.getEncodedPath();
+                            previousDetailPath=trusted(detail)&&detail.getEncodedQuery()==null&&detail.getEncodedFragment()==null&&path!=null&&path.matches("/my-summoner/[A-Za-z0-9_./-]{1,512}")?path:null;
                             summary="Unit detail capture preview\nFields captured: "+found.size()+"\nField labels: "+found+"\nCatalog ID is not an owned-copy ID.\nCopy identity: unverified";
                         }else if("unsupported".equals(kind)){
                             String reason=result.optString("reason","");
@@ -354,7 +367,7 @@ public final class MainActivity extends Activity {
     }
     private void finishCheck(String message){pendingTracker=null;pendingUploadAccount=null;checkingSheets=false;if(!destroyed)status.setText(message);}
     @Override protected void onDestroy() {
-        destroyed=true; pendingTracker=null; pendingUploadAccount=null; checkingSheets=false; navigation++;
+        destroyed=true; pendingTracker=null; pendingUploadAccount=null; checkingSheets=false; previousDetailPath=null; navigation++;
         if (web != null) { web.stopLoading(); web.destroy(); }
         super.onDestroy();
     }
