@@ -40,7 +40,9 @@ jobs:
           javac --release 8 -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java app/src/main/java/com/hmoobgod/bfrevivedsync/{EvidenceStore,SheetsSnapshot,SheetsWriter,PagedSheetRead}.java tests/com/hmoobgod/bfrevivedsync/PagedSheetReadTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.PagedSheetReadTest
       - name: Rendered unit capture regressions
-        run: node tests/unit_capture_test.js
+        run: |
+          node tests/unit_capture_test.js
+          node tests/detail_evidence_test.js
       - name: Use hosted SDK
         shell: bash
         run: |

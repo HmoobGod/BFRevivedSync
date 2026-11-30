@@ -240,12 +240,75 @@ public final class MainActivity extends Activity {
                         }else if("unsupported".equals(kind)){
                             String reason=result.optString("reason","");
                             java.util.List<String> allowed=java.util.Arrays.asList("layout_limit","ambiguous_detail","layout_mismatch","row_limit","unsafe_row","text_limit");
+                            if("layout_mismatch".equals(reason)||"ambiguous_detail".equals(reason)){inspectDetailEvidence(ticket,url,reason);return;}
                             showCapturePreview("No supported unit capture. Reason: "+(allowed.contains(reason)?reason:"unknown"),"No data saved or sent.");return;
                         }else throw new org.json.JSONException("kind");
                         showCapturePreview(summary,preview.toString());
                     }catch(org.json.JSONException e){showCapturePreview("Unit capture unavailable: invalid or unsupported rendered result.","No data saved or sent.");}
                 });
             }).show();
+    }
+    /** Fallback evidence is local/provisional. Clipboard contains only fixed vocabulary and bounded counts. */
+    private void inspectDetailEvidence(long ticket,String url,String failure) {
+        if(destroyed||ticket!=navigation||!summonerPage()||!url.equals(web.getUrl()))return;
+        final String script;
+        try(java.io.InputStream in=getAssets().open("detail_evidence.js");java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
+            byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){if(out.size()+n>32768)throw new java.io.IOException("asset limit");out.write(b,0,n);}
+            script=new String(out.toByteArray(),java.nio.charset.StandardCharsets.UTF_8);
+        }catch(java.io.IOException e){showCapturePreview("Detail evidence unavailable: asset read failed.","Nothing saved or uploaded.");return;}
+        web.evaluateJavascript(script,raw->{
+            if(destroyed||ticket!=navigation||!summonerPage()||!url.equals(web.getUrl()))return;
+            try{
+                if(raw==null||raw.length()>100000)throw new org.json.JSONException("evidence size");
+                org.json.JSONObject result=new org.json.JSONObject(raw);
+                if(result.getInt("version")!=1||!"evidence".equals(result.getString("kind")))throw new org.json.JSONException("evidence kind");
+                String reason=result.getString("reason");
+                if(!java.util.Arrays.asList("node_limit","no_recognized_labels","label_neighborhoods").contains(reason))throw new org.json.JSONException("reason");
+                int scanned=result.getInt("scanned");
+                if(scanned<0||scanned>30000)throw new org.json.JSONException("scanned");
+                java.util.Set<String> labels=new java.util.HashSet<>(java.util.Arrays.asList("SBB LV","BB LV","SBB","BB","LEVEL","LV","HP","ATK","DEF","REC","COST","SP","TYPE","RARITY","IMPS","IMP"));
+                java.util.Set<String> tags=new java.util.HashSet<>(java.util.Arrays.asList("DIV","SPAN","P","DT","DD","LI","UL","OL","SECTION","ARTICLE","DL","STRONG","B","SMALL","LABEL","TD","TH","TR","H1","H2","H3","H4","A","MAIN","OTHER"));
+                java.util.Set<String> tokens=new java.util.HashSet<>(java.util.Arrays.asList("SBB_LV","BB_LV","SBB","BB","LEVEL","LV","HP","ATK","DEF","REC","COST","SP","TYPE","RARITY","IMPS","IMP","MAX","ANIMA","BREAKER","GUARDIAN","ORACLE","LORD","REX","ALPHA","OMNI","GLOBAL","JP","EU","KR","FEMALE","MALE","UNKNOWN","GENDERLESS","NUM","NUM_GROUPED","PLUS","SLASH","COLON","DOT","COMMA","MID","BULLET","BAR","STAR","PERCENT","OPEN","CLOSE","EQUAL","DASH","OTHER"));
+                java.util.List<String> keys=java.util.Arrays.asList("hp","atk","def","rec","cost","sp","level","bb_level","sbb_level","type","rarity");
+                org.json.JSONArray samples=result.getJSONArray("samples");
+                if(samples.length()>48)throw new org.json.JSONException("samples");
+                StringBuilder summary=new StringBuilder("Detail layout evidence R12\nParser failure: ").append(failure).append("\nEvidence status: ").append(reason).append("\nRecognized label elements: ").append(scanned).append("\nNeighborhood samples: ").append(samples.length());
+                for(int i=0;i<samples.length();i++){
+                    org.json.JSONObject item=samples.getJSONObject(i);
+                    String label=item.getString("label"),tag=item.getString("tag"),parent=item.getString("parent"),shape=item.getString("shape");
+                    int depth=item.getInt("depth"),children=item.getInt("children");
+                    if(!labels.contains(label)||!tags.contains(tag)||!tags.contains(parent)||depth<0||depth>3||children<0||children>99||shape.length()>500)throw new org.json.JSONException("sample");
+                    String[] parts=shape.split(" ",-1);
+                    if(parts.length>32)throw new org.json.JSONException("shape");
+                    for(String part:parts)if(!tokens.contains(part))throw new org.json.JSONException("token");
+                    summary.append("\n").append(label).append(" | ").append(tag).append("/").append(parent).append(" d=").append(depth).append(" c=").append(children).append(" | ").append(shape);
+                }
+                org.json.JSONObject fields=result.getJSONObject("fields");
+                org.json.JSONArray conflicts=result.getJSONArray("conflicts");
+                if(conflicts.length()>keys.size()||fields.length()>keys.size())throw new org.json.JSONException("candidate count");
+                java.util.List<String> found=new java.util.ArrayList<>(),conflicted=new java.util.ArrayList<>();
+                StringBuilder preview=new StringBuilder("Unverified independent candidates (local preview only):\n");
+                for(String key:keys)if(fields.has(key)){
+                    String v=fields.getString(key);
+                    String grammar="(?:[0-9]{1,3}(?:,[0-9]{3}){1,3}|[0-9]{1,12})";
+                    if("sp".equals(key))grammar="[0-9]{1,4}/[0-9]{1,4}";
+                    else if("level".equals(key))grammar="(?i:MAX|[0-9]{1,4})";
+                    else if("type".equals(key))grammar="(?i:Anima|Breaker|Guardian|Oracle|Lord|Rex|Alpha)";
+                    else if("rarity".equals(key))grammar="(?i:Omni\\+?[0-9]*|[1-8][★☆])";
+                    else if("bb_level".equals(key)||"sbb_level".equals(key))grammar="[0-9]{1,3}";
+                    if(v.length()>64||!v.matches(grammar))throw new org.json.JSONException("candidate value");
+                    found.add(key);preview.append(key).append(": ").append(v).append("\n");
+                }
+                if(found.size()!=fields.length())throw new org.json.JSONException("unknown candidate");
+                for(int i=0;i<conflicts.length();i++){
+                    String key=conflicts.getString(i);
+                    if(!keys.contains(key)||conflicted.contains(key)||found.contains(key))throw new org.json.JSONException("conflict");
+                    conflicted.add(key);
+                }
+                summary.append("\nCandidate labels: ").append(found).append("\nConflicting labels: ").append(conflicted).append("\nNumbers and unknown text masked; no inventory saved.");
+                showCapturePreview(summary.toString(),preview.toString());
+            }catch(org.json.JSONException e){showCapturePreview("Detail evidence rejected: unexpected result shape.","Nothing saved or uploaded.");}
+        });
     }
     private void showCapturePreview(String summary,String values){
         status.setText("Provisional unit preview only; no inventory saved or uploaded.");
