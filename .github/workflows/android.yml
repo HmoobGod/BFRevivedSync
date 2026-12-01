@@ -150,7 +150,7 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r48-unified-browse
+          name: bf-sync-r49-durable-sweep
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 

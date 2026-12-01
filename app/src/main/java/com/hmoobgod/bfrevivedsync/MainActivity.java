@@ -353,8 +353,7 @@ public final class MainActivity extends Activity {
                 if((upload||browse)&&current!=null&&current.active()){
                     if(all||browse){
                         if(!unitSweepActive){if(browse&&!unitBrowse.beginSweep())return;unitSweepPublish=!browse;unitSweepActive=true;unitSweepDirection=-1;unitSweepSteps=0;unitSweepTop=-1;unitSweepExtent=-1;unitSweepNote="";passiveWindowTicket++;passiveCategoryTicket++;categorySignalSuspended=true;stopUnitWindowSignals(true);stopCategoryWindowSignals(true);}
-                        saveCheckpoint(current);
-                        advanceUnitSweep(current,ticket,gen,url,script,raw);return;
+                        persistSweepWindow(current,ticket,gen,url,script,raw);return;
                     }
                     persistBeforeUnitUpload(current,ticket,gen,url,false);return;
                 }
@@ -386,7 +385,41 @@ public final class MainActivity extends Activity {
         if(!validUnitSweep(current,ticket,gen,url))return;
         boolean publish=unitSweepPublish;unitSweepActive=false;unitSweepPublish=false;unitSweepNote=note;
         if(publish){persistBeforeUnitUpload(current,ticket,gen,url,true);return;}
-        categorySignalSuspended=false;status.setText(note+" Saving observations locally; use Sync All to review.");updateUnitWindowSignals();updateCategoryWindowSignals();
+        categorySignalSuspended=false;status.setText(note+" Observations saved locally; use Sync All to review.");updateUnitWindowSignals();updateCategoryWindowSignals();
+    }
+    /** A single in-flight sweep checkpoint. Do not move until the exact bytes
+     * have passed AtomicFile readback. Cancellation never resumes scrolling. */
+    private void persistSweepWindow(GuidedUnitCollection current,long ticket,long gen,String url,String capture,String raw){
+        if(!validUnitSweep(current,ticket,gen,url)){if(unitSweepActive)stopUnitSweep("Unit scan interrupted before save.");return;}
+        final byte[] bytes,hash;
+        final int count=current.captured(),listCount=current.listObservations();
+        final ProvisionalUnitSnapshot ready;
+        try{bytes=current.checkpoint();hash=EvidenceStore.hash(bytes);ready=current.provisionalInventorySnapshot();}
+        catch(java.io.IOException|RuntimeException e){checkpointError=true;stopUnitSweep("Unit window could not be prepared. Prior saved observations retained.");return;}
+        checkpointBusy=true;
+        final long action=++checkpointAction,write=++unitWriteEpoch;
+        lastDurableUnits=null;
+        final ProvisionalCheckpointFile disk=new ProvisionalCheckpointFile(getApplicationContext());
+        status.setText("Saving Units window — "+listCount+" observed candidates. Touch to stop.");
+        CHECKPOINT_IO.execute(()->{
+            boolean ok=false;try{disk.write(bytes);ok=true;}catch(java.io.IOException|RuntimeException ignored){}
+            final boolean saved=ok;
+            runOnUiThread(()->{
+                if(destroyed||action!=checkpointAction)return;
+                checkpointBusy=false;
+                if(collection!=current||write!=unitWriteEpoch)return;
+                checkpointError=!saved;
+                if(saved){savedCount=count;savedListCount=listCount;lastSavedUnitHash=hash;lastDurableUnits=ready;historicalUnitNote="";}
+                if(!validUnitSweep(current,ticket,gen,url)){if(unitSweepActive)stopUnitSweep("Unit scan interrupted. Confirmed observations retained.");return;}
+                if(!saved){stopUnitSweep("Unit checkpoint write/readback failed. Scan stopped; retry before continuing.");return;}
+                try{
+                    if(!java.util.Arrays.equals(hash,EvidenceStore.hash(current.checkpoint()))){
+                        stopUnitSweep("Unit ledger changed during save. Recheck before continuing.");return;
+                    }
+                }catch(java.io.IOException|RuntimeException e){stopUnitSweep("Unit checkpoint recheck failed. Scan stopped.");return;}
+                advanceUnitSweep(current,ticket,gen,url,capture,raw);
+            });
+        });
     }
     private void advanceUnitSweep(GuidedUnitCollection current,long ticket,long gen,String url,String capture,String raw){
         if(!validUnitSweep(current,ticket,gen,url)){if(unitSweepActive)stopUnitSweep("Unit scan interrupted. Saved observations retained.");return;}
