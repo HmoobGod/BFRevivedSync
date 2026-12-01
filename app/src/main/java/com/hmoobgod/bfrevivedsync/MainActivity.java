@@ -238,11 +238,11 @@ public final class MainActivity extends Activity {
      * No scroll commands, clicks, reloads, background loops or extra network requests. */
     private void schedulePassiveUnitWindow(){
         final GuidedUnitCollection current=collection;
-        if(current==null||!current.active()||destroyed||!foreground||!summonerPage()||!current.isList(collectionPath(web.getUrl())))return;
+        if(current==null||(!current.active()&&!current.windowPaused())||destroyed||!foreground||!summonerPage()||!current.isList(collectionPath(web.getUrl())))return;
         final long passive=++passiveWindowTicket,nav=navigation,gen=collectionGeneration;
         final String url=web.getUrl();
         web.postDelayed(()->{
-            if(passive!=passiveWindowTicket||destroyed||!foreground||categoryBusy||checkingSheets||STORE_WORK.get()||checkpointBusy||nav!=navigation||gen!=collectionGeneration||collection!=current||!current.active()||!summonerPage()||!url.equals(web.getUrl()))return;
+            if(passive!=passiveWindowTicket||destroyed||!foreground||categoryBusy||checkingSheets||STORE_WORK.get()||checkpointBusy||nav!=navigation||gen!=collectionGeneration||collection!=current||(!current.active()&&!current.windowPaused())||!summonerPage()||!url.equals(web.getUrl()))return;
             scanCollectionList(false,false);
         },850);
     }
@@ -275,7 +275,7 @@ public final class MainActivity extends Activity {
                 if(!current.accumulateRenderedWindow(path,paths,labels)){status.setText(collectionStatus(current)+" Shared route/label match required; saved data retained.");return;}
                 status.setText(collectionStatus(collection));
                 if(!upload)saveCheckpoint(current);
-                if(upload&&current!=null&&current.active()){confirmProvisionalUpload(current,ticket,gen,url,all);return;}
+                if(upload&&current!=null&&current.active()){persistBeforeUnitUpload(current,ticket,gen,url,all);return;}
                 if(openNext&&current!=null&&current.active()){
                     if(!current.exactWindow()){status.setText("Collection paused; matching rendered window required.");return;}
                     String next=current.nextPath();
@@ -717,6 +717,25 @@ public final class MainActivity extends Activity {
             pendingTracker=target;pendingUploadAccount=null;pendingProvisional=units;pendingCategories=drafts;startSheetsAuth();
         }).show();
     }
+    /** Persist and read back the exact V3 migration before presenting upload consent.
+     * A prior saved detail count alone does not prove the new ledger is durable. */
+    private void persistBeforeUnitUpload(GuidedUnitCollection current,long ticket,long gen,String url,boolean all){
+        if(checkpointBusy||current!=collection||!current.active())return;
+        final byte[] bytes;final int count=current.captured();
+        try{bytes=current.checkpoint();}catch(java.io.IOException|RuntimeException e){checkpointError=true;status.setText(collectionStatus(current));return;}
+        checkpointBusy=true;final long action=++checkpointAction;
+        final ProvisionalCheckpointFile disk=new ProvisionalCheckpointFile(getApplicationContext());
+        status.setText("Saving rechecked provisional unit ledger before sync...");
+        CHECKPOINT_IO.execute(()->{
+            boolean ok=false;try{disk.write(bytes);ok=true;}catch(java.io.IOException|RuntimeException ignored){}
+            final boolean saved=ok;runOnUiThread(()->{
+                if(destroyed||action!=checkpointAction)return;
+                checkpointBusy=false;if(collection!=current)return;
+                checkpointError=!saved;if(saved)savedCount=count;status.setText(collectionStatus(current));
+                if(saved&&foreground&&!checkingSheets&&!STORE_WORK.get()&&!categoryBusy&&ticket==navigation&&gen==collectionGeneration&&current.active()&&count==current.captured()&&summonerPage()&&url.equals(web.getUrl()))confirmProvisionalUpload(current,ticket,gen,url,all);
+            });
+        });
+    }
     /** Owner reviews an immutable, freshly rechecked subset before any Sheets write. */
     private void confirmProvisionalUpload(GuidedUnitCollection current,long ticket,long gen,String url,boolean all){
         final String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
@@ -812,7 +831,7 @@ public final class MainActivity extends Activity {
                 if(!full&&partial.length()!=GuidedUnitCollection.CORE.size())throw new org.json.JSONException("field count");
                 java.util.Map<String,String> values=new java.util.LinkedHashMap<>();
                 for(String key:GuidedUnitCollection.CORE){String v=partial.getString(key);if(!v.equals(fields.getString(key)))throw new org.json.JSONException("field disagreement");values.put(key,!full&&"level".equals(key)?"UNKNOWN":v);}
-                // Optional enrichment never invalidates the six supported core fields.
+                // Optional enrichment never invalidates the supported core observations.
                 org.json.JSONObject optional=obj.optJSONObject("optionalFields");
                 if(optional!=null){
                     java.util.Map<String,String> enriched=new java.util.LinkedHashMap<>(values);
