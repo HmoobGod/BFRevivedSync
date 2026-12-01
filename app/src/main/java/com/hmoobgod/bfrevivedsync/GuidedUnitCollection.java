@@ -258,16 +258,15 @@ public final class GuidedUnitCollection {
         }
         byte[] body=bytes.toByteArray();bytes.write(digest(body));return bytes.toByteArray();
     }
-    private int restoreLedger(DataInputStream in,boolean listEvidence)throws IOException{
-        if(!routeDigest(listPath).equals(in.readUTF()))throw new IOException("list scope mismatch");
+    private static Map<String,WindowRecord> readLedger(DataInputStream in,boolean listEvidence)throws IOException{
         int count=in.readInt();if(count<1||count>MAX_CANDIDATES)throw new IOException("ledger count");
-        Map<String,WindowRecord> staged=new TreeMap<>();int details=0;
+        Map<String,WindowRecord> staged=new TreeMap<>();
         for(int i=0;i<count;i++){
             String key=in.readUTF(),label=in.readUTF();if(!key.matches("[0-9a-f]{64}")||!PublicItemCatalog.label(label)||staged.containsKey(key))throw new IOException("ledger entry");
             Map<String,String> fields=null;long at=0;
             if(in.readBoolean()){
                 at=in.readLong();fields=new LinkedHashMap<>();for(String k:CORE)fields.put(k,in.readUTF());readOptional(in,fields);
-                if(at<=0||!validFields(fields))throw new IOException("ledger detail");fields=Collections.unmodifiableMap(fields);details++;
+                if(at<=0||!validFields(fields))throw new IOException("ledger detail");fields=Collections.unmodifiableMap(fields);
             }
             long listAt=0,identityAt=0;ListIdentity identity=null;
             if(listEvidence){listAt=in.readLong();if(listAt<0)throw new IOException("list time");if(in.readBoolean()){
@@ -278,9 +277,40 @@ public final class GuidedUnitCollection {
         }
         if(listEvidence&&staged.values().stream().noneMatch(r->r.listAt>0))throw new IOException("empty list evidence");
         if(in.read()!=-1)throw new IOException("trailing ledger data");
+        return staged;
+    }
+    private int restoreLedger(DataInputStream in,boolean listEvidence)throws IOException{
+        if(!routeDigest(listPath).equals(in.readUTF()))throw new IOException("list scope mismatch");
+        Map<String,WindowRecord> staged=readLedger(in,listEvidence);
+        int details=0;for(WindowRecord r:staged.values())if(r.fields!=null)details++;
         Map<String,WindowRecord> checked=new TreeMap<>(staged);mergeWindow(checked,entries);encodeLedger(checked);
         // V4: validate overlap without admitting new routes until identity evidence is checked.
         ledger=listEvidence?staged:checked;currentWindow=entries;exactWindow=!listEvidence;restored=details;comparedAfterCapture=false;return details;
+    }
+    /** Historical-only V4 export. The caller must explicitly confirm the intended account.
+     * No manifest is installed, no routes become navigable, and no fresh coverage is claimed.
+     * Legacy V1-V3 remain on the matched-list restore path. */
+    static ProvisionalUnitSnapshot historicalInventorySnapshot(byte[] bytes)throws IOException{
+        if(bytes==null)return null;
+        if(bytes.length<72||bytes.length>MAX_CHECKPOINT)throw new IOException("checkpoint size");
+        byte[] body=Arrays.copyOf(bytes,bytes.length-32);
+        if(!MessageDigest.isEqual(digest(body),Arrays.copyOfRange(bytes,body.length,bytes.length)))throw new IOException("checkpoint checksum");
+        try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(body))){
+            int version=in.readInt();
+            if(version==0x42465031||version==0x42465032||version==0x42465033)return null;
+            if(version!=0x42465034)throw new IOException("checkpoint version");
+            String scope=in.readUTF();if(!scope.matches("[0-9a-f]{64}"))throw new IOException("list scope");
+            Map<String,WindowRecord> records=readLedger(in,true);
+            return mixedSnapshot(scope,records);
+        }
+    }
+    private static ProvisionalUnitSnapshot mixedSnapshot(String scope,Map<String,WindowRecord> records)throws IOException{
+        List<ProvisionalUnitSnapshot.ListEntry> out=new ArrayList<>();
+        for(Map.Entry<String,WindowRecord> e:records.entrySet()){
+            WindowRecord r=e.getValue();if(r.fields==null&&r.listAt==0)continue;
+            out.add(new ProvisionalUnitSnapshot.ListEntry(e.getKey(),r.label,r.at,r.fields,r.listAt,r.identity,r.identityAt));
+        }
+        return ProvisionalUnitSnapshot.createMixed(scope,out);
     }
     private byte[] capturedLedgerDigest()throws IOException{
         // Ignore newly discovered but uncaptured candidates, so their addition cannot
@@ -348,12 +378,7 @@ public final class GuidedUnitCollection {
     public ProvisionalUnitSnapshot provisionalInventorySnapshot()throws IOException{
         if(listObservations()==0)return provisionalSnapshot();
         if(!active||!comparedAfterCapture)throw new IOException("fresh matching list required");
-        List<ProvisionalUnitSnapshot.ListEntry> out=new ArrayList<>();
-        for(Map.Entry<String,WindowRecord> e:ledger.entrySet()){
-            WindowRecord r=e.getValue();if(r.fields==null&&r.listAt==0)continue;
-            out.add(new ProvisionalUnitSnapshot.ListEntry(e.getKey(),r.label,r.at,r.fields,r.listAt,r.identity,r.identityAt));
-        }
-        return ProvisionalUnitSnapshot.createMixed(routeDigest(listPath),out);
+        return mixedSnapshot(routeDigest(listPath),ledger);
     }
     public int restored(){return restored;}
     public int optionalObservations(){int n=0;if(ledger!=null){for(WindowRecord r:ledger.values())if(r.fields!=null)n+=r.fields.size()-CORE.size();}else for(Map<String,String> f:observed.values())n+=f.size()-CORE.size();return n;}

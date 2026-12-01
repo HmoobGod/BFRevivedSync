@@ -48,6 +48,7 @@ public final class MainActivity extends Activity {
     private final Runnable categorySignalTick=()->pollCategoryWindowSignal();
     private enum CaptureMode { MANUAL, SYNC, PASSIVE }
     private ProvisionalUnitSnapshot lastDurableUnits;
+    private String historicalUnitNote="";
     private long unitWriteEpoch;
     private long categoryEpoch;
     private static final java.util.concurrent.atomic.AtomicBoolean STORE_WORK=new java.util.concurrent.atomic.AtomicBoolean();
@@ -196,7 +197,7 @@ public final class MainActivity extends Activity {
         return trusted(u)&&u.getEncodedQuery()==null&&u.getEncodedFragment()==null&&GuidedUnitCollection.validListPath(p)?p:null;
     }
     private void discardCollection(){
-        stopUnitWindowSignals(true);lastSavedUnitHash=null;savedCount=0;savedListCount=0;lastDurableUnits=null;unitWriteEpoch++;
+        stopUnitWindowSignals(true);historicalUnitNote="";lastSavedUnitHash=null;savedCount=0;savedListCount=0;lastDurableUnits=null;unitWriteEpoch++;
         collectionGeneration++;
         if(collection!=null)collection.cancel();
         collection=null;
@@ -350,7 +351,7 @@ public final class MainActivity extends Activity {
     }
     /** Explicit current-page capture; never navigates, guesses fields or establishes identity. */
     private void detachCategories(){
-        stopCategoryWindowSignals(true);categorySignalSuspended=false;categoryEpoch++; passiveCategoryTicket++; categoriesLoaded=false; automaticCategories=false; categoryDrafts.clear(); lastDurableUnits=null;unitWriteEpoch++;
+        stopCategoryWindowSignals(true);categorySignalSuspended=false;categoryEpoch++; passiveCategoryTicket++; categoriesLoaded=false; automaticCategories=false; categoryDrafts.clear(); historicalUnitNote="";lastDurableUnits=null;unitWriteEpoch++;
     }
     private void companionMenu(){
         if(destroyed||companionBusy||checkingSheets||STORE_WORK.get())return;
@@ -434,20 +435,30 @@ public final class MainActivity extends Activity {
     }
     private void resumeCategories(boolean captureAfter){resumeCategories(captureAfter,false);}
     private void resumeCategories(boolean captureAfter,boolean syncAfter){
-        if(categoryBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
+        if(categoryBusy||checkpointBusy||unitPublishDialog||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         final long ticket=navigation;final String url=web.getUrl();
         new AlertDialog.Builder(this).setTitle("Resume or initialize categories?")
-            .setMessage("Confirm this is the same intended Revived account as any saved drafts. Saved observations keep their original timestamps and are not verified account inventory. During this foreground session, supported unambiguous inventory views you open normally are saved automatically, including settled same-page tab and list changes. Nothing is uploaded until you approve Sync All. Delete saved drafts before switching accounts.")
+            .setMessage("Confirm this is the same intended Revived account as any saved unit and category drafts. Saved observations, including recovered unit history, keep their original timestamps and are not verified account inventory. During this foreground session, supported unambiguous inventory views you open normally are saved automatically, including settled same-page tab and list changes. Nothing is uploaded until you approve Sync All. Delete saved drafts before switching accounts.")
             .setNegativeButton("Cancel",null).setPositiveButton("Confirm",(d,w)->{
-                if(destroyed||checkingSheets||categoryBusy||ticket!=navigation||!summonerPage()||!url.equals(web.getUrl()))return;
-                categoryBusy=true;final long epoch=++categoryEpoch;final ProvisionalCheckpointFile disk=new ProvisionalCheckpointFile(getApplicationContext(),true);
+                if(destroyed||checkingSheets||categoryBusy||checkpointBusy||unitPublishDialog||!foreground||ticket!=navigation||!summonerPage()||!url.equals(web.getUrl()))return;
+                categoryBusy=true;final long epoch=++categoryEpoch,unitEpoch=unitWriteEpoch;final boolean recoverUnits=collection==null&&lastDurableUnits==null;
+                final ProvisionalCheckpointFile disk=new ProvisionalCheckpointFile(getApplicationContext(),true);
+                final ProvisionalCheckpointFile unitDisk=new ProvisionalCheckpointFile(getApplicationContext());
                 CHECKPOINT_IO.execute(()->{
                     java.util.Map<String,ProvisionalCategorySnapshot> loadedDrafts=null;
+                    ProvisionalUnitSnapshot recovered=null;String unitNote="";
+                    if(recoverUnits)try{
+                        byte[] b=unitDisk.read();recovered=GuidedUnitCollection.historicalInventorySnapshot(b);
+                        if(b!=null&&recovered==null)unitNote="Saved legacy units need a matching Units view; not included.";
+                    }catch(java.io.IOException|RuntimeException e){unitNote="Saved unit ledger could not be validated; not included or overwritten.";}
+                    final ProvisionalUnitSnapshot history=recovered;final String recoveryNote=unitNote;
                     try{byte[] b=disk.read();loadedDrafts=b==null?java.util.Collections.emptyMap():CategoryDraftArchive.decode(b);}catch(java.io.IOException|RuntimeException ignored){}
                     final java.util.Map<String,ProvisionalCategorySnapshot> result=loadedDrafts;
                     runOnUiThread(()->{if(destroyed)return;categoryBusy=false;if(epoch!=categoryEpoch||ticket!=navigation||!foreground||!summonerPage()||!url.equals(web.getUrl()))return;
                         if(result==null){status.setText("Saved drafts unreadable; nothing overwritten. Delete explicitly to start over.");return;}
-                        categoryDrafts.clear();categoryDrafts.putAll(result);categoriesLoaded=true;automaticCategories=true;categorySignalSuspended=false;updateCategoryWindowSignals();status.setText("Private category drafts restored: "+categoryDrafts.keySet());
+                        categoryDrafts.clear();categoryDrafts.putAll(result);categoriesLoaded=true;automaticCategories=true;categorySignalSuspended=false;
+                        if(recoverUnits&&unitEpoch==unitWriteEpoch&&collection==null&&!checkpointBusy){lastDurableUnits=history;historicalUnitNote=recoveryNote;}
+                        updateCategoryWindowSignals();status.setText("Private category drafts restored: "+categoryDrafts.size()+(history==null?"":"; saved unit history: "+history.labels+" observations")+(historicalUnitNote.isEmpty()?"":"; "+historicalUnitNote));
                         if(captureAfter)captureCategory();else if(syncAfter)syncAllCaptured();
                     });
                 });
@@ -693,7 +704,13 @@ public final class MainActivity extends Activity {
                 org.json.JSONObject o=new org.json.JSONObject(raw);
                 if(o.getInt("version")!=2)throw new org.json.JSONException("version");
                 String summary=categoryDiagnostic(o);
-                if(!"candidate".equals(o.getString("kind"))){if(mode==CaptureMode.MANUAL)showCategoryFailure(summary);else categoryCaptureFailure(mode,"Current category not recognized; previous drafts retained. Nothing sent.");return;}
+                if(!"candidate".equals(o.getString("kind"))){
+                    if(mode==CaptureMode.MANUAL)showCategoryFailure(summary);
+                    else if(mode==CaptureMode.SYNC&&"context_missing".equals(o.getString("reason"))&&validCategoryView(ticket,gen,url)&&!checkpointBusy&&!unitPublishDialog){
+                        confirmCapturedBatch(lastDurableUnits,ticket,gen,url,"Current view is not a recognized inventory category. No fresh category captured; only the previously saved observations below are available.");
+                    }else categoryCaptureFailure(mode,"Current category not recognized; previous drafts retained. Nothing sent.");
+                    return;
+                }
                 org.json.JSONArray cats=o.getJSONArray("categories"),tabs=o.getJSONArray("tabLabels"),rows=o.getJSONArray("rows");
                 if(cats.length()<1||cats.length()>3||tabs.length()<2||tabs.length()>32)throw new org.json.JSONException("choices");
                 boolean empty=o.getBoolean("noVisibleRows");
@@ -827,18 +844,21 @@ public final class MainActivity extends Activity {
      * even if no detail has been visited. Never changes tabs or opens a unit. */
     private void probeUnitsForSync(){
         final String url=web.getUrl(),script;final long ticket=navigation,gen=collectionGeneration;
-        try{script=collectionScript("unit_capture.js");}catch(java.io.IOException e){status.setText("Unit list unavailable.");return;}
+        try{script=collectionScript("unit_capture.js");}catch(java.io.IOException e){categoryCaptureFailure(CaptureMode.SYNC,"Unit list unavailable.");return;}
         web.evaluateJavascript(script,raw->{
             if(destroyed||!foreground||checkingSheets||categoryBusy||unitPublishDialog||STORE_WORK.get()||checkpointBusy||ticket!=navigation||gen!=collectionGeneration||collection!=null||!summonerPage()||!url.equals(web.getUrl()))return;
             boolean unitList=false;
             try{if(raw!=null&&raw.length()<=3200000){org.json.JSONObject obj=new org.json.JSONObject(raw);int count=obj.getJSONArray("rows").length();unitList=obj.getInt("version")==1&&"list".equals(obj.getString("kind"))&&count>0&&count<=2500&&obj.getInt("linked")==count&&obj.getInt("distinctTargets")==count&&obj.getInt("unlabeled")==0;}}
             catch(org.json.JSONException ignored){}
-            if(unitList){collectionMenu(true);return;}
+            if(unitList){categorySignalSuspended=false;updateCategoryWindowSignals();collectionMenu(true);return;}
             captureCategory(CaptureMode.SYNC);
         });
     }
     private void confirmCapturedBatch(ProvisionalUnitSnapshot units,long ticket,long gen,String url){
-        if(categoryBusy||!categoriesLoaded||!foreground)return;
+        confirmCapturedBatch(units,ticket,gen,url,"");
+    }
+    private void confirmCapturedBatch(ProvisionalUnitSnapshot units,long ticket,long gen,String url,String note){
+        if(!validCategoryView(ticket,gen,url)||checkpointBusy||unitPublishDialog)return;
         final boolean historicalUnits=units!=null&&(collection==null||!collection.isList(collectionPath(url)));
         if(historicalUnits&&units!=lastDurableUnits)return;
         if(units==null&&categoryDrafts.isEmpty()){categoryCaptureFailure(CaptureMode.SYNC,"No validated observations to sync.");return;}
@@ -846,7 +866,9 @@ public final class MainActivity extends Activity {
         if(target.isEmpty()){categoryCaptureFailure(CaptureMode.SYNC,"Use Check Sheets to authorize the designated tracker first.");return;}
         final java.util.List<ProvisionalCategorySnapshot> drafts=new java.util.ArrayList<>(categoryDrafts.values());
         final long epoch=categoryEpoch;
-        StringBuilder message=new StringBuilder("Captured observations only; not complete inventory. Confirm same intended account. Previously saved views retain their original observation times.\n\nUNITS: "+(units==null?"NOT CAPTURED IN THIS BATCH (resume unit collection to include)":units.details+" detail observations, "+units.listOnly+" list-only observations"+(historicalUnits?" (last durably saved same-session unit view; not freshly rechecked)":"")));
+        StringBuilder message=new StringBuilder("Captured observations only; not complete inventory. Confirm same intended account. Previously saved views retain their original observation times.\n\nUNITS: "+(units==null?"NOT CAPTURED IN THIS BATCH (resume unit collection to include)":units.details+" detail observations, "+units.listOnly+" list-only observations"+(historicalUnits?" (historical saved unit observations; not freshly rechecked)":"")));
+        if(!note.isEmpty())message.append("\n\n").append(note);
+        if(units==null&&!historicalUnitNote.isEmpty())message.append("\n").append(historicalUnitNote);
         message.append("\n").append(categoryDraftSummary(drafts));
         message.append("\n\nOnly BF Sync Observations v1 in the approved tracker receives provisional append-only rows. No verified account or copy identity.");
         showUnitConsent(new AlertDialog.Builder(this).setTitle("Sync All captured?").setMessage(message.toString()).setNegativeButton("Cancel",null).setPositiveButton("Sync available",(d,w)->{
@@ -882,7 +904,7 @@ public final class MainActivity extends Activity {
         final ProvisionalUnitSnapshot snapshot;
         try{snapshot=current.provisionalInventorySnapshot();}
         catch(java.io.IOException|RuntimeException e){status.setText("No matching captured subset available; nothing sent.");return;}
-        lastDurableUnits=snapshot;
+        lastDurableUnits=snapshot;historicalUnitNote="";
         if(all){confirmCapturedBatch(snapshot,ticket,gen,url);return;}
         showUnitConsent(new AlertDialog.Builder(this).setTitle("Sync captured units as provisional?")
             .setMessage(snapshot.details+" captured details; "+snapshot.listOnly+" list-only observations; "+snapshot.labels+" rendered labels.\n\nDesignated tracker ID: "+target+"\nOnly BF Sync Observations v1 receives append-only PROVISIONAL rows. Account, copy identity and full inventory coverage are unverified. Original observation times are retained. No changes to game or manual tracker tabs.")
@@ -905,7 +927,7 @@ public final class MainActivity extends Activity {
                 checkpointBusy=false;
                 if(!foreground||ticket!=navigation||gen!=collectionGeneration||collection!=null||!summonerPage()||!url.equals(web.getUrl()))return;
                 if(!accepted){status.setText("Saved collection could not be matched or read. It was not overwritten. Return to a matching window or explicitly delete saved data.");return;}
-                collection=fresh;savedCount=fresh.restored();savedListCount=fresh.listObservations();lastSavedUnitHash=null;lastDurableUnits=null;unitWriteEpoch++;checkpointError=false;
+                collection=fresh;savedCount=fresh.restored();savedListCount=fresh.listObservations();lastSavedUnitHash=null;lastDurableUnits=null;historicalUnitNote="";unitWriteEpoch++;checkpointError=false;
                 status.setText(collectionStatus(fresh));
                 scanCollectionList(false,syncAfterRestore,syncAfterRestore,false);
             });

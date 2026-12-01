@@ -70,6 +70,8 @@ jobs:
           java -cp "$out" com.hmoobgod.bfrevivedsync.AutomaticCategoryCaptureTest
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/RetainedCategoryTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.RetainedCategoryTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/HistoricalUnitSyncTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.HistoricalUnitSyncTest
           node tests/category_window_signal_test.js
           node tests/unit_list_evidence_test.js
           node tests/unit_window_signal_test.js
