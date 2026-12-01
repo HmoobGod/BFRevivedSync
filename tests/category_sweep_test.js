@@ -1,0 +1,25 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const script=fs.readFileSync('app/src/main/assets/unit_sweep.js','utf8');let n=0;
+function check(f){f();n++;}
+const el=(text='',height=100,extent=0,parent=null)=>({innerText:text,parentElement:parent,clientHeight:height,scrollHeight:height+extent,scrollTop:0,getClientRects:()=>[{}],closest:()=>null,scrollTo(o){assert.equal(o.behavior,'instant');this.scrollTop=o.top;}});
+let root=el('',100,500),list=el('',100,0,root),heading=el('Items'),dialogs=[],lists=[list],selector='';
+const document={scrollingElement:root,querySelectorAll:s=>{if(s.startsWith('h1'))return [heading];if(s.startsWith('[role="dialog"]'))return dialogs;selector=s;return lists;}};
+const location={origin:'https://bfrevive.net',pathname:'/my-summoner/fixture'};
+const run=(dir=-1,top=-1,extent=-1,category=true)=>vm.runInNewContext(script.replace('-1 /* R44_DIRECTION */',String(dir)).replace('-1 /* R44_TOP */',String(top)).replace('-1 /* R44_EXTENT */',String(extent)).replace('false /* R45_CATEGORY */',String(category)),{document,location,getComputedStyle:()=>({visibility:'visible',display:'block',overflowY:'auto'})});
+check(()=>assert.equal(run(-1,-1,-1,false).kind,'STOP'));
+check(()=>assert.equal(run().kind,'TOP'));
+check(()=>assert(selector.includes('table')));
+check(()=>assert.equal(run(1,0,500).top,45));
+check(()=>assert.equal(root.scrollTop,45));
+heading.innerText='Spheres';check(()=>assert.equal(run(1,45,500).top,90));
+heading.innerText='Squads';check(()=>assert.equal(run(-1,90,500).top,45));
+check(()=>assert.equal(run(-1,45,500).top,0));
+root.scrollTop=500;check(()=>assert.equal(run(1,500,500).kind,'END'));
+dialogs=[el('Detail')];check(()=>assert.equal(run().kind,'STOP'));dialogs=[];
+lists=[list,el()];check(()=>assert.equal(run().kind,'STOP'));lists=[list];
+root.scrollHeight=700;check(()=>assert.equal(run(1,500,500).kind,'STOP'));
+root.scrollHeight=100;root.scrollTop=0;list.scrollHeight=600;check(()=>assert.equal(run().kind,'TOP'));check(()=>assert.equal(run(1,0,500).top,45));check(()=>assert.equal(root.scrollTop,0));
+list.scrollTop=130;check(()=>assert.equal(run(1,45,500).kind,'STOP'));
+location.origin='https://example.test';check(()=>assert.equal(run().kind,'STOP'));location.origin='https://bfrevive.net';
+list.scrollHeight=100;list.scrollTop=0;check(()=>assert.equal(run().kind,'END'));
+console.log(`${n}/${n} category foreground scroll checks PASS`);

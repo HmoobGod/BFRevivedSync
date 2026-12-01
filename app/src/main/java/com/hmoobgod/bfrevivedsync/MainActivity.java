@@ -37,6 +37,9 @@ public final class MainActivity extends Activity {
     private int unitSweepDirection,unitSweepSteps;
     private double unitSweepTop,unitSweepExtent;
     private String unitSweepNote="";
+    private CategorySweepScope categorySweep;
+    private int categorySweepDirection,categorySweepSteps;
+    private double categorySweepTop,categorySweepExtent;
     private long collectionGeneration;
     private boolean foreground;
     // Ephemeral candidate continuity only; never logged, persisted or exported.
@@ -96,7 +99,7 @@ public final class MainActivity extends Activity {
         add(syncBar,"Capture category",this::captureCategory);
         add(syncBar,"Saved categories",this::categoryMenu);
         web = new WebView(this);
-        web.setOnTouchListener((view,event)->{if(unitSweepActive)stopUnitSweep("Unit scan stopped by touch. Saved observations retained.");return false;});
+        web.setOnTouchListener((view,event)->{if(unitSweepActive)stopUnitSweep("Unit scan stopped by touch. Saved observations retained.");if(categorySweep!=null)stopCategorySweep("Category scan stopped by touch. Saved observations retained.");return false;});
         web.setOnScrollChangeListener((view,x,y,oldX,oldY)->{if(x!=oldX||y!=oldY)schedulePassiveUnitWindow();});
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
@@ -119,7 +122,7 @@ public final class MainActivity extends Activity {
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, String url) { return route(Uri.parse(url)); }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
-                cancelUnitSweep();stopUnitWindowSignals(false);stopCategoryWindowSignals(false);categorySignalSuspended=false;
+                cancelCategorySweep();cancelUnitSweep();stopUnitWindowSignals(false);stopCategoryWindowSignals(false);categorySignalSuspended=false;
                 navigation++; loaded=false; collectionGeneration++;
                 if(collectionPath(url)==null)detachCategories();
                 checkCollectionRoute(url);
@@ -134,7 +137,7 @@ public final class MainActivity extends Activity {
                 }
             }
             @Override public void doUpdateVisitedHistory(WebView view,String url,boolean reload){
-                if(unitSweepActive)cancelUnitSweep();
+                if(unitSweepActive)cancelUnitSweep();cancelCategorySweep();
                 if(url.equals(web.getUrl())&&collectionPath(url)==null)detachCategories();
                 if(url.equals(web.getUrl())){
                     categorySignalSuspended=false;
@@ -143,7 +146,7 @@ public final class MainActivity extends Activity {
                 }
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (request.isForMainFrame()) { cancelUnitSweep();loaded=false; navigation++; collectionGeneration++; if(collection!=null)collection.fail(collectionPath(request.getUrl().toString())); status.setText("Page failed to load. Retry My Summoner or Browser."); }
+                if (request.isForMainFrame()) { cancelCategorySweep();cancelUnitSweep();loaded=false; navigation++; collectionGeneration++; if(collection!=null)collection.fail(collectionPath(request.getUrl().toString())); status.setText("Page failed to load. Retry My Summoner or Browser."); }
             }
         });
         restoreCompanion();
@@ -152,7 +155,7 @@ public final class MainActivity extends Activity {
     private void add(LinearLayout bar, String text, Runnable action) {
         Button b = new Button(this);
         b.setText(text);
-        b.setOnClickListener(v -> {if(unitSweepActive){stopUnitSweep("Unit scan cancelled. Saved observations retained.");return;}action.run();});
+        b.setOnClickListener(v -> {if(unitSweepActive){stopUnitSweep("Unit scan cancelled. Saved observations retained.");return;}if(categorySweep!=null){stopCategorySweep("Category scan cancelled. Saved observations retained.");return;}action.run();});
         bar.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
     }
     private boolean route(Uri uri) {
@@ -255,7 +258,7 @@ public final class MainActivity extends Activity {
     private boolean signalArmed,signalInstalled;
     private final Runnable unitSignalTick=()->pollUnitWindowSignal();
     private boolean signalEligible(){
-        return web!=null&&!destroyed&&!unitSweepActive&&foreground&&collection!=null&&(collection.active()||collection.windowPaused())&&summonerPage()&&collection.isList(collectionPath(web.getUrl()));
+        return web!=null&&!destroyed&&!unitSweepActive&&categorySweep==null&&foreground&&collection!=null&&(collection.active()||collection.windowPaused())&&summonerPage()&&collection.isList(collectionPath(web.getUrl()));
     }
     private void stopUnitWindowSignals(boolean disconnect){
         signalEpoch++;signalArmed=false;
@@ -289,11 +292,11 @@ public final class MainActivity extends Activity {
      * No scroll commands, clicks, reloads, background loops or extra network requests. */
     private void schedulePassiveUnitWindow(){
         final GuidedUnitCollection current=collection;
-        if(unitSweepActive||unitPublishDialog||current==null||(!current.active()&&!current.windowPaused())||destroyed||!foreground||!summonerPage()||!current.isList(collectionPath(web.getUrl())))return;
+        if(categorySweep!=null||unitSweepActive||unitPublishDialog||current==null||(!current.active()&&!current.windowPaused())||destroyed||!foreground||!summonerPage()||!current.isList(collectionPath(web.getUrl())))return;
         final long passive=++passiveWindowTicket,nav=navigation,gen=collectionGeneration;
         final String url=web.getUrl();
         web.postDelayed(()->{
-            if(unitSweepActive||passive!=passiveWindowTicket||unitPublishDialog||destroyed||!foreground||categoryBusy||checkingSheets||STORE_WORK.get()||checkpointBusy||nav!=navigation||gen!=collectionGeneration||collection!=current||(!current.active()&&!current.windowPaused())||!summonerPage()||!url.equals(web.getUrl()))return;
+            if(categorySweep!=null||unitSweepActive||passive!=passiveWindowTicket||unitPublishDialog||destroyed||!foreground||categoryBusy||checkingSheets||STORE_WORK.get()||checkpointBusy||nav!=navigation||gen!=collectionGeneration||collection!=current||(!current.active()&&!current.windowPaused())||!summonerPage()||!url.equals(web.getUrl()))return;
             scanCollectionList(false,false);
         },850);
     }
@@ -408,7 +411,7 @@ public final class MainActivity extends Activity {
     }
     /** Explicit current-page capture; never navigates, guesses fields or establishes identity. */
     private void detachCategories(){
-        cancelUnitSweep();stopCategoryWindowSignals(true);categorySignalSuspended=false;categoryEpoch++; passiveCategoryTicket++; categoriesLoaded=false; automaticCategories=false; categoryDrafts.clear(); historicalUnitNote="";lastDurableUnits=null;unitWriteEpoch++;
+        cancelCategorySweep();cancelUnitSweep();stopCategoryWindowSignals(true);categorySignalSuspended=false;categoryEpoch++; passiveCategoryTicket++; categoriesLoaded=false; automaticCategories=false; categoryDrafts.clear(); historicalUnitNote="";lastDurableUnits=null;unitWriteEpoch++;
     }
     private void companionMenu(){
         if(destroyed||companionBusy||checkingSheets||STORE_WORK.get())return;
@@ -524,13 +527,16 @@ public final class MainActivity extends Activity {
     /** Stage through the existing archive. Automatic capture never replaces a changed
      * unkeyed draft, and no upload starts before successful private write/readback. */
     private void keepCategory(ProvisionalCategorySnapshot snapshot,long ticket,long gen,String url,CaptureMode mode){
+        keepCategory(snapshot,ticket,gen,url,mode,null,null);
+    }
+    private void keepCategory(ProvisionalCategorySnapshot snapshot,long ticket,long gen,String url,CaptureMode mode,String parser,String original){
         if(!validCategoryView(ticket,gen,url))return;
         final java.util.Map<String,ProvisionalCategorySnapshot> staged;
         try{
             staged=AutomaticCategoryCapture.stage(snapshot,categoryDrafts);
         }catch(java.io.IOException|RuntimeException e){categoryCaptureFailure(mode,"Changed or oversized view could not be saved automatically. Previous drafts retained; nothing sent.");return;}
         if(staged.equals(categoryDrafts)){
-            if(mode==CaptureMode.SYNC)confirmCapturedBatch(lastDurableUnits,ticket,gen,url);
+            if(mode==CaptureMode.SYNC)categorySaved(ticket,gen,url,parser,original);
             else if(mode==CaptureMode.MANUAL)status.setText("Identical tab observation already saved. Original timestamp retained.");
             return;
         }
@@ -544,17 +550,65 @@ public final class MainActivity extends Activity {
                 if(collectionPath(web.getUrl())==null){detachCategories();return;}
                 categoryDrafts.clear();categoryDrafts.putAll(staged);
                 status.setText("Privately saved category drafts: "+categoryDrafts.size()+". Distinct views kept separately. No upload yet.");
-                if(mode==CaptureMode.SYNC&&validCategoryView(ticket,gen,url))confirmCapturedBatch(lastDurableUnits,ticket,gen,url);
+                if(mode==CaptureMode.SYNC&&validCategoryView(ticket,gen,url))categorySaved(ticket,gen,url,parser,original);
+                else if(categorySweep!=null)stopCategorySweep("Category scan interrupted. Saved observations retained.");
             });
         });
     }
     private void categoryCaptureFailure(CaptureMode mode,String message){
+        if(categorySweep!=null){stopCategorySweep(message);return;}
         if(mode!=CaptureMode.PASSIVE)status.setText(message);
         if(mode==CaptureMode.SYNC){categorySignalSuspended=false;updateCategoryWindowSignals();}
     }
+    private void cancelCategorySweep(){
+        if(categorySweep!=null){categorySweep=null;collectionGeneration++;categorySignalSuspended=false;}
+    }
+    private void stopCategorySweep(String note){
+        cancelCategorySweep();categorySignalSuspended=false;status.setText(note);updateUnitWindowSignals();updateCategoryWindowSignals();
+    }
+    private void finishCategorySweep(long ticket,long gen,String url,String note){
+        if(categorySweep==null||!validCategoryView(ticket,gen,url))return;
+        categorySweep=null;confirmCapturedBatch(lastDurableUnits,ticket,gen,url,note);
+    }
+    /** Every window must have completed the existing atomic write/readback before advancing.
+     * Exact same parser and category/tab context, no guessed identities or merged counts. */
+    private void categorySaved(long ticket,long gen,String url,String parser,String original){
+        if(!validCategoryView(ticket,gen,url))return;
+        if(categorySweep==null){confirmCapturedBatch(lastDurableUnits,ticket,gen,url);return;}
+        if(parser==null||original==null||!categorySweep.parser.equals(parser)){
+            stopCategorySweep("Category parser changed. Saved observations retained.");return;
+        }
+        if(categorySweepSteps>=120||original.length()>524288){finishCategorySweep(ticket,gen,url,"Category scroll bound reached; only saved rendered windows included.");return;}
+        final String step;
+        try{step=collectionScript("unit_sweep.js").replace("false /* R45_CATEGORY */","true").replace("-1 /* R44_DIRECTION */",Integer.toString(categorySweepDirection)).replace("-1 /* R44_TOP */",Double.toString(categorySweepTop)).replace("-1 /* R44_EXTENT */",Double.toString(categorySweepExtent));}
+        catch(java.io.IOException e){finishCategorySweep(ticket,gen,url,"Category scroll unavailable; only saved rendered windows included.");return;}
+        final CategorySweepScope scope=categorySweep;
+        final String combined="(function(){if(location.href!=="+org.json.JSONObject.quote(url)+")return {kind:'STOP'};const c=("+parser+");if(JSON.stringify(c)!==JSON.stringify(JSON.parse("+org.json.JSONObject.quote(original)+")))return {kind:'STOP'};return "+step+";})()";
+        status.setText("Scanning "+scope.category+" — step "+categorySweepSteps+"/120; "+categoryDrafts.size()+" saved drafts. Touch to stop.");
+        web.evaluateJavascript(combined,result->{
+            if(categorySweep!=scope)return;
+            if(!validCategoryView(ticket,gen,url)){stopCategorySweep("Category scan interrupted. Saved observations retained.");return;}
+            try{
+                if(result==null||result.length()>256)throw new org.json.JSONException("scroll result");
+                org.json.JSONObject state=new org.json.JSONObject(result);String kind=state.getString("kind");
+                if("END".equals(kind)||"LIMIT".equals(kind)){
+                    finishCategorySweep(ticket,gen,url,"END".equals(kind)?"Opened category scroll boundary reached. Saved windows may overlap; coverage remains unverified.":"No unique safe scroll container; only saved rendered windows included.");return;
+                }
+                if(!"TOP".equals(kind)&&!"MOVED".equals(kind))throw new org.json.JSONException("scroll stopped");
+                double top=state.getDouble("top"),extent=state.getDouble("extent");
+                if(!Double.isFinite(top)||!Double.isFinite(extent)||top<0||extent<0||top>extent+2||extent>10000000||("TOP".equals(kind)&&(categorySweepDirection!=-1||top>2)))throw new org.json.JSONException("geometry");
+                categorySweepTop=top;categorySweepExtent=extent;if("TOP".equals(kind))categorySweepDirection=1;else categorySweepSteps++;
+                web.postDelayed(()->{
+                    if(categorySweep!=scope)return;
+                    if(validCategoryView(ticket,gen,url)&&!checkpointBusy&&!unitPublishDialog)captureCategory(CaptureMode.SYNC);
+                    else stopCategorySweep("Category scan interrupted. Saved observations retained.");
+                },900);
+            }catch(org.json.JSONException|RuntimeException e){stopCategorySweep("Category view or scroll geometry changed. Saved observations retained.");}
+        });
+    }
     /** Only a local dirty bit; no DOM values or network activity from the detector. */
     private boolean categorySignalEligible(){
-        if(web==null||destroyed||unitSweepActive||!foreground||!automaticCategories||!categoriesLoaded||categorySignalSuspended||!summonerPage())return false;
+        if(web==null||destroyed||unitSweepActive||categorySweep!=null||!foreground||!automaticCategories||!categoriesLoaded||categorySignalSuspended||!summonerPage())return false;
         String path=collectionPath(web.getUrl());
         return path!=null&&(collection==null||!collection.isList(path)&&!collection.isKnown(path));
     }
@@ -672,6 +726,7 @@ public final class MainActivity extends Activity {
     }
     private void captureCategory(){captureCategory(CaptureMode.MANUAL);}
     private void captureCategory(CaptureMode mode){
+        if(categorySweep!=null&&(!foreground||categoryBusy||unitPublishDialog||checkpointBusy||checkingSheets||STORE_WORK.get()||!summonerPage())){stopCategorySweep("Category scan interrupted. Saved observations retained.");return;}
         String section=publicCatalogSection();if(section!=null){if(mode==CaptureMode.MANUAL)importPublicCatalog(section);return;}
         if(!foreground||categoryBusy||unitPublishDialog||checkpointBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         if(!categoriesLoaded){if(mode==CaptureMode.MANUAL)resumeCategories(true);return;}
@@ -682,6 +737,7 @@ public final class MainActivity extends Activity {
         web.evaluateJavascript(script,raw->{
             if(!validCategoryView(ticket,gen,url))return;
             if("null".equals(raw)){captureCategoryGrid(ticket,gen,url,mode);return;}
+            if(categorySweep!=null){stopCategorySweep("A detail or dialog opened. Saved category observations retained.");return;}
             if(mode==CaptureMode.PASSIVE)return;
             try{
                 if(raw==null||raw.length()>32768)throw new org.json.JSONException("detail size");
@@ -762,6 +818,7 @@ public final class MainActivity extends Activity {
                 if(o.getInt("version")!=2)throw new org.json.JSONException("version");
                 String summary=categoryDiagnostic(o);
                 if(!"candidate".equals(o.getString("kind"))){
+                    if(categorySweep!=null){stopCategorySweep("Rendered category changed or is unreadable. Saved observations retained.");return;}
                     if(mode==CaptureMode.MANUAL)showCategoryFailure(summary);
                     else if(mode==CaptureMode.SYNC&&"context_missing".equals(o.getString("reason"))&&validCategoryView(ticket,gen,url)&&!checkpointBusy&&!unitPublishDialog){
                         confirmCapturedBatch(lastDurableUnits,ticket,gen,url,"Current view is not a recognized inventory category. No fresh category captured; only the previously saved observations below are available.");
@@ -834,7 +891,14 @@ public final class MainActivity extends Activity {
             web.evaluateJavascript(script,again->{
                 if(!validCategoryView(ticket,gen,url))return;
                 if(!original.equals(again)){categoryCaptureFailure(mode,"Visible category changed before save; prior drafts retained. Retry Sync All.");return;}
-                keepCategory(snap,ticket,gen,url,mode);
+                if(mode==CaptureMode.SYNC){
+                    if(categorySweep!=null&&!categorySweep.accepts(snap,script,ownerSelected)){stopCategorySweep("Category or selected tab changed. Saved observations retained.");return;}
+                    if(categorySweep==null){
+                        categorySweep=CategorySweepScope.begin(snap,script,ownerSelected);
+                        if(categorySweep!=null){categorySweepDirection=-1;categorySweepSteps=0;categorySweepTop=-1;categorySweepExtent=-1;passiveWindowTicket++;stopUnitWindowSignals(true);}
+                    }
+                }
+                keepCategory(snap,ticket,gen,url,mode,script,original);
             });return;
         }
         StringBuilder preview=new StringBuilder("Provisional "+snap.draftKey()+" observations: "+snap.records+"\nNot verified inventory totals or account identity.\n"+(snap.visibleRows>=0?"Readable observations: "+snap.records+" / "+snap.visibleRows+" visible entries. Unresolved: "+(snap.visibleRows-snap.records)+". Numeric text is not a verified quantity. Accessibility labels are provisional.\n":"")+(ownerSelected?"Category and tab selected by you; confirm the currently displayed list matches.\n":"")+(snap.noVisibleRows?"No visible rows in selected tab; earlier observations are retained.\n":""));
@@ -1003,7 +1067,7 @@ public final class MainActivity extends Activity {
         CHECKPOINT_IO.execute(()->{
             boolean ok=false;try{disk.write(bytes);ok=true;}catch(java.io.IOException|RuntimeException ignored){}
             final boolean saved=ok;
-            runOnUiThread(()->{if(!destroyed&&collection==c){checkpointError=!saved;if(saved){savedCount=count;savedListCount=listCount;lastSavedUnitHash=hash;}if(write==unitWriteEpoch)lastDurableUnits=saved?ready:null;if(!unitSweepActive)status.setText(collectionStatus(c));}});
+            runOnUiThread(()->{if(!destroyed&&collection==c){checkpointError=!saved;if(saved){savedCount=count;savedListCount=listCount;lastSavedUnitHash=hash;}if(write==unitWriteEpoch)lastDurableUnits=saved?ready:null;if(!unitSweepActive&&categorySweep==null)status.setText(collectionStatus(c));}});
         });
     }
     private void confirmDeleteCheckpoint(){
@@ -1073,7 +1137,7 @@ public final class MainActivity extends Activity {
         });
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(web!=null){scheduleCollectionCapture();schedulePassiveUnitWindow();updateUnitWindowSignals();updateCategoryWindowSignals();}}
-    @Override protected void onPause(){cancelUnitSweep();stopUnitWindowSignals(true);stopCategoryWindowSignals(true);passiveCategoryTicket++;foreground=false;collectionGeneration++;super.onPause();}
+    @Override protected void onPause(){cancelCategorySweep();cancelUnitSweep();categorySignalSuspended=false;stopUnitWindowSignals(true);stopCategoryWindowSignals(true);passiveCategoryTicket++;foreground=false;collectionGeneration++;super.onPause();}
     private void inspectPage() {
         if(!summonerPage()) { status.setText("Open a loaded My Summoner page first."); return; }
         final long ticket=navigation;
