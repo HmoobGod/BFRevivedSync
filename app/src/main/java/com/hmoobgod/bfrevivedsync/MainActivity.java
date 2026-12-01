@@ -481,7 +481,7 @@ public final class MainActivity extends Activity {
     private void categoryMenu(){
         if(categoryBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         new AlertDialog.Builder(this).setTitle("Private provisional category drafts")
-            .setItems(new String[]{"Resume / initialize drafts","Review saved drafts","Sync non-unit categories","Sync captured units only","Open public item catalog","Companion reference","Delete saved category drafts"},(d,i)->{
+            .setItems(new String[]{"Resume / initialize drafts","Review saved drafts","Sync non-unit categories","Sync captured units only","Open public item catalog","Companion reference","Latest quantity evidence","Delete saved category drafts"},(d,i)->{
                 if(i==0)resumeCategories(false);
                 else if(i==1){
                     if(!categoriesLoaded){resumeCategories(false);return;}
@@ -492,6 +492,12 @@ public final class MainActivity extends Activity {
                 else if(i==3)scanCollectionList(false,true);
                 else if(i==4)openPublicCatalog();
                 else if(i==5)companionMenu();
+                else if(i==6){
+                    if(!categoriesLoaded){resumeCategories(false);return;}
+                    android.widget.ScrollView scroll=new android.widget.ScrollView(this);
+                    TextView review=new TextView(this);review.setText(QuantityEvidence.review(categoryDrafts.values()));scroll.addView(review);
+                    new AlertDialog.Builder(this).setTitle("Latest recorded quantity evidence").setView(scroll).setPositiveButton("Close",null).show();
+                }
                 else new AlertDialog.Builder(this).setTitle("Delete local category drafts?").setMessage("This clears only private provisional category observations, not game data or tracker history.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(x,y)->deleteCategoryDrafts()).show();
             }).setNegativeButton("Close",null).show();
     }
@@ -556,6 +562,17 @@ public final class MainActivity extends Activity {
                 else if(categorySweep!=null)stopCategorySweep("Category scan interrupted. Saved observations retained.");
             });
         });
+    }
+    /** A failed parser is not an instruction to delete or refresh earlier observations.
+     * Only a still-current explicit sync request can offer an immutable saved batch.
+     * No fallback after touch, navigation, pause, failed disk write or session detach. */
+    private boolean offerSavedAfterFailure(CaptureMode mode,long ticket,long gen,String url,String note){
+        if(mode!=CaptureMode.SYNC&&!(categorySweep!=null&&categorySweepPublish))return false;
+        if(!validCategoryView(ticket,gen,url)||checkpointBusy||unitPublishDialog||lastDurableUnits==null&&categoryDrafts.isEmpty()||getPreferences(MODE_PRIVATE).getString("approved_tracker","").isEmpty())return false;
+        if(categorySweep!=null){categorySweep=null;categorySweepPublish=false;}
+        categorySignalSuspended=true;stopCategoryWindowSignals(true);
+        confirmCapturedBatch(lastDurableUnits,ticket,gen,url,note+" No fresh observation from the failed view; only previously saved observations below will be offered.",true);
+        return true;
     }
     private void categoryCaptureFailure(CaptureMode mode,String message){
         if(categorySweep!=null){stopCategorySweep(message);return;}
@@ -741,13 +758,13 @@ public final class MainActivity extends Activity {
         web.evaluateJavascript(script,raw->{
             if(!validCategoryView(ticket,gen,url))return;
             if("null".equals(raw)){captureCategoryGrid(ticket,gen,url,mode);return;}
-            if(categorySweep!=null){stopCategorySweep("A detail or dialog opened. Saved category observations retained.");return;}
+            if(categorySweep!=null){if(!offerSavedAfterFailure(mode,ticket,gen,url,"A detail or dialog opened."))stopCategorySweep("A detail or dialog opened. Saved category observations retained.");return;}
             if(mode==CaptureMode.PASSIVE)return;
             try{
                 if(raw==null||raw.length()>32768)throw new org.json.JSONException("detail size");
                 org.json.JSONObject o=new org.json.JSONObject(raw);
                 if(o.getInt("version")!=1)throw new org.json.JSONException("version");
-                if(!"detail".equals(o.getString("kind"))){status.setText("Open dialog not recognized as a single item detail. Close it to capture the inventory grid. Nothing saved.");return;}
+                if(!"detail".equals(o.getString("kind"))){if(!offerSavedAfterFailure(mode,ticket,gen,url,"Open dialog not recognized as a single item detail."))categoryCaptureFailure(mode,"Open dialog not recognized as a single item detail. Nothing saved.");return;}
                 org.json.JSONArray cats=o.getJSONArray("categories");
                 if(cats.length()<1||cats.length()>2)throw new org.json.JSONException("categories");
                 String[] choices=new String[cats.length()];java.util.Set<String> seen=new java.util.HashSet<>();
@@ -773,9 +790,9 @@ public final class MainActivity extends Activity {
                         }catch(java.io.IOException|org.json.JSONException|RuntimeException e){status.setText("Item detail could not be validated. Nothing saved.");}
                     };
                 if(choices.length==1)reviewDetail.accept(0);
-                else if(mode!=CaptureMode.MANUAL){categoryCaptureFailure(mode,"Item detail category is ambiguous; no automatic upload. Previous drafts retained.");return;}
+                else if(mode!=CaptureMode.MANUAL){if(!offerSavedAfterFailure(mode,ticket,gen,url,"Item detail category is ambiguous."))categoryCaptureFailure(mode,"Item detail category is ambiguous; no automatic upload. Previous drafts retained.");return;}
                 else new AlertDialog.Builder(this).setTitle("Confirm currently open item detail").setItems(choices,(d,i)->reviewDetail.accept(i)).setNegativeButton("Cancel",null).show();
-            }catch(org.json.JSONException|RuntimeException e){status.setText("Item detail could not be validated. Nothing saved.");}
+            }catch(org.json.JSONException|RuntimeException e){if(!offerSavedAfterFailure(mode,ticket,gen,url,"Item detail could not be validated."))categoryCaptureFailure(mode,"Item detail could not be validated. Nothing saved.");}
         });
     }
     private void captureCategoryGrid(long ticket,long gen,String url,CaptureMode mode){
@@ -822,11 +839,9 @@ public final class MainActivity extends Activity {
                 if(o.getInt("version")!=2)throw new org.json.JSONException("version");
                 String summary=categoryDiagnostic(o);
                 if(!"candidate".equals(o.getString("kind"))){
-                    if(categorySweep!=null){stopCategorySweep("Rendered category changed or is unreadable. Saved observations retained.");return;}
+                    if(categorySweep!=null){if(!offerSavedAfterFailure(mode,ticket,gen,url,"Rendered category changed or is unreadable."))stopCategorySweep("Rendered category changed or is unreadable. Saved observations retained.");return;}
                     if(mode==CaptureMode.MANUAL)showCategoryFailure(summary);
-                    else if(mode==CaptureMode.SYNC&&"context_missing".equals(o.getString("reason"))&&validCategoryView(ticket,gen,url)&&!checkpointBusy&&!unitPublishDialog){
-                        confirmCapturedBatch(lastDurableUnits,ticket,gen,url,"Current view is not a recognized inventory category. No fresh category captured; only the previously saved observations below are available.");
-                    }else categoryCaptureFailure(mode,"Current category not recognized; previous drafts retained. Nothing sent.");
+                    else if(!offerSavedAfterFailure(mode,ticket,gen,url,"Current category not recognized."))categoryCaptureFailure(mode,"Current category not recognized; previous drafts retained. Nothing sent.");
                     return;
                 }
                 org.json.JSONArray cats=o.getJSONArray("categories"),tabs=o.getJSONArray("tabLabels"),rows=o.getJSONArray("rows");
@@ -854,7 +869,7 @@ public final class MainActivity extends Activity {
                 if(direct!=null){
                     reviewCategory(categorySnapshot(direct,tabChoices[hint],empty,rows,visibleRows),ticket,gen,url,script,raw,false,mode);return;
                 }
-                if(mode!=CaptureMode.MANUAL){categoryCaptureFailure(mode,"Category or selected tab is ambiguous. Nothing automatically uploaded; previous drafts retained.");return;}
+                if(mode!=CaptureMode.MANUAL){if(!offerSavedAfterFailure(mode,ticket,gen,url,"Category or selected tab is ambiguous."))categoryCaptureFailure(mode,"Category or selected tab is ambiguous. Nothing automatically uploaded; previous drafts retained.");return;}
                 java.util.function.Consumer<String> chooseTab=cat->{
                     if(!validCategoryView(ticket,gen,url))return;
                     String[] display=tabChoices.clone();
@@ -869,7 +884,7 @@ public final class MainActivity extends Activity {
                 if(catChoices.length==1)chooseTab.accept(catChoices[0]);
                 else new AlertDialog.Builder(this).setTitle("Which inventory is currently visible?")
                     .setItems(catChoices,(dialog,index)->chooseTab.accept(catChoices[index])).setNegativeButton("Cancel",null).show();
-            }catch(org.json.JSONException|java.io.IOException|RuntimeException e){if(mode==CaptureMode.MANUAL)showCategoryFailure("Category fallback result could not be validated. Nothing captured.");else categoryCaptureFailure(mode,"Current category could not be validated; nothing sent.");}
+            }catch(org.json.JSONException|java.io.IOException|RuntimeException e){if(mode==CaptureMode.MANUAL)showCategoryFailure("Category fallback result could not be validated. Nothing captured.");else if(!offerSavedAfterFailure(mode,ticket,gen,url,"Current category could not be validated."))categoryCaptureFailure(mode,"Current category could not be validated; nothing sent.");}
         });
     }
     private String categoryDiagnostic(org.json.JSONObject o)throws org.json.JSONException{
@@ -894,8 +909,8 @@ public final class MainActivity extends Activity {
         if(mode!=CaptureMode.MANUAL){
             web.evaluateJavascript(script,again->{
                 if(!validCategoryView(ticket,gen,url))return;
-                if(!original.equals(again)){categoryCaptureFailure(mode,"Visible category changed before save; prior drafts retained. Retry Sync All.");return;}
-                if(categorySweep!=null&&!categorySweep.accepts(snap,script,ownerSelected)){stopCategorySweep("Category or selected tab changed. Saved observations retained.");return;}
+                if(!original.equals(again)){if(!offerSavedAfterFailure(mode,ticket,gen,url,"Visible category changed before save."))categoryCaptureFailure(mode,"Visible category changed before save; prior drafts retained. Retry Sync All.");return;}
+                if(categorySweep!=null&&!categorySweep.accepts(snap,script,ownerSelected)){if(!offerSavedAfterFailure(mode,ticket,gen,url,"Category or selected tab changed."))stopCategorySweep("Category or selected tab changed. Saved observations retained.");return;}
                 if(categorySweep==null&&(mode==CaptureMode.SYNC||mode==CaptureMode.PASSIVE&&categoryBrowseScanEnabled)){
                     CategorySweepScope next=CategorySweepScope.begin(snap,script,ownerSelected);
                     if(next!=null&&(mode==CaptureMode.SYNC||next.claimBrowseVisit(categoryBrowseVisits))){
@@ -937,6 +952,7 @@ public final class MainActivity extends Activity {
             out.append(cat).append(": ").append(count==0?"NOT CAPTURED":count+" drafts / "+rows+" observations (not inventory totals)").append("\n");
         }
         if(drafts.size()<=16)for(ProvisionalCategorySnapshot s:drafts)out.append(s.draftKey()).append(": ").append(s.records).append(" observed rows\n");
+        out.append(QuantityEvidence.summary(drafts)).append("\n");
         return out.toString();
     }
     private void syncCategories(){
@@ -986,8 +1002,11 @@ public final class MainActivity extends Activity {
         confirmCapturedBatch(units,ticket,gen,url,"");
     }
     private void confirmCapturedBatch(ProvisionalUnitSnapshot units,long ticket,long gen,String url,String note){
+        confirmCapturedBatch(units,ticket,gen,url,note,false);
+    }
+    private void confirmCapturedBatch(ProvisionalUnitSnapshot units,long ticket,long gen,String url,String note,boolean forceHistorical){
         if(!validCategoryView(ticket,gen,url)||checkpointBusy||unitPublishDialog)return;
-        final boolean historicalUnits=units!=null&&(collection==null||!collection.isList(collectionPath(url)));
+        final boolean historicalUnits=units!=null&&(forceHistorical||collection==null||!collection.isList(collectionPath(url)));
         if(historicalUnits&&units!=lastDurableUnits)return;
         if(units==null&&categoryDrafts.isEmpty()){categoryCaptureFailure(CaptureMode.SYNC,"No validated observations to sync.");return;}
         final String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");

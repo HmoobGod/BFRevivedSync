@@ -72,16 +72,23 @@ public final class ProvisionalCategorySnapshot {
   ByteArrayOutputStream envelope=new ByteArrayOutputStream();try(DataOutputStream out=new DataOutputStream(envelope)){out.writeUTF("bf-provisional-account-recurrence-v1");out.writeInt(payload.length);out.write(payload);}
   ProvisionalCategorySnapshot copy=new ProvisionalCategorySnapshot(category,tab,noVisibleRows,records,visibleRows,identifiedRows,displayedTabCount,structured,null,rows,envelope.toByteArray());copy.retainedKey=key;return copy;
  }
+ /** Preserve an explicit recurring quantity observation without changing its rows or timestamp. */
+ ProvisionalCategorySnapshot retainQuantityRecurrence()throws IOException{
+  if(retained()||!PublicItemCatalog.item(category)||QuantityEvidence.window(this).values().stream().noneMatch(v->!v.ambiguous))throw new IOException("quantity recurrence scope");
+  String key=rows.get(0).get(0).substring("provisional-".length());
+  ByteArrayOutputStream envelope=new ByteArrayOutputStream();try(DataOutputStream out=new DataOutputStream(envelope)){out.writeUTF("bf-provisional-quantity-recurrence-v1");out.writeInt(payload.length);out.write(payload);}
+  ProvisionalCategorySnapshot copy=new ProvisionalCategorySnapshot(category,tab,noVisibleRows,records,visibleRows,identifiedRows,displayedTabCount,structured,viewKey,rows,envelope.toByteArray());copy.retainedKey=key;return copy;
+ }
  long observedAt(){return Long.parseLong(rows.get(0).get(3));}
  byte[] payload(){return payload.clone();}
  static ProvisionalCategorySnapshot decode(byte[] data)throws IOException{
   if(data==null||data.length<1||data.length>CategoryDraftArchive.LIMIT)throw new IOException("payload size");
   try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(data))){
    String version=in.readUTF();
-   if("bf-provisional-category-retained-v1".equals(version)||"bf-provisional-account-recurrence-v1".equals(version)){
+   if("bf-provisional-category-retained-v1".equals(version)||"bf-provisional-account-recurrence-v1".equals(version)||"bf-provisional-quantity-recurrence-v1".equals(version)){
     int len=in.readInt();if(len<1||len!=in.available())throw new IOException("retained length");byte[] inner=new byte[len];in.readFully(inner);
-    try(DataInputStream head=new DataInputStream(new ByteArrayInputStream(inner))){String innerVersion=head.readUTF();if("bf-provisional-category-retained-v1".equals(innerVersion)||"bf-provisional-account-recurrence-v1".equals(innerVersion))throw new IOException("nested envelope");}
-    ProvisionalCategorySnapshot raw=decode(inner);ProvisionalCategorySnapshot snap="bf-provisional-account-recurrence-v1".equals(version)?raw.retainAccountRecurrence():raw.retainDistinct();if(!Arrays.equals(data,snap.payload))throw new IOException("noncanonical retained payload");return snap;
+    try(DataInputStream head=new DataInputStream(new ByteArrayInputStream(inner))){String innerVersion=head.readUTF();if("bf-provisional-category-retained-v1".equals(innerVersion)||"bf-provisional-account-recurrence-v1".equals(innerVersion)||"bf-provisional-quantity-recurrence-v1".equals(innerVersion))throw new IOException("nested envelope");}
+    ProvisionalCategorySnapshot raw=decode(inner);ProvisionalCategorySnapshot snap="bf-provisional-account-recurrence-v1".equals(version)?raw.retainAccountRecurrence():"bf-provisional-quantity-recurrence-v1".equals(version)?raw.retainQuantityRecurrence():raw.retainDistinct();if(!Arrays.equals(data,snap.payload))throw new IOException("noncanonical retained payload");return snap;
    }
    boolean separateView="bf-provisional-category-v6".equals(version),structured=separateView||"bf-provisional-category-v5".equals(version),v4=structured||"bf-provisional-category-v4".equals(version),v3=v4||"bf-provisional-category-v3".equals(version),v2=v3||"bf-provisional-category-v2".equals(version);if(!v2&&!"bf-provisional-category-v1".equals(version))throw new IOException("payload version");
    String cat=in.readUTF(),tab=v2?in.readUTF():null;boolean empty=v2&&in.readBoolean();int visibleRows=v3?in.readInt():-1;long at=in.readLong();int n=in.readInt();if(!KEYS.containsKey(cat)||n<0||n>2500)throw new IOException("record count");

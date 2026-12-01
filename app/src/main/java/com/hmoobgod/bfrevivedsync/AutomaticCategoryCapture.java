@@ -20,7 +20,14 @@ final class AutomaticCategoryCapture {
      * establish an ordered inventory state or stable copy membership. */
     static Map<String,ProvisionalCategorySnapshot> stageCurrent(ProvisionalCategorySnapshot candidate,Map<String,ProvisionalCategorySnapshot> prior)throws IOException{
         Objects.requireNonNull(candidate);Objects.requireNonNull(prior);
-        if(!"ACCOUNT".equals(candidate.category)||candidate.tab!=null)return stage(candidate,prior);
+        if(!"ACCOUNT".equals(candidate.category)||candidate.tab!=null){
+            Map<String,ProvisionalCategorySnapshot> staged=stage(candidate,prior);
+            if(!staged.equals(prior)||!PublicItemCatalog.item(candidate.category)||!QuantityEvidence.recurrence(candidate,prior.values()))return staged;
+            ProvisionalCategorySnapshot repeat=(candidate.canPreserveView()?candidate.asObservedView():candidate).retainQuantityRecurrence();
+            Map<String,ProvisionalCategorySnapshot> changed=new LinkedHashMap<>(prior);
+            if(changed.putIfAbsent(repeat.draftKey(),repeat)!=null)throw new IOException("quantity recurrence conflict");
+            CategoryDraftArchive.encode(changed.values());return Collections.unmodifiableMap(changed);
+        }
         ProvisionalCategorySnapshot latest=null;boolean tie=false;
         for(ProvisionalCategorySnapshot s:prior.values())if("ACCOUNT".equals(s.category)&&s.tab==null){
             if(latest==null||s.observedAt()>latest.observedAt()){latest=s;tie=false;}
