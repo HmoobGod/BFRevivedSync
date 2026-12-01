@@ -34,7 +34,7 @@ public final class ProvisionalSyncTest {
   Fake chunked=new Fake();check(coordinator(chunked).publishProvisionalUnits(huge)==SheetsWriter.Outcome.WRITTEN);check(chunked.writes==parts.size());check(coordinator(chunked).publishProvisionalUnits(huge)==SheetsWriter.Outcome.ALREADY_PRESENT);check(chunked.writes==parts.size());
   Fake interrupted=new Fake();interrupted.cells.addAll(parts.get(0));interrupted.mode=1;reject(()->coordinator(interrupted).publishProvisionalUnits(huge));check(interrupted.writes==1);interrupted.mode=0;check(coordinator(interrupted).publishProvisionalUnits(huge)==SheetsWriter.Outcome.WRITTEN);check(interrupted.writes==parts.size());
   Fake conflictPart=new Fake();conflictPart.cells.add(parts.get(1).get(0));reject(()->coordinator(conflictPart).publishProvisionalUnits(huge));check(conflictPart.writes==0);
-  Fake legacyLarge=new Fake();legacyLarge.cells.addAll(huge.rows());check(coordinator(legacyLarge).publishProvisionalUnits(huge)==SheetsWriter.Outcome.ALREADY_PRESENT);check(legacyLarge.writes==0);
+  Fake legacyLarge=new Fake();legacyLarge.cells.addAll(s.rows());legacyLarge.cells.addAll(huge.rows());check(coordinator(legacyLarge).publishProvisionalUnits(huge)==SheetsWriter.Outcome.ALREADY_PRESENT);check(legacyLarge.writes==0);legacyLarge.cells.addAll(parts.get(0));reject(()->coordinator(legacyLarge).publishProvisionalUnits(huge));check(legacyLarge.writes==0);
   Fake uncertainParts=new Fake();uncertainParts.mode=2;check(coordinator(uncertainParts).publishProvisionalUnits(huge)==SheetsWriter.Outcome.WRITTEN);check(uncertainParts.writes==parts.size());
   System.out.println(n+"/"+n+" provisional sync checks PASS");
  }

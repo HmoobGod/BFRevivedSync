@@ -27,7 +27,8 @@ public final class SheetsWriter {
         Map<String,List<List<String>>> prior=index(transport.readForSnapshots(ids));
         List<List<String>> original=prior.get(snapshot.id());
         if(original!=null){
-            if(!original.equals(snapshot.rows())||prior.size()!=1)throw new IOException("legacy snapshot or part conflict");
+            if(!original.equals(snapshot.rows()))throw new IOException("legacy snapshot conflict");
+            for(List<List<String>> part:parts)if(prior.containsKey(part.get(0).get(0)))throw new IOException("legacy snapshot and part conflict");
             return Outcome.ALREADY_PRESENT;
         }
         // Preflight all deterministic parts before any write. Never append a
