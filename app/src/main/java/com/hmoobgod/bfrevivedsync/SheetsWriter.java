@@ -19,7 +19,26 @@ public final class SheetsWriter {
     }
     /** Explicitly provisional export, same append/readback guarantees, no merge or deletion. */
     public synchronized Outcome publishProvisional(ProvisionalUnitSnapshot snapshot)throws IOException {
-        return publishExact(Objects.requireNonNull(snapshot).rows());
+        Objects.requireNonNull(snapshot);
+        List<List<List<String>>> parts=ProvisionalUnitChunks.partition(snapshot);
+        if(parts.size()==1)return publishExact(parts.get(0));
+        Set<String> ids=new LinkedHashSet<>();ids.add(snapshot.id());
+        for(List<List<String>> part:parts)if(!ids.add(part.get(0).get(0)))throw new IOException("duplicate part id");
+        Map<String,List<List<String>>> prior=index(transport.readForSnapshots(ids));
+        List<List<String>> original=prior.get(snapshot.id());
+        if(original!=null){
+            if(!original.equals(snapshot.rows())||prior.size()!=1)throw new IOException("legacy snapshot or part conflict");
+            return Outcome.ALREADY_PRESENT;
+        }
+        // Preflight all deterministic parts before any write. Never append a
+        // conflicted or partly committed part; already-confirmed parts are retained.
+        List<List<List<String>>> missing=new ArrayList<>();
+        for(List<List<String>> part:parts){
+            List<List<String>> found=prior.get(part.get(0).get(0));
+            if(found==null)missing.add(part);else if(!found.equals(part))throw new IOException("unit part conflict");
+        }
+        for(List<List<String>> part:missing)appendConfirmed(part);
+        return missing.isEmpty()?Outcome.ALREADY_PRESENT:Outcome.WRITTEN;
     }
     public synchronized Outcome publishProvisionalCategory(ProvisionalCategorySnapshot snapshot)throws IOException {return publishExact(Objects.requireNonNull(snapshot).rows());}
     /** Bounded grouped publication of independently identified provisional snapshots.
@@ -80,6 +99,9 @@ public final class SheetsWriter {
     }
     private Outcome publishExact(List<List<String>> expected)throws IOException {
         if(contains(transport.readForSnapshots(Collections.singleton(expected.get(0).get(0))),expected))return Outcome.ALREADY_PRESENT;
+        return appendConfirmed(expected);
+    }
+    private Outcome appendConfirmed(List<List<String>> expected)throws IOException {
         try {transport.appendRaw(expected);} catch(IOException uncertain) {
             // No blind retry: the server may already have committed the append.
             try {if(contains(transport.readForSnapshots(Collections.singleton(expected.get(0).get(0))),expected))return Outcome.WRITTEN;}

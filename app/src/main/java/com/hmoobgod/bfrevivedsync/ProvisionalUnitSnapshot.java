@@ -20,7 +20,7 @@ public final class ProvisionalUnitSnapshot {
     private static String label(String s){return s!=null&&!s.trim().isEmpty()&&s.length()<=512&&!UNSAFE.matcher(s).find()?s:"";}
     private static String hex(byte[] b){StringBuilder out=new StringBuilder();for(byte v:b)out.append(String.format(Locale.ROOT,"%02x",v&255));return out.toString();}
     static ProvisionalUnitSnapshot create(byte[] manifest,List<Entry> entries)throws IOException {
-        if(manifest==null||manifest.length!=32||entries==null||entries.isEmpty()||entries.size()>2500)throw new IOException("provisional scope");
+        if(manifest==null||manifest.length!=32||entries==null||entries.isEmpty()||entries.size()>GuidedUnitCollection.MAX_CANDIDATES)throw new IOException("provisional scope");
         long latest=0; int labelCount=0;
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
         boolean extended=false;for(Entry e:entries)if(e!=null&&e.fields.size()>GuidedUnitCollection.CORE.size())extended=true;

@@ -84,6 +84,7 @@ public final class MainActivity extends Activity {
         add(syncBar,"Capture category",this::captureCategory);
         add(syncBar,"Saved categories",this::categoryMenu);
         web = new WebView(this);
+        web.setOnScrollChangeListener((view,x,y,oldX,oldY)->{if(x!=oldX||y!=oldY)schedulePassiveUnitWindow();});
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
         WebSettings s = web.getSettings();
@@ -115,14 +116,14 @@ public final class MainActivity extends Activity {
                     loaded=true;
                     CookieManager.getInstance().flush();
                     status.setText("Revived page loaded. Confirm login visually; account status unverified.");
-                    if(url.equals(web.getUrl()))scheduleCollectionCapture();
+                    if(url.equals(web.getUrl())){scheduleCollectionCapture();schedulePassiveUnitWindow();}
                 }
             }
             @Override public void doUpdateVisitedHistory(WebView view,String url,boolean reload){
                 if(url.equals(web.getUrl())&&collectionPath(url)==null)detachCategories();
                 if(collection!=null&&url.equals(web.getUrl())){
                     checkCollectionRoute(url);
-                    if(loaded)scheduleCollectionCapture();
+                    if(loaded){scheduleCollectionCapture();schedulePassiveUnitWindow();}
                 }
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
@@ -208,7 +209,7 @@ public final class MainActivity extends Activity {
             if(!summonerPage()){status.setText("Open your Units inventory first.");return;}
             final String url=web.getUrl();final long ticket=navigation;
             new AlertDialog.Builder(this).setTitle("Start or resume guided collection?")
-                .setMessage("Confirm you are using the same Revived account as any saved collection. Resume requires a fresh exact route and label match. Open unit detail links normally; supported fields and observation times are saved privately. No additional game requests, verified inventory or uploads. Delete saved collection to start over after an account or list change.")
+                .setMessage("Confirm you are using the same Revived account as any saved collection. Legacy drafts require an exact match; accumulated drafts require a shared route and matching labels on the same list. Rendered windows are observed during ordinary browsing. Open unit detail links normally; supported fields and observation times are saved privately. No extra game requests or automatic scrolling. Delete saved collection before switching accounts.")
                 .setNegativeButton("Cancel",null).setNeutralButton("Delete saved",(d,w)->confirmDeleteCheckpoint()).setPositiveButton("Start / resume",(d,w)->{
                     if(ticket==navigation&&url.equals(web.getUrl()))scanCollectionList(false,false,false,syncAfterRestore);
                 }).show();return;
@@ -231,6 +232,19 @@ public final class MainActivity extends Activity {
                 }
                 else confirmDeleteCheckpoint();
             }).setNegativeButton("Close",null).show();
+    }
+    private long passiveWindowTicket;
+    /** Only observes the currently rendered DOM following ordinary owner navigation/scroll.
+     * No scroll commands, clicks, reloads, background loops or extra network requests. */
+    private void schedulePassiveUnitWindow(){
+        final GuidedUnitCollection current=collection;
+        if(current==null||!current.active()||destroyed||!foreground||!summonerPage()||!current.isList(collectionPath(web.getUrl())))return;
+        final long passive=++passiveWindowTicket,nav=navigation,gen=collectionGeneration;
+        final String url=web.getUrl();
+        web.postDelayed(()->{
+            if(passive!=passiveWindowTicket||destroyed||!foreground||categoryBusy||checkingSheets||STORE_WORK.get()||checkpointBusy||nav!=navigation||gen!=collectionGeneration||collection!=current||!current.active()||!summonerPage()||!url.equals(web.getUrl()))return;
+            scanCollectionList(false,false);
+        },850);
     }
     private void scanCollectionList(){scanCollectionList(false,false);}
     private void scanCollectionList(boolean openNext){scanCollectionList(openNext,false);}
@@ -258,13 +272,14 @@ public final class MainActivity extends Activity {
                 java.util.List<String> paths=new java.util.ArrayList<>(),labels=new java.util.ArrayList<>();
                 for(int i=0;i<count;i++){paths.add(routes.getString(i));labels.add(rows.getString(i));}
                 if(current==null){restoreOrStart(new GuidedUnitCollection(path,paths,labels),ticket,gen,url,syncAfterRestore);return;}
-                current.recheckRenderedWindow(path,paths,labels);
+                if(!current.accumulateRenderedWindow(path,paths,labels)){status.setText(collectionStatus(current)+" Shared route/label match required; saved data retained.");return;}
                 status.setText(collectionStatus(collection));
+                if(!upload)saveCheckpoint(current);
                 if(upload&&current!=null&&current.active()){confirmProvisionalUpload(current,ticket,gen,url,all);return;}
                 if(openNext&&current!=null&&current.active()){
-                    if(!current.exactWindow()){status.setText("Captured subset matched; sync is available. Return to the original rendered window before collecting more details.");return;}
+                    if(!current.exactWindow()){status.setText("Collection paused; matching rendered window required.");return;}
                     String next=current.nextPath();
-                    if(next==null)status.setText("All visible candidate details collected. Coverage and identities remain provisional.");
+                    if(next==null)status.setText("Current window details collected. Other windows and ownership remain unverified.");
                     else if(current.isKnown(next)&&GuidedUnitCollection.validListPath(next))web.loadUrl("https://bfrevive.net"+next);
                 }
             }catch(org.json.JSONException|IllegalArgumentException e){
@@ -731,7 +746,7 @@ public final class MainActivity extends Activity {
                 if(destroyed||action!=checkpointAction)return;
                 checkpointBusy=false;
                 if(!foreground||ticket!=navigation||gen!=collectionGeneration||collection!=null||!summonerPage()||!url.equals(web.getUrl()))return;
-                if(!accepted){status.setText("Saved collection could not be matched or read. It was not overwritten. Delete saved collection explicitly to start over.");return;}
+                if(!accepted){status.setText("Saved collection could not be matched or read. It was not overwritten. Return to a matching window or explicitly delete saved data.");return;}
                 collection=fresh;savedCount=fresh.restored();checkpointError=false;
                 status.setText(collectionStatus(fresh));
                 if(syncAfterRestore&&fresh.captured()>0){scanCollectionList(false,true,true);return;}
@@ -764,7 +779,7 @@ public final class MainActivity extends Activity {
             runOnUiThread(()->{if(!destroyed&&action==checkpointAction){checkpointBusy=false;savedCount=0;checkpointError=!deleted;if(!deleted)status.setText("Saved collection deletion could not be verified. Retry Delete saved.");else if(!clearing)status.setText("Provisional collection deleted.");}});
         });
     }
-    private String collectionStatus(GuidedUnitCollection c){return "Collection: "+c.captured()+"/"+c.size()+" details; "+c.optionalObservations()+" optional fields; "+c.failed()+" errors; "+c.comparisons()+" matching list checks; saved "+savedCount+(checkpointError?" (save failed)":"")+(c.windowPaused()?"; paused, saved observations retained. Recheck original Units list.":c.active()?(c.exactWindow()?".":"; matching captured subset, export only."):"; stopped.");}
+    private String collectionStatus(GuidedUnitCollection c){return "Collection: "+c.captured()+"/"+c.size()+" candidate details; current window "+c.currentWindowSize()+"; "+c.optionalObservations()+" optional fields; "+c.failed()+" errors; "+c.comparisons()+" matching list checks; saved "+savedCount+(checkpointError?" (save failed)":"")+(c.windowPaused()?"; paused, saved observations retained. Recheck original Units list.":c.active()?(c.exactWindow()?".":"; matching captured subset, export only."):"; stopped.");}
     private void scheduleCollectionCapture(){
         if(collection==null||!foreground||!summonerPage()||checkingSheets||STORE_WORK.get())return;
         final String url=web.getUrl(),path=collectionPath(url);
@@ -796,7 +811,7 @@ public final class MainActivity extends Activity {
                 org.json.JSONObject fields=obj.getJSONObject("fields"),partial=full?fields:obj.getJSONObject("partialFields");
                 if(!full&&partial.length()!=GuidedUnitCollection.CORE.size())throw new org.json.JSONException("field count");
                 java.util.Map<String,String> values=new java.util.LinkedHashMap<>();
-                for(String key:GuidedUnitCollection.CORE){String v=partial.getString(key);if(!v.equals(fields.getString(key)))throw new org.json.JSONException("field disagreement");values.put(key,v);}
+                for(String key:GuidedUnitCollection.CORE){String v=partial.getString(key);if(!v.equals(fields.getString(key)))throw new org.json.JSONException("field disagreement");values.put(key,!full&&"level".equals(key)?"UNKNOWN":v);}
                 // Optional enrichment never invalidates the six supported core fields.
                 org.json.JSONObject optional=obj.optJSONObject("optionalFields");
                 if(optional!=null){
@@ -987,13 +1002,13 @@ public final class MainActivity extends Activity {
                     for(String key:core){
                         String v=partial.getString(key);
                         if(!found.contains(key)||!v.equals(fields.getString(key)))throw new org.json.JSONException("partial disagreement");
-                        local.append(key).append(": ").append(v).append("\n");
+                        local.append(key).append(": ").append("level".equals(key)?"unknown (unattributed page-level candidate)":v).append("\n");
                     }
                     if("layout_mismatch".equals(failure)){
                         Uri detail=Uri.parse(url);
                         String path=detail.getEncodedPath();
                         previousDetailPath=trusted(detail)&&detail.getEncodedQuery()==null&&detail.getEncodedFragment()==null&&path!=null&&path.matches("/my-summoner/[A-Za-z0-9_./-]{1,512}")?path:null;
-                        showCapturePreview("Partial unit detail capture R13\nFields captured: "+core.size()+"\nField labels: "+core+"\nUnresolved: type, rarity, Imps, SP, BB/SBB, equipment and copy identity.\nRoute comparison ready: "+(previousDetailPath!=null?"yes":"no")+"\nNo inventory saved or uploaded.",local.toString());
+                        showCapturePreview("Partial unit detail capture R39\nFields captured: "+(core.size()-1)+"\nLevel withheld: fallback evidence does not establish unit-level attribution.\nUnresolved: level, type, rarity, Imps, SP, BB/SBB, equipment and copy identity.\nRoute comparison ready: "+(previousDetailPath!=null?"yes":"no")+"\nNo inventory saved or uploaded.",local.toString());
                         return;
                     }
                 }

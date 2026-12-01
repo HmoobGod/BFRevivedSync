@@ -26,6 +26,16 @@ public final class ProvisionalSyncTest {
   Fake bad=new Fake();bad.cells.clear();reject(()->coordinator(bad).publishProvisionalUnits(s));check(bad.writes==0);Fake conflict=new Fake();conflict.cells.add(s.rows().get(0));reject(()->coordinator(conflict).publishProvisionalUnits(s));check(conflict.writes==0);
   Fake uncertain=new Fake();uncertain.mode=2;check(coordinator(uncertain).publishProvisionalUnits(s)==SheetsWriter.Outcome.WRITTEN);check(uncertain.writes==1);Fake fail=new Fake();fail.mode=1;reject(()->coordinator(fail).publishProvisionalUnits(s));check(fail.writes==1);Fake no=new Fake();no.mode=3;reject(()->coordinator(no).publishProvisionalUnits(s));
   List<String> p=new ArrayList<>(),l=new ArrayList<>();for(int i=0;i<1500;i++){p.add("/my-summoner/fixture-"+i);l.add("Fixture");}GuidedUnitCollection big=new GuidedUnitCollection(L,p,l);for(String path:p)big.accept(path,fields());big.compare(L,p,l);ProvisionalUnitSnapshot large=big.provisionalSnapshot();check(large.details==1500);check(large.rows().size()==12001);check(coordinator(new Fake()).publishProvisionalUnits(large)==SheetsWriter.Outcome.WRITTEN);
+  // Large exact parts: previous confirmed groups remain; retry never repeats them.
+  List<String> q=new ArrayList<>(),ql=new ArrayList<>();for(int i=0;i<3322;i++){q.add("/my-summoner/r39-"+i);ql.add("Same fixture");}
+  GuidedUnitCollection window=new GuidedUnitCollection(L,q.subList(0,1700),ql.subList(0,1700));for(String path:q.subList(0,1700))window.accept(path,fields());
+  check(window.accumulateRenderedWindow(L,q.subList(1699,3322),ql.subList(1699,3322)));for(String path:q.subList(1700,3322))window.accept(path,fields());
+  check(window.accumulateRenderedWindow(L,q.subList(1699,3322),ql.subList(1699,3322)));ProvisionalUnitSnapshot huge=window.provisionalSnapshot();List<List<List<String>>> parts=ProvisionalUnitChunks.partition(huge);check(parts.size()>1);
+  Fake chunked=new Fake();check(coordinator(chunked).publishProvisionalUnits(huge)==SheetsWriter.Outcome.WRITTEN);check(chunked.writes==parts.size());check(coordinator(chunked).publishProvisionalUnits(huge)==SheetsWriter.Outcome.ALREADY_PRESENT);check(chunked.writes==parts.size());
+  Fake interrupted=new Fake();interrupted.cells.addAll(parts.get(0));interrupted.mode=1;reject(()->coordinator(interrupted).publishProvisionalUnits(huge));check(interrupted.writes==1);interrupted.mode=0;check(coordinator(interrupted).publishProvisionalUnits(huge)==SheetsWriter.Outcome.WRITTEN);check(interrupted.writes==parts.size());
+  Fake conflictPart=new Fake();conflictPart.cells.add(parts.get(1).get(0));reject(()->coordinator(conflictPart).publishProvisionalUnits(huge));check(conflictPart.writes==0);
+  Fake legacyLarge=new Fake();legacyLarge.cells.addAll(huge.rows());check(coordinator(legacyLarge).publishProvisionalUnits(huge)==SheetsWriter.Outcome.ALREADY_PRESENT);check(legacyLarge.writes==0);
+  Fake uncertainParts=new Fake();uncertainParts.mode=2;check(coordinator(uncertainParts).publishProvisionalUnits(huge)==SheetsWriter.Outcome.WRITTEN);check(uncertainParts.writes==parts.size());
   System.out.println(n+"/"+n+" provisional sync checks PASS");
  }
 }
