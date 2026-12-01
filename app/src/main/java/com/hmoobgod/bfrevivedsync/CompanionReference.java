@@ -27,6 +27,12 @@ public final class CompanionReference {
         if(byId.get(cat).putIfAbsent(id,e)!=null)throw new IOException("duplicate catalog ID");
         byName.get(cat).computeIfAbsent(name,k->new ArrayList<>()).add(e);count++;
     }
+    /** Exact single-name lookup, used only as a provisional catalog candidate. */
+    public String unitIdForExactName(String name){
+        if(!safe(name))return null;List<Entry> entries=byName.get("UNITS").getOrDefault(name,Collections.emptyList());
+        return entries.size()==1?entries.get(0).id:null;
+    }
+    public String unitNameForId(String id){Entry e=byId.get("UNITS").get(id);return e==null?null:e.name;}
     public int size(){return count;}
     public int size(String cat){return byId.get(cat).size();}
     static String hex(byte[] bytes){StringBuilder s=new StringBuilder();for(byte b:bytes)s.append(String.format(Locale.ROOT,"%02x",b&255));return s.toString();}

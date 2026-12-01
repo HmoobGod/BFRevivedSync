@@ -13,8 +13,44 @@ public final class ProvisionalUnitSnapshot {
         Entry(String label,long at,Map<String,String> fields){this.label=label;this.at=at;this.fields=new LinkedHashMap<>(fields);}
     }
     private final List<List<String>> rows;
-    public final int details,labels;
-    private ProvisionalUnitSnapshot(List<List<String>> rows,int details,int labels){this.rows=Collections.unmodifiableList(rows);this.details=details;this.labels=labels;}
+    public final int details,labels,listOnly;
+    private ProvisionalUnitSnapshot(List<List<String>> rows,int details,int labels){this(rows,details,labels,0);}
+    private ProvisionalUnitSnapshot(List<List<String>> rows,int details,int labels,int listOnly){this.rows=Collections.unmodifiableList(rows);this.details=details;this.labels=labels;this.listOnly=listOnly;}
+    static final class ListEntry {
+        final String key,label;final long detailAt,listAt,identityAt;final Map<String,String> fields;final GuidedUnitCollection.ListIdentity identity;
+        ListEntry(String key,String label,long detailAt,Map<String,String> fields,long listAt,GuidedUnitCollection.ListIdentity identity,long identityAt){this.key=key;this.label=label;this.detailAt=detailAt;this.fields=fields;this.listAt=listAt;this.identity=identity;this.identityAt=identityAt;}
+    }
+    /** Timestamped literal rendered-list observations; no missing detail fields fabricated.
+     * Mixed export has its own digest domain. The original R39 detail-only format is unchanged. */
+    static ProvisionalUnitSnapshot createMixed(String listDigest,List<ListEntry> entries)throws IOException{
+        if(listDigest==null||!listDigest.matches("[0-9a-f]{64}")||entries==null||entries.isEmpty()||entries.size()>GuidedUnitCollection.MAX_CANDIDATES)throw new IOException("list scope");
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();long latest=0;int details=0,labels=0,listOnly=0;String previous="";
+        try(DataOutputStream out=new DataOutputStream(bytes)){
+            out.writeUTF("bf-provisional-mixed-list-v1");out.writeUTF(listDigest);out.writeInt(entries.size());
+            for(ListEntry e:entries){
+                if(e==null||e.key==null||!e.key.matches("[0-9a-f]{64}")||previous.compareTo(e.key)>=0||!PublicItemCatalog.label(e.label)||e.listAt<0||e.detailAt<0||(e.identity!=null?(e.listAt==0||e.identityAt<=0):e.identityAt!=0)||e.fields==null&&(e.detailAt!=0||e.listAt==0)||e.fields!=null&&(e.detailAt==0||!GuidedUnitCollection.validFields(e.fields)))throw new IOException("mixed entry");
+                previous=e.key;latest=Math.max(latest,Math.max(e.identityAt,Math.max(e.detailAt,e.listAt)));labels++;
+                out.writeUTF(e.key);out.writeUTF(e.label);out.writeLong(e.listAt);out.writeLong(e.detailAt);out.writeBoolean(e.identity!=null);
+                if(e.identity!=null){out.writeLong(e.identityAt);out.writeUTF(e.identity.id);out.writeUTF(e.identity.name);out.writeUTF(e.identity.source);}
+                if(e.fields==null)listOnly++;else{details++;for(String k:GuidedUnitCollection.CORE)out.writeUTF(e.fields.get(k));GuidedUnitCollection.writeOptional(out,e.fields);}
+            }
+        }
+        String id="provisional-"+hex(EvidenceStore.hash(bytes.toByteArray())),snapshotAt=Long.toString(latest);
+        List<List<String>> rows=new ArrayList<>();rows.add(row(id,snapshotAt,"","","","","","PROVISIONAL_SNAPSHOT"));int i=0;
+        for(ListEntry e:entries){
+            String rec="observation-"+(++i),seen=Long.toString(Math.max(e.identityAt,Math.max(e.detailAt,e.listAt))),listAt=e.listAt==0?"":Long.toString(e.listAt);
+            rows.add(row(id,snapshotAt,rec,seen,"","","","PROVISIONAL_RECORD"));
+            rows.add(row(id,snapshotAt,rec,seen,"rendered_entry_label",e.label,listAt,"PROVISIONAL_LIST_LABEL"));
+            // A conflicting detail catalog ID makes list enrichment unsuitable for this record.
+            if(e.identity!=null&&(e.fields==null||!e.fields.containsKey("catalog_unit_id")||e.identity.id.equals(e.fields.get("catalog_unit_id")))){
+                rows.add(row(id,snapshotAt,rec,seen,"catalog_unit_id_candidate",e.identity.id,Long.toString(e.identityAt),"PROVISIONAL_FIELD"));
+                if(!e.identity.name.isEmpty())rows.add(row(id,snapshotAt,rec,seen,"catalog_name_candidate",e.identity.name,Long.toString(e.identityAt),"PROVISIONAL_FIELD"));
+                rows.add(row(id,snapshotAt,rec,seen,"catalog_candidate_source",e.identity.source,Long.toString(e.identityAt),"PROVISIONAL_FIELD"));
+            }
+            if(e.fields!=null)for(String k:GuidedUnitCollection.fieldKeys(e.fields))rows.add(row(id,snapshotAt,rec,seen,k,e.fields.get(k),Long.toString(e.detailAt),"PROVISIONAL_FIELD"));
+        }
+        return new ProvisionalUnitSnapshot(rows,details,labels,listOnly);
+    }
     public List<List<String>> rows(){return rows;}
     public String id(){return rows.get(0).get(0);}
     private static String label(String s){return s!=null&&!s.trim().isEmpty()&&s.length()<=512&&!UNSAFE.matcher(s).find()?s:"";}

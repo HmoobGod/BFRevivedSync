@@ -101,7 +101,7 @@
   if(!headers.some(h=>h.toLowerCase()==='units')||lists.length!==1)return {version:1,kind:'unsupported',reason:'layout_mismatch'};
   const nodes=Array.from(lists[0].querySelectorAll('li,[role="listitem"]')).filter(visible);
   if(nodes.length<1||nodes.length>2500)return {version:1,kind:'unsupported',reason:'row_limit'};
-  const rows=[], targets=new Set(), paths=[];let linked=0, unlabeled=0, chars=0, previousDetailMatches=0;
+  const rows=[], targets=new Set(), paths=[], evidence=[];let linked=0, unlabeled=0, chars=0, previousDetailMatches=0, evidenceChars=0;
   for(const el of nodes){
     if(el.querySelector('form,input,textarea,select,li,[role="listitem"]'))return {version:1,kind:'unsupported',reason:'unsafe_row'};
     const s=text(el); if(!safe(s))return {version:1,kind:'unsupported',reason:'unsafe_row'};
@@ -110,10 +110,34 @@
     rows.push(s);
     // Count candidate targets within this page only; never export raw hrefs or use
     // them as IDs. No navigation to unverified detail routes.
-    const candidates=new Set();
+    const candidates=new Set(), publicIds=new Set(), altLabels=new Set();
     for(const a of el.querySelectorAll('a[href]')){
       if(!visible(a))continue;
-      try{const u=new URL(a.getAttribute('href'),location.href);if(u.origin===location.origin&&!u.username&&!u.password&&u.pathname.startsWith('/my-summoner/')&&!u.search&&!u.hash&&u.href!==location.href)candidates.add(u.href);}catch(e){}
+      try{const u=new URL(a.getAttribute('href'),location.href);if(u.origin!==location.origin||u.username||u.password||u.search||u.hash)continue;
+        if(u.pathname.startsWith('/my-summoner/')&&u.href!==location.href)candidates.add(u.href);
+        if(collectPaths===true){const m=u.pathname.match(/^\/units\/([1-9][0-9]{0,9})-[a-z0-9-]+\/?$/i);if(m)publicIds.add(m[1]);}
+      }catch(e){}
+    }
+    // Only collect bounded accessible labels on actually rendered images in this row.
+    // Native code resolves exact catalog names; decorative alt text is never a name by itself.
+    if(collectPaths===true){
+      let ambiguous=publicIds.size>1;
+      const images=el.querySelectorAll('img[alt],img[aria-label],img[title]');
+      if(images.length>32)ambiguous=true;
+      else for(const image of images){
+        if(!visible(image))continue;
+        for(const attr of ['alt','aria-label','title']){
+          const value=image.getAttribute(attr);
+          if(typeof value!=='string')continue;
+          const name=value.trim();
+          if(name&&name.length<=256&&safe(name)&&!/(?:www\.|\/my-summoner|[\u0000-\u001f\u007f])/.test(name))altLabels.add(name);
+        }
+      }
+      if(altLabels.size>8)ambiguous=true;
+      const labels=Array.from(altLabels).sort(), id=publicIds.size===1?Array.from(publicIds)[0]:'';
+      const size=labels.reduce((n,x)=>n+x.length,0)+id.length;
+      if(evidenceChars+size>100000)ambiguous=true;else evidenceChars+=size;
+      evidence.push(ambiguous?{ambiguous:true,publicId:'',altLabels:[]}:{ambiguous:false,publicId:id,altLabels:labels});
     }
     if(candidates.size===1){
       linked++;const target=Array.from(candidates)[0];targets.add(target);
@@ -127,6 +151,6 @@
   const result={version:1,kind:'list',rows,linked,distinctTargets:targets.size,unlabeled};
   if(typeof previousDetailPath==='string')result.previousDetailMatches=previousDetailMatches;
   // Opt-in native in-memory collection ONLY. Normal preview never returns paths.
-  if(collectPaths===true&&linked===rows.length&&targets.size===rows.length&&paths.length===rows.length&&new Set(paths).size===rows.length&&unlabeled===0)result.candidatePaths=paths;
+  if(collectPaths===true&&linked===rows.length&&targets.size===rows.length&&paths.length===rows.length&&new Set(paths).size===rows.length&&unlabeled===0){result.candidatePaths=paths;result.candidateEvidence=evidence;}
   return result;
 })(null /* R11_PREVIOUS_DETAIL */, false /* R14_COLLECT_PATHS */)

@@ -2,15 +2,21 @@ name: Android diagnostic
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   build:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -67,6 +73,10 @@ jobs:
           java -cp "$out" com.hmoobgod.bfrevivedsync.R16IntegrationTest
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" /tmp/r01/bf-sync-r01/src/com/hmoobgod/bfrevivedsync/SnapshotMerge.java tests/com/hmoobgod/bfrevivedsync/ProvisionalSyncTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.ProvisionalSyncTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/RenderedListSyncTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.RenderedListSyncTest
+          node tests/unit_list_evidence_test.js
+          node tests/unit_window_signal_test.js
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/ExpandedUnitTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.ExpandedUnitTest
           node tests/detail_optional_test.js
@@ -123,7 +133,7 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r30-rendered-views
+          name: bf-sync-r40-rendered-list
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
@@ -140,7 +150,7 @@ jobs:
           mkdir -p owner-local
           cp "$apk" owner-local/BF-Revived-Sync-UNSIGNED.apk
           (cd owner-local && sha256sum BF-Revived-Sync-UNSIGNED.apk > SHA256SUMS.txt)
-          printf '%s\n' "$GITHUB_SHA" > owner-local/SOURCE_COMMIT.txt
+          git rev-parse HEAD > owner-local/SOURCE_COMMIT.txt
           "$tools/aapt" dump badging "$apk" | sed -n '/^package:/p' > owner-local/PACKAGE.txt
       - uses: actions/upload-artifact@v4
         with:

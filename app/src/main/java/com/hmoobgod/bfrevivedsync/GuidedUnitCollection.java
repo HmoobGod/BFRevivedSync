@@ -17,10 +17,83 @@ public final class GuidedUnitCollection {
     private Map<String,WindowRecord> ledger;
     public static final int MAX_CANDIDATES=5000;
     private static final class WindowRecord {
-        final String label; final Map<String,String> fields; final long at;
-        WindowRecord(String label,Map<String,String> fields,long at){
-            this.label=label;this.fields=fields;this.at=at;
+        final String label; final Map<String,String> fields; final long at, listAt, identityAt;
+        final ListIdentity identity;
+        WindowRecord(String label,Map<String,String> fields,long at){this(label,fields,at,0,null,0);}
+        WindowRecord(String label,Map<String,String> fields,long at,long listAt,ListIdentity identity,long identityAt){
+            this.label=label;this.fields=fields;this.at=at;this.listAt=listAt;this.identity=identity;this.identityAt=identityAt;
         }
+    }
+    /** Catalog candidate, never an owned-copy identity. Exact visible link or exact private reference match. */
+    public static final class ListIdentity {
+        final String id,name,source;
+        public ListIdentity(String id,String name,String source){
+            if(!PublicItemCatalog.id(id)||name==null||(!name.isEmpty()&&!PublicItemCatalog.label(name))||
+               !("VISIBLE_PUBLIC_UNIT_LINK".equals(source)||"VISIBLE_ALT_EXACT_COMPANION".equals(source))||
+               ("VISIBLE_ALT_EXACT_COMPANION".equals(source)&&name.isEmpty()))throw new IllegalArgumentException("list identity");
+            this.id=id;this.name=name;this.source=source;
+        }
+        boolean agrees(ListIdentity other){return id.equals(other.id)&&(name.isEmpty()||other.name.isEmpty()||name.equals(other.name));}
+        @Override public boolean equals(Object o){if(!(o instanceof ListIdentity))return false;ListIdentity i=(ListIdentity)o;return id.equals(i.id)&&name.equals(i.name)&&source.equals(i.source);}
+        @Override public int hashCode(){return Objects.hash(id,name,source);}
+    }
+    public int listObservations(){int n=0;if(ledger!=null)for(WindowRecord r:ledger.values())if(r.listAt>0)n++;return n;}
+    public int namedListObservations(){int n=0;if(ledger!=null)for(WindowRecord r:ledger.values())if(r.identity!=null&&!r.identity.name.isEmpty())n++;return n;}
+    public boolean hasPublishableObservations(){return captured()>0||listObservations()>0;}
+    /** Resolve only one explicit public catalog link or one exact private catalog match.
+     * Ambiguous row evidence, conflicting links or names are omitted, not guessed. */
+    public static ListIdentity resolveListIdentity(String publicId,List<String> alts,boolean ambiguous,CompanionReference reference){
+        if(ambiguous||publicId==null||alts==null||alts.size()>8||(!publicId.isEmpty()&&!PublicItemCatalog.id(publicId)))return null;
+        Set<String> matches=new HashSet<>();
+        for(String label:alts){
+            if(!PublicItemCatalog.label(label))continue;
+            String id=reference==null?null:reference.unitIdForExactName(label);
+            if(id!=null)matches.add(id);
+        }
+        if(matches.size()>1)return null;
+        String exact=matches.isEmpty()?null:matches.iterator().next();
+        if(!publicId.isEmpty()&&exact!=null&&!publicId.equals(exact))return null;
+        String id=publicId.isEmpty()?exact:publicId;if(id==null)return null;
+        String name=reference==null?null:reference.unitNameForId(id);
+        if(name==null||!PublicItemCatalog.label(name))name="";
+        if(publicId.isEmpty()&&name.isEmpty())return null;
+        return new ListIdentity(id,name,publicId.isEmpty()?"VISIBLE_ALT_EXACT_COMPANION":"VISIBLE_PUBLIC_UNIT_LINK");
+    }
+    /** Testable compatibility path after an exact recheck. */
+    public boolean observeRenderedList(List<String> paths,List<String> labels,List<ListIdentity> identities,long at){
+        if(!active||!comparedAfterCapture||!exactWindow)return false;
+        try{if(!manifest(listPath,paths,labels).equals(ledger==null?entries:currentWindow))return false;}
+        catch(IllegalArgumentException e){return false;}
+        return accumulateObservedWindow(listPath,paths,labels,identities,at);
+    }
+    /** Atomic overlap admission + actual list observations; no detail visit required.
+     * First observation times persist, later catalog enrichment has its own timestamp.
+     * Older V3 candidates not re-observed retain unknown list time. */
+    public boolean accumulateObservedWindow(String path,List<String> paths,List<String> labels,List<ListIdentity> identities,long at){
+        if(!active&&!windowPaused)return false;
+        if(!isList(path)||at<=0||identities==null||paths==null||identities.size()!=paths.size()){pauseRenderedWindow();return false;}
+        try{
+            Map<String,String> rendered=manifest(listPath,paths,labels);
+            Map<String,WindowRecord> staged=ledger==null?new TreeMap<>():new TreeMap<>(ledger);
+            if(ledger==null)for(Map.Entry<String,String> row:entries.entrySet()){
+                if(!PublicItemCatalog.label(row.getValue()))throw new IOException("unsafe list label");
+                Map<String,String> fields=observed.get(row.getKey());
+                if(staged.put(routeDigest(row.getKey()),new WindowRecord(row.getValue(),fields,fields==null?0:observedAt.get(row.getKey())))!=null)throw new IOException("route collision");
+            }
+            int before=staged.size();mergeWindow(staged,rendered);boolean updated=ledger==null||staged.size()!=before;
+            for(int i=0;i<paths.size();i++){
+                String key=routeDigest(paths.get(i));WindowRecord r=staged.get(key);ListIdentity next=identities.get(i);
+                if(r==null||!r.label.equals(labels.get(i)))throw new IOException("window mismatch");
+                if(r.identity!=null&&next!=null&&!r.identity.agrees(next))throw new IOException("catalog candidate conflict");
+                boolean enrich=next!=null&&(r.identity==null||r.identity.name.isEmpty()&&!next.name.isEmpty());
+                if(r.listAt==0||enrich){updated=true;ListIdentity identity=enrich?next:r.identity;
+                    staged.put(key,new WindowRecord(r.label,r.fields,r.at,r.listAt==0?at:r.listAt,identity,enrich?at:r.identityAt));}
+            }
+            if(updated)encodeLedger(staged);
+            boolean newWindow=ledger==null||!rendered.equals(currentWindow);
+            ledger=staged;currentWindow=rendered;observed.clear();observedAt.clear();if(newWindow)failed.clear();
+            active=true;changed=false;windowPaused=false;exactWindow=true;comparisons++;comparedAfterCapture=true;return true;
+        }catch(IOException|IllegalArgumentException e){pauseRenderedWindow();return false;}
     }
     private final Map<String,Map<String,String>> observed=new LinkedHashMap<>();
     private final Map<String,Long> observedAt=new LinkedHashMap<>();
@@ -88,6 +161,7 @@ public final class GuidedUnitCollection {
         try{
             Map<String,String> rendered=manifest(path,paths,labels);
             if(ledger==null&&entries.equals(rendered))return recheckRenderedWindow(path,paths,labels);
+            if(ledger!=null&&exactWindow&&currentWindow.equals(rendered)){active=true;changed=false;windowPaused=false;exactWindow=true;comparisons++;comparedAfterCapture=true;return true;}
             Map<String,WindowRecord> staged=ledger==null?new TreeMap<>():new TreeMap<>(ledger);
             if(ledger==null)for(Map.Entry<String,String> row:entries.entrySet()){
                 String key=routeDigest(row.getKey());Map<String,String> fields=observed.get(row.getKey());
@@ -120,7 +194,7 @@ public final class GuidedUnitCollection {
         if(!needs(path)||!validFields(fields))return false;
         Map<String,String> copy=Collections.unmodifiableMap(new LinkedHashMap<>(fields));long at=System.currentTimeMillis();
         if(ledger==null){observed.put(path,copy);observedAt.put(path,at);}
-        else {String key=routeDigest(path);WindowRecord old=ledger.get(key);ledger.put(key,new WindowRecord(old.label,copy,at));}
+        else {String key=routeDigest(path);WindowRecord old=ledger.get(key);ledger.put(key,new WindowRecord(old.label,copy,at,old.listAt,old.identity,old.identityAt));}
         failed.remove(path);comparedAfterCapture=false;return true;
     }
     static boolean validFields(Map<String,String> fields){
@@ -173,16 +247,18 @@ public final class GuidedUnitCollection {
     private byte[] encodeLedger(Map<String,WindowRecord> records)throws IOException{
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
         try(DataOutputStream out=new DataOutputStream(bytes)){
-            out.writeInt(0x42465033);out.writeUTF(routeDigest(listPath));out.writeInt(records.size());
+            boolean listEvidence=records.values().stream().anyMatch(r->r.listAt>0);
+            out.writeInt(listEvidence?0x42465034:0x42465033);out.writeUTF(routeDigest(listPath));out.writeInt(records.size());
             for(Map.Entry<String,WindowRecord> e:new TreeMap<>(records).entrySet()){
                 WindowRecord r=e.getValue();out.writeUTF(e.getKey());out.writeUTF(r.label);out.writeBoolean(r.fields!=null);
                 if(r.fields!=null){out.writeLong(r.at);for(String k:CORE)out.writeUTF(r.fields.get(k));writeOptional(out,r.fields);}
+                if(listEvidence){out.writeLong(r.listAt);out.writeBoolean(r.identity!=null);if(r.identity!=null){out.writeLong(r.identityAt);out.writeUTF(r.identity.id);out.writeUTF(r.identity.name);out.writeUTF(r.identity.source);}}
                 if(bytes.size()>MAX_CHECKPOINT-32)throw new IOException("ledger size");
             }
         }
         byte[] body=bytes.toByteArray();bytes.write(digest(body));return bytes.toByteArray();
     }
-    private int restoreLedger(DataInputStream in)throws IOException{
+    private int restoreLedger(DataInputStream in,boolean listEvidence)throws IOException{
         if(!routeDigest(listPath).equals(in.readUTF()))throw new IOException("list scope mismatch");
         int count=in.readInt();if(count<1||count>MAX_CANDIDATES)throw new IOException("ledger count");
         Map<String,WindowRecord> staged=new TreeMap<>();int details=0;
@@ -193,11 +269,18 @@ public final class GuidedUnitCollection {
                 at=in.readLong();fields=new LinkedHashMap<>();for(String k:CORE)fields.put(k,in.readUTF());readOptional(in,fields);
                 if(at<=0||!validFields(fields))throw new IOException("ledger detail");fields=Collections.unmodifiableMap(fields);details++;
             }
-            staged.put(key,new WindowRecord(label,fields,at));
+            long listAt=0,identityAt=0;ListIdentity identity=null;
+            if(listEvidence){listAt=in.readLong();if(listAt<0)throw new IOException("list time");if(in.readBoolean()){
+                identityAt=in.readLong();if(listAt==0||identityAt<=0)throw new IOException("unobserved identity");
+                try{identity=new ListIdentity(in.readUTF(),in.readUTF(),in.readUTF());}catch(IllegalArgumentException e){throw new IOException("invalid list identity",e);}
+            }}
+            staged.put(key,new WindowRecord(label,fields,at,listAt,identity,identityAt));
         }
+        if(listEvidence&&staged.values().stream().noneMatch(r->r.listAt>0))throw new IOException("empty list evidence");
         if(in.read()!=-1)throw new IOException("trailing ledger data");
-        mergeWindow(staged,entries);encodeLedger(staged);
-        ledger=staged;currentWindow=entries;restored=details;comparedAfterCapture=false;return details;
+        Map<String,WindowRecord> checked=new TreeMap<>(staged);mergeWindow(checked,entries);encodeLedger(checked);
+        // V4: validate overlap without admitting new routes until identity evidence is checked.
+        ledger=listEvidence?staged:checked;currentWindow=entries;exactWindow=!listEvidence;restored=details;comparedAfterCapture=false;return details;
     }
     private byte[] capturedLedgerDigest()throws IOException{
         // Ignore newly discovered but uncaptured candidates, so their addition cannot
@@ -232,7 +315,7 @@ public final class GuidedUnitCollection {
         Map<String,String> lookup=new HashMap<>();for(String path:entries.keySet())if(lookup.put(routeDigest(path),path)!=null)throw new IOException("route collision");
         Map<String,Map<String,String>> staged=new LinkedHashMap<>();Map<String,Long> times=new LinkedHashMap<>();
         try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(body))){
-            int version=in.readInt();if(version==0x42465033)return restoreLedger(in);if(version!=0x42465031&&version!=0x42465032)throw new IOException("checkpoint version");byte[] scope=new byte[32];in.readFully(scope);
+            int version=in.readInt();if(version==0x42465033||version==0x42465034)return restoreLedger(in,version==0x42465034);if(version!=0x42465031&&version!=0x42465032)throw new IOException("checkpoint version");byte[] scope=new byte[32];in.readFully(scope);
             if(!MessageDigest.isEqual(scope,manifestDigest()))throw new IOException("manifest mismatch");
             int count=in.readInt();if(count<0||count>entries.size())throw new IOException("record count");
             for(int i=0;i<count;i++){
@@ -261,6 +344,17 @@ public final class GuidedUnitCollection {
         }
         return ProvisionalUnitSnapshot.create(manifestDigest(),entriesForExport);
     }
+    /** Mixed visible-list and detail history. Legacy detail-only export remains available unchanged. */
+    public ProvisionalUnitSnapshot provisionalInventorySnapshot()throws IOException{
+        if(listObservations()==0)return provisionalSnapshot();
+        if(!active||!comparedAfterCapture)throw new IOException("fresh matching list required");
+        List<ProvisionalUnitSnapshot.ListEntry> out=new ArrayList<>();
+        for(Map.Entry<String,WindowRecord> e:ledger.entrySet()){
+            WindowRecord r=e.getValue();if(r.fields==null&&r.listAt==0)continue;
+            out.add(new ProvisionalUnitSnapshot.ListEntry(e.getKey(),r.label,r.at,r.fields,r.listAt,r.identity,r.identityAt));
+        }
+        return ProvisionalUnitSnapshot.createMixed(routeDigest(listPath),out);
+    }
     public int restored(){return restored;}
     public int optionalObservations(){int n=0;if(ledger!=null){for(WindowRecord r:ledger.values())if(r.fields!=null)n+=r.fields.size()-CORE.size();}else for(Map<String,String> f:observed.values())n+=f.size()-CORE.size();return n;}
     /** Owner-triggered navigation only; fresh manifest comparison is required by caller. */
@@ -272,13 +366,16 @@ public final class GuidedUnitCollection {
         return null;
     }
     public String listPath(){return active?listPath:null;}
-    public String summary(){return "Guided unit collection R39\nCandidate routes (accumulated, not owned count): "+size()+"\nCurrent rendered window: "+currentWindowSize()+"\nCaptured details: "+captured()+"\nOptional field observations: "+optionalObservations()+"\nUncaptured routes with errors: "+failed()+"\nMatching list comparisons: "+comparisons()+"\nRestored provisional details: "+restored+"\nCollection: "+(windowPaused?"paused; saved observations retained":active?(exactWindow?"active":"matching captured subset; export only"):"stopped")+"\nRoute identifiers are provisional. No verified inventory saved or uploaded.";}
+    public String summary(){return "Guided unit collection R40\nList observations: "+listObservations()+" (catalog names: "+namedListObservations()+")\nCandidate routes (accumulated, not owned count): "+size()+"\nCurrent rendered window: "+currentWindowSize()+"\nCaptured details: "+captured()+"\nOptional field observations: "+optionalObservations()+"\nUncaptured routes with errors: "+failed()+"\nMatching list comparisons: "+comparisons()+"\nRestored provisional details: "+restored+"\nCollection: "+(windowPaused?"paused; saved observations retained":active?(exactWindow?"active":"matching captured subset; export only"):"stopped")+"\nRoute identifiers are provisional. No verified inventory saved or uploaded.";}
     public String preview(){
         if(ledger!=null){StringBuilder text=new StringBuilder();int n=0;
-            for(WindowRecord r:ledger.values())if(r.fields!=null){
-                if(n++>=100){text.append("Additional captured observations retained privately.\n");break;}
-                text.append(n).append(". ").append(r.label).append("\n  Observed at: ").append(new Date(r.at));
-                for(String k:fieldKeys(r.fields))text.append("\n  ").append(k).append(": ").append(r.fields.get(k));text.append("\n\n");
+            for(WindowRecord r:ledger.values())if(r.fields!=null||r.listAt>0){
+                if(n++>=100){text.append("Additional observations retained privately.\n");break;}
+                text.append(n).append(". ").append(r.label);
+                if(r.listAt>0)text.append("\n  List observed at: ").append(new Date(r.listAt));
+                if(r.identity!=null)text.append("\n  Catalog candidate: ").append(r.identity.name.isEmpty()?"(name unknown)":r.identity.name).append(" #").append(r.identity.id);
+                if(r.fields!=null){text.append("\n  Detail observed at: ").append(new Date(r.at));for(String k:fieldKeys(r.fields))text.append("\n  ").append(k).append(": ").append(r.fields.get(k));}
+                else text.append("\n  List only; details unknown.");text.append("\n\n");
             }
             return text.append("Captured details: ").append(captured()).append("; distinct candidate routes: ").append(size()).append(". Not a verified inventory.").toString();
         }
