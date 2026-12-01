@@ -60,8 +60,10 @@ public final class SheetsWriter {
         for(ProvisionalCategorySnapshot s:snapshots){
             if(s==null||outcomes.put(s.draftKey(),"NOT_ATTEMPTED")!=null||!ids.add(s.rows().get(0).get(0)))throw new IllegalArgumentException("duplicate or null draft");
         }
+        List<ProvisionalCategorySnapshot> ordered=new ArrayList<>(snapshots);
+        ordered.sort(Comparator.comparingLong(ProvisionalCategorySnapshot::observedAt).thenComparing(s->s.rows().get(0).get(0)));
         List<ProvisionalCategorySnapshot> group=new ArrayList<>();long bytes=0;
-        for(ProvisionalCategorySnapshot s:snapshots){
+        for(ProvisionalCategorySnapshot s:ordered){
             long size=estimatedJsonBytes(s.rows());
             if(size>MAX_GROUP_BYTES){outcomes.put(s.draftKey(),"PAYLOAD_LIMIT");continue;}
             if(group.size()>=MAX_GROUP_DRAFTS||bytes+size>MAX_GROUP_BYTES){

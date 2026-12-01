@@ -14,6 +14,27 @@ final class AutomaticCategoryCapture {
         String category=label.matches("Spheres [0-9]{1,6}")?"SPHERES":label.matches("(Usable|Materials|Evolution) [0-9]{1,6}")?"ITEMS":null;
         return category!=null&&categories.contains(category)?category:null;
     }
+    /** Current live capture route: explicit account observations have a temporal sequence.
+     * A -> B -> A is a new observation, not a duplicate of the old A. Only suppress identical
+     * latest evidence. Other views keep global content dedup because overlapping windows cannot
+     * establish an ordered inventory state or stable copy membership. */
+    static Map<String,ProvisionalCategorySnapshot> stageCurrent(ProvisionalCategorySnapshot candidate,Map<String,ProvisionalCategorySnapshot> prior)throws IOException{
+        Objects.requireNonNull(candidate);Objects.requireNonNull(prior);
+        if(!"ACCOUNT".equals(candidate.category)||candidate.tab!=null)return stage(candidate,prior);
+        ProvisionalCategorySnapshot latest=null;boolean tie=false;
+        for(ProvisionalCategorySnapshot s:prior.values())if("ACCOUNT".equals(s.category)&&s.tab==null){
+            if(latest==null||s.observedAt()>latest.observedAt()){latest=s;tie=false;}
+            else if(s.observedAt()==latest.observedAt()&&!s.sameEvidence(latest))tie=true;
+        }
+        if(latest==null)return stage(candidate,prior);
+        if(!tie&&candidate.sameEvidence(latest))return Collections.unmodifiableMap(new LinkedHashMap<>(prior));
+        if(candidate.observedAt()<=latest.observedAt())throw new IOException("account observation clock did not advance");
+        if(prior.values().stream().noneMatch(candidate::sameEvidence))return stage(candidate,prior);
+        ProvisionalCategorySnapshot recurrence=candidate.retainAccountRecurrence();
+        Map<String,ProvisionalCategorySnapshot> staged=new LinkedHashMap<>(prior);
+        if(staged.putIfAbsent(recurrence.draftKey(),recurrence)!=null)throw new IOException("account recurrence conflict");
+        CategoryDraftArchive.encode(staged.values());return Collections.unmodifiableMap(staged);
+    }
     /** Identical rendered observations preserve their previous IDs and timestamps.
      * A changed view remains a separate provisional draft where the existing archive permits it. */
     static Map<String,ProvisionalCategorySnapshot> stage(ProvisionalCategorySnapshot candidate,Map<String,ProvisionalCategorySnapshot> prior)throws IOException{

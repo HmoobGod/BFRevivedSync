@@ -12,11 +12,26 @@ public final class PublicItemCatalog {
  static boolean item(String cat){return "ITEMS".equals(cat)||"SPHERES".equals(cat);}
  static boolean evidenceKey(String k){return Arrays.asList("catalog_item_id","catalog_match_source","catalog_label").contains(k);}
  static boolean validEvidence(String cat,Map<String,String> row,String k,String v){if(!item(cat))return false;if(k.equals("catalog_item_id"))return id(v);if(k.equals("catalog_match_source"))return LINK.equals(v)||EXACT.equals(v);return k.equals("catalog_label")&&label(v);}
- static boolean validRow(String cat,Map<String,String> row){boolean any=row.keySet().stream().anyMatch(PublicItemCatalog::evidenceKey);if(!any)return true;if(!item(cat)||!id(row.get("catalog_item_id")))return false;String src=row.get("catalog_match_source");if(LINK.equals(src))return !row.containsKey("catalog_label");if(EXACT.equals(src))return label(row.get("catalog_label"))&&(row.containsKey("name")^row.containsKey("rendered_entry_label"));return false;}
- static boolean linkOnly(String cat,Map<String,String> row){return item(cat)&&row.size()==2&&LINK.equals(row.get("catalog_match_source"))&&id(row.get("catalog_item_id"));}
- static boolean validLabelRow(String cat,Map<String,String> row){return item(cat)&&((row.size()==4&&EXACT.equals(row.get("catalog_match_source")))||(row.size()==3&&LINK.equals(row.get("catalog_match_source"))))&&validRow(cat,row);}
+ static boolean validRow(String cat,Map<String,String> row){boolean any=row.keySet().stream().anyMatch(PublicItemCatalog::evidenceKey);if(!any)return true;if(!item(cat)||!id(row.get("catalog_item_id")))return false;String src=row.get("catalog_match_source");if(LINK.equals(src))return !row.containsKey("catalog_label")||label(row.get("catalog_label"));if(EXACT.equals(src))return label(row.get("catalog_label"))&&(row.containsKey("name")^row.containsKey("rendered_entry_label"));return false;}
+ static boolean linkOnly(String cat,Map<String,String> row){return item(cat)&&(row.size()==2||row.size()==3&&row.containsKey("catalog_label"))&&LINK.equals(row.get("catalog_match_source"))&&id(row.get("catalog_item_id"));}
+ static boolean validLabelRow(String cat,Map<String,String> row){return item(cat)&&((row.size()==4&&EXACT.equals(row.get("catalog_match_source")))||((row.size()==3||row.size()==4&&row.containsKey("catalog_label"))&&LINK.equals(row.get("catalog_match_source"))))&&validRow(cat,row);}
  public static Map<String,String> validate(String section,Map<String,String> records)throws IOException{
   if(!SECTIONS.containsKey(section)||records==null||records.isEmpty()||records.size()>2500)throw new IOException("catalog shape");Map<String,String> copy=new TreeMap<>();int chars=0;for(Map.Entry<String,String> e:records.entrySet()){if(!id(e.getKey())||!label(e.getValue()))throw new IOException("catalog field");chars+=e.getValue().length();if(chars>250000)throw new IOException("catalog limit");copy.put(e.getKey(),e.getValue());}return Collections.unmodifiableMap(copy);
+ }
+ /** Resolve only the exact visible public ID against the local Revived catalog.
+  * The reference label is not the rendered name or a quantity. Never change source or ID.
+  * Conflicting section labels, wrong category, or disagreeing displayed name remain unresolved. */
+ public static Map<String,String> resolveVisibleLink(String cat,Map<String,String> row,Map<String,Map<String,String>> sections){
+  if(!item(cat)||!LINK.equals(row.get("catalog_match_source"))||!id(row.get("catalog_item_id"))||row.containsKey("catalog_label"))return row;
+  String id=row.get("catalog_item_id"),name=row.containsKey("name")?row.get("name"):row.get("rendered_entry_label"),resolved=null;
+  for(Map.Entry<String,Map<String,String>> section:sections.entrySet()){
+   String suffix=SECTIONS.get(section.getKey());if(suffix==null||!section.getValue().containsKey(id))continue;
+   String text=section.getValue().get(id);
+   if(("SPHERES".equals(cat)!=suffix.endsWith("Sphere"))||!label(text)||name!=null&&(!label(name)||!(name.equals(text)||text.equals(name+" "+suffix)))||resolved!=null&&!resolved.equals(text))return row;
+   resolved=text;
+  }
+  if(resolved==null)return row;
+  Map<String,String> result=new LinkedHashMap<>(row);result.put("catalog_label",resolved);return result;
  }
  /** Match only exact catalog text, or an exact name after a documented category suffix.
   * Reject multiple matching IDs, including across sections and alias collisions. */
