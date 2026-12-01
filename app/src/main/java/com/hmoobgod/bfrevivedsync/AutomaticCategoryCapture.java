@@ -21,7 +21,9 @@ final class AutomaticCategoryCapture {
         Map<String,ProvisionalCategorySnapshot> staged=new LinkedHashMap<>(prior);
         ProvisionalCategorySnapshot prepared=CategoryDraftArchive.prepareDraft(candidate,staged.values());
         if(prepared!=null&&!prepared.sameObservation(staged.get(prepared.draftKey()))){
-            if(staged.containsKey(prepared.draftKey()))throw new IOException("changed unkeyed draft; preserve previous observation");
+            if(staged.values().stream().anyMatch(prepared::sameEvidence))return Collections.unmodifiableMap(staged);
+            if(staged.containsKey(prepared.draftKey()))prepared=prepared.retainDistinct();
+            if(staged.containsKey(prepared.draftKey()))throw new IOException("retained key conflict");
             staged.put(prepared.draftKey(),prepared);
         }
         // Validate bounds before returning a staged state; original map remains untouched.

@@ -17,7 +17,7 @@ final class CategoryDraftArchive {
   if(drafts==null||drafts.size()>MAX_DRAFTS)throw new IOException("draft count");
   TreeMap<String,ProvisionalCategorySnapshot> sorted=new TreeMap<>();
   for(ProvisionalCategorySnapshot s:drafts)if(s==null||sorted.put(s.draftKey(),s)!=null)throw new IOException("duplicate category");
-  ByteArrayOutputStream b=new ByteArrayOutputStream();try(DataOutputStream out=new DataOutputStream(b)){out.writeInt(sorted.size()>32?0x42464333:sorted.values().stream().anyMatch(s->s.tab!=null)?0x42464332:0x42464331);out.writeInt(sorted.size());for(ProvisionalCategorySnapshot s:sorted.values()){byte[] p=s.payload();out.writeInt(p.length);out.write(p);if(b.size()>LIMIT-32)throw new IOException("draft limit");}}
+  ByteArrayOutputStream b=new ByteArrayOutputStream();try(DataOutputStream out=new DataOutputStream(b)){out.writeInt(sorted.size()>32||sorted.values().stream().anyMatch(ProvisionalCategorySnapshot::retained)?0x42464333:sorted.values().stream().anyMatch(s->s.tab!=null)?0x42464332:0x42464331);out.writeInt(sorted.size());for(ProvisionalCategorySnapshot s:sorted.values()){byte[] p=s.payload();out.writeInt(p.length);out.write(p);if(b.size()>LIMIT-32)throw new IOException("draft limit");}}
   byte[] body=b.toByteArray();b.write(EvidenceStore.hash(body));return b.toByteArray();
  }
  static Map<String,ProvisionalCategorySnapshot> decode(byte[] data)throws IOException{

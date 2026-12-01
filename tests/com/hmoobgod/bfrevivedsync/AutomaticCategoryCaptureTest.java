@@ -35,7 +35,7 @@ public final class AutomaticCategoryCaptureTest {
   Map<String,String> account=new LinkedHashMap<>();account.put("level","10");
   ProvisionalCategorySnapshot ac=ProvisionalCategorySnapshot.create("ACCOUNT",100,Collections.singletonList(account));
   Map<String,ProvisionalCategorySnapshot> accounts=AutomaticCategoryCapture.stage(ac,empty);account.put("level","11");
-  try{AutomaticCategoryCapture.stage(ProvisionalCategorySnapshot.create("ACCOUNT",200,Collections.singletonList(account)),accounts);throw new AssertionError("changed unkeyed draft");}catch(java.io.IOException expected){n++;}
+  check(AutomaticCategoryCapture.stage(ProvisionalCategorySnapshot.create("ACCOUNT",200,Collections.singletonList(account)),accounts).size()==2);
   check(accounts.values().iterator().next().rows().stream().anyMatch(r->r.get(7).equals("level")&&r.get(8).equals("10")));
   System.out.println(n+"/"+n+" automatic category capture checks PASS");
  }

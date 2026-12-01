@@ -3,7 +3,7 @@ import java.io.*;
 import java.util.*;
 /** Visible rows only. No owned identity, quantity inference, or authoritative membership. */
 public final class ProvisionalCategorySnapshot {
- public final String category,tab; public final int records, visibleRows, identifiedRows, displayedTabCount; private final boolean structured; private final String viewKey; public final boolean noVisibleRows; private final List<List<String>> rows; private final byte[] payload;
+ public final String category,tab; public final int records, visibleRows, identifiedRows, displayedTabCount; private final boolean structured; private final String viewKey; private String retainedKey; public final boolean noVisibleRows; private final List<List<String>> rows; private final byte[] payload;
  private static final String NUM="(?:[0-9]{1,3}(?:,[0-9]{3}){1,3}|[0-9]{1,12})";
  private static final Map<String,Set<String>> KEYS=new HashMap<>();
  static {KEYS.put("SPHERES",set("name","quantity","rarity","sphere_category","rendered_entry_label"));KEYS.put("ITEMS",set("name","quantity","item_category","rendered_entry_label"));KEYS.put("SQUADS",set("name","leader","cost","members","rendered_entry_label"));KEYS.put("ACCOUNT",set("level","raid_rank","energy","gems","zel","karma","unit_capacity","item_capacity","sphere_capacity"));}
@@ -42,17 +42,39 @@ public final class ProvisionalCategorySnapshot {
   StringBuilder hash=new StringBuilder("provisional-");for(byte b:EvidenceStore.hash(bytes.toByteArray()))hash.append(String.format(Locale.ROOT,"%02x",b&255));String id=hash.toString(),time=Long.toString(at);List<List<String>> rows=new ArrayList<>();rows.add(row(id,cat,time,"","","","PROVISIONAL_SNAPSHOT"));if(tab!=null){rows.add(row(id,cat,time,"","rendered_tab_label",tab,"PROVISIONAL_TAB_LABEL"));if(noVisibleRows)rows.add(row(id,cat,time,"","visible_row_status","NO_VISIBLE_ROWS","PROVISIONAL_TAB_STATUS"));}if(v3){rows.add(row(id,cat,time,"","visible_rows_detected",Integer.toString(visibleRows),"PROVISIONAL_TAB_STATUS"));rows.add(row(id,cat,time,"","unresolved_visible_rows",Integer.toString(visibleRows-records.size()),"PROVISIONAL_TAB_STATUS"));}if(viewKey!=null)rows.add(row(id,cat,time,"","rendered_view_fingerprint",viewKey,"PROVISIONAL_TAB_STATUS"));if(structured){rows.add(row(id,cat,time,"","structured_identity_candidates",Integer.toString(identified),"PROVISIONAL_TAB_STATUS"));rows.add(row(id,cat,time,"","unidentified_readable_rows",Integer.toString(records.size()-identified),"PROVISIONAL_TAB_STATUS"));if(tabCount>=0)rows.add(row(id,cat,time,"","displayed_tab_count_hint",Integer.toString(tabCount),"PROVISIONAL_TAB_STATUS"));}int i=0;for(Map<String,String> fields:canonical){String rec="observation-"+(++i);rows.add(row(id,cat,time,rec,"","","PROVISIONAL_RECORD"));for(Map.Entry<String,String> f:fields.entrySet())rows.add(row(id,cat,time,rec,f.getKey(),f.getValue(),f.getKey().equals("rendered_entry_label")?"PROVISIONAL_LIST_LABEL":"PROVISIONAL_FIELD"));}return new ProvisionalCategorySnapshot(cat,tab,noVisibleRows,records.size(),visibleRows,identified,tabCount,structured,viewKey,rows,bytes.toByteArray());
  }
  /** One draft per explicitly identified tab and observation kind. Empty observation never replaces data. */
- public String draftKey(){if(viewKey!=null)return category+" / "+tab+" / observed view "+viewKey;return tab==null?category:category+" / "+tab+(structured?(noVisibleRows?" / structured empty":visibleRows>records||identifiedRows<records||displayedTabCount>visibleRows?" / structured partial rows":" / structured rows"):noVisibleRows?" / no visible rows":visibleRows>records?" / partial rows":" / rows");}
+ public String draftKey(){if(retainedKey!=null)return category+" / retained observation "+retainedKey;if(viewKey!=null)return category+" / "+tab+" / observed view "+viewKey;return tab==null?category:category+" / "+tab+(structured?(noVisibleRows?" / structured empty":visibleRows>records||identifiedRows<records||displayedTabCount>visibleRows?" / structured partial rows":" / structured rows"):noVisibleRows?" / no visible rows":visibleRows>records?" / partial rows":" / rows");}
  boolean sameObservation(ProvisionalCategorySnapshot other){
   if(other==null||!draftKey().equals(other.draftKey())||rows.size()!=other.rows.size())return false;
   for(int i=0;i<rows.size();i++)for(int c:new int[]{2,4,5,7,8,10,11})if(!rows.get(i).get(c).equals(other.rows.get(i).get(c)))return false;
   return true;
  }
+ /** Archive-only envelope: original observation rows, timestamps and snapshot IDs remain identical.
+  * A fingerprint identifies content, not ownership. Distinct views never become inventory totals. */
+ boolean retained(){return retainedKey!=null;}
+ boolean sameEvidence(ProvisionalCategorySnapshot other){
+  if(other==null||!category.equals(other.category)||!Objects.equals(tab,other.tab)||rows.size()!=other.rows.size())return false;
+  for(int i=0;i<rows.size();i++)for(int c:new int[]{2,4,5,7,8,10,11})if(!rows.get(i).get(c).equals(other.rows.get(i).get(c)))return false;
+  return true;
+ }
+ ProvisionalCategorySnapshot retainDistinct()throws IOException{
+  if(retained()||viewKey!=null)throw new IOException("already keyed");
+  ByteArrayOutputStream key=new ByteArrayOutputStream();
+  try(DataOutputStream out=new DataOutputStream(key)){out.writeUTF("bf-retained-evidence-v1");out.writeInt(rows.size());for(List<String> r:rows)for(int c:new int[]{2,4,5,7,8,10,11})out.writeUTF(r.get(c));}
+  StringBuilder hex=new StringBuilder();for(byte b:EvidenceStore.hash(key.toByteArray()))hex.append(String.format(Locale.ROOT,"%02x",b&255));
+  ByteArrayOutputStream envelope=new ByteArrayOutputStream();try(DataOutputStream out=new DataOutputStream(envelope)){out.writeUTF("bf-provisional-category-retained-v1");out.writeInt(payload.length);out.write(payload);}
+  ProvisionalCategorySnapshot copy=new ProvisionalCategorySnapshot(category,tab,noVisibleRows,records,visibleRows,identifiedRows,displayedTabCount,structured,null,rows,envelope.toByteArray());copy.retainedKey=hex.toString();return copy;
+ }
  byte[] payload(){return payload.clone();}
  static ProvisionalCategorySnapshot decode(byte[] data)throws IOException{
   if(data==null||data.length<1||data.length>CategoryDraftArchive.LIMIT)throw new IOException("payload size");
   try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(data))){
-   String version=in.readUTF();boolean separateView="bf-provisional-category-v6".equals(version),structured=separateView||"bf-provisional-category-v5".equals(version),v4=structured||"bf-provisional-category-v4".equals(version),v3=v4||"bf-provisional-category-v3".equals(version),v2=v3||"bf-provisional-category-v2".equals(version);if(!v2&&!"bf-provisional-category-v1".equals(version))throw new IOException("payload version");
+   String version=in.readUTF();
+   if("bf-provisional-category-retained-v1".equals(version)){
+    int len=in.readInt();if(len<1||len!=in.available())throw new IOException("retained length");byte[] inner=new byte[len];in.readFully(inner);
+    try(DataInputStream head=new DataInputStream(new ByteArrayInputStream(inner))){if("bf-provisional-category-retained-v1".equals(head.readUTF()))throw new IOException("nested envelope");}
+    ProvisionalCategorySnapshot snap=decode(inner).retainDistinct();if(!Arrays.equals(data,snap.payload))throw new IOException("noncanonical retained payload");return snap;
+   }
+   boolean separateView="bf-provisional-category-v6".equals(version),structured=separateView||"bf-provisional-category-v5".equals(version),v4=structured||"bf-provisional-category-v4".equals(version),v3=v4||"bf-provisional-category-v3".equals(version),v2=v3||"bf-provisional-category-v2".equals(version);if(!v2&&!"bf-provisional-category-v1".equals(version))throw new IOException("payload version");
    String cat=in.readUTF(),tab=v2?in.readUTF():null;boolean empty=v2&&in.readBoolean();int visibleRows=v3?in.readInt():-1;long at=in.readLong();int n=in.readInt();if(!KEYS.containsKey(cat)||n<0||n>2500)throw new IOException("record count");
    List<Map<String,String>> records=new ArrayList<>();for(int i=0;i<n;i++){int count=in.readInt();if(count<1||count>KEYS.get(cat).size()+(structured?9:v4?5:v3?2:0))throw new IOException("field count");Map<String,String> r=new LinkedHashMap<>();for(int j=0;j<count;j++)if(r.put(in.readUTF(),in.readUTF())!=null)throw new IOException("duplicate field");records.add(r);}
    if(in.read()!=-1)throw new IOException("trailing data");ProvisionalCategorySnapshot snap=createObservedTab(cat,tab,empty,at,records,visibleRows,structured,separateView);if(!Arrays.equals(data,snap.payload))throw new IOException("noncanonical payload");return snap;
