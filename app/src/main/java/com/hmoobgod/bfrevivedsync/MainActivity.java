@@ -192,7 +192,7 @@ public final class MainActivity extends Activity {
     private void checkCollectionRoute(String url){
         if(collection!=null&&collection.active()){
             String path=collectionPath(url);
-            if(path==null||!collection.isList(path)&&!collection.isKnown(path))discardCollection();
+            if(path==null||!collection.isList(path)&&!collection.isKnown(path)){collectionGeneration++;collection.pauseRenderedWindow();}
         }
     }
     private String collectionScript(String asset)throws java.io.IOException{
@@ -201,7 +201,8 @@ public final class MainActivity extends Activity {
             return new String(out.toByteArray(),java.nio.charset.StandardCharsets.UTF_8);
         }
     }
-    private void collectionMenu(){
+    private void collectionMenu(){collectionMenu(false);}
+    private void collectionMenu(boolean syncAfterRestore){
         if(checkingSheets||STORE_WORK.get()||checkpointBusy)return;
         if(collection==null){
             if(!summonerPage()){status.setText("Open your Units inventory first.");return;}
@@ -209,7 +210,7 @@ public final class MainActivity extends Activity {
             new AlertDialog.Builder(this).setTitle("Start or resume guided collection?")
                 .setMessage("Confirm you are using the same Revived account as any saved collection. Resume requires a fresh exact route and label match. Open unit detail links normally; supported fields and observation times are saved privately. No additional game requests, verified inventory or uploads. Delete saved collection to start over after an account or list change.")
                 .setNegativeButton("Cancel",null).setNeutralButton("Delete saved",(d,w)->confirmDeleteCheckpoint()).setPositiveButton("Start / resume",(d,w)->{
-                    if(ticket==navigation&&url.equals(web.getUrl()))scanCollectionList();
+                    if(ticket==navigation&&url.equals(web.getUrl()))scanCollectionList(false,false,false,syncAfterRestore);
                 }).show();return;
         }
         final GuidedUnitCollection current=collection;
@@ -220,7 +221,7 @@ public final class MainActivity extends Activity {
                 else if(i==1)scanCollectionList();
                 else if(i==2)scheduleCollectionCapture();
                 else if(i==3){
-                    if(current.active()&&summonerPage()&&current.isList(collectionPath(web.getUrl()))){web.reload();}
+                    if((current.active()||current.windowPaused())&&summonerPage()&&current.isList(collectionPath(web.getUrl()))){web.reload();}
                     else status.setText("Return to the original Units list first.");
                 }
                 else if(i==4)scanCollectionList(true);
@@ -234,12 +235,13 @@ public final class MainActivity extends Activity {
     private void scanCollectionList(){scanCollectionList(false,false);}
     private void scanCollectionList(boolean openNext){scanCollectionList(openNext,false);}
     private void scanCollectionList(boolean openNext,boolean upload){scanCollectionList(openNext,upload,false);}
-    private void scanCollectionList(boolean openNext,boolean upload,boolean all){
+    private void scanCollectionList(boolean openNext,boolean upload,boolean all){scanCollectionList(openNext,upload,all,false);}
+    private void scanCollectionList(boolean openNext,boolean upload,boolean all,boolean syncAfterRestore){
         if(destroyed||!foreground||!summonerPage()||checkingSheets||STORE_WORK.get()||checkpointBusy)return;
         final String url=web.getUrl(),path=collectionPath(url);
         final GuidedUnitCollection current=collection;
         if(upload&&(current==null||current.captured()==0)){status.setText("Start or resume Collection and capture at least one unit first.");return;}
-        if(path==null||current!=null&&(!current.active()||!current.isList(path))){status.setText("Return to the original Units list or start a new collection.");return;}
+        if(path==null||current!=null&&(!current.isList(path)||!current.active()&&!current.windowPaused())){status.setText("Return to the original Units list. Saved observations are retained.");return;}
         final long ticket=navigation,gen=++collectionGeneration;
         final String script;
         try{script=collectionScript("unit_capture.js").replace("false /* R14_COLLECT_PATHS */","true");}
@@ -255,18 +257,19 @@ public final class MainActivity extends Activity {
                 if(count<1||count>2500||routes.length()!=count||obj.getInt("linked")!=count||obj.getInt("distinctTargets")!=count||obj.getInt("unlabeled")!=0)throw new org.json.JSONException("manifest");
                 java.util.List<String> paths=new java.util.ArrayList<>(),labels=new java.util.ArrayList<>();
                 for(int i=0;i<count;i++){paths.add(routes.getString(i));labels.add(rows.getString(i));}
-                if(current==null){restoreOrStart(new GuidedUnitCollection(path,paths,labels),ticket,gen,url);return;}
-                else current.compare(path,paths,labels);
+                if(current==null){restoreOrStart(new GuidedUnitCollection(path,paths,labels),ticket,gen,url,syncAfterRestore);return;}
+                current.recheckRenderedWindow(path,paths,labels);
                 status.setText(collectionStatus(collection));
                 if(upload&&current!=null&&current.active()){confirmProvisionalUpload(current,ticket,gen,url,all);return;}
                 if(openNext&&current!=null&&current.active()){
+                    if(!current.exactWindow()){status.setText("Captured subset matched; sync is available. Return to the original rendered window before collecting more details.");return;}
                     String next=current.nextPath();
                     if(next==null)status.setText("All visible candidate details collected. Coverage and identities remain provisional.");
                     else if(current.isKnown(next)&&GuidedUnitCollection.validListPath(next))web.loadUrl("https://bfrevive.net"+next);
                 }
             }catch(org.json.JSONException|IllegalArgumentException e){
-                if(current!=null)current.invalidate();
-                status.setText("No supported unique route manifest. Collection stopped; no inventory saved.");
+                if(current!=null)current.pauseRenderedWindow();
+                status.setText("No supported unique route manifest. Collection paused; prior saved observations retained. Recheck the original Units list.");
             }
         });
     }
@@ -354,7 +357,8 @@ public final class MainActivity extends Activity {
                 else new AlertDialog.Builder(this).setTitle("Delete local category drafts?").setMessage("This clears only private provisional category observations, not game data or tracker history.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(x,y)->deleteCategoryDrafts()).show();
             }).setNegativeButton("Close",null).show();
     }
-    private void resumeCategories(boolean captureAfter){
+    private void resumeCategories(boolean captureAfter){resumeCategories(captureAfter,false);}
+    private void resumeCategories(boolean captureAfter,boolean syncAfter){
         if(categoryBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         final long ticket=navigation;final String url=web.getUrl();
         new AlertDialog.Builder(this).setTitle("Resume or initialize categories?")
@@ -369,7 +373,7 @@ public final class MainActivity extends Activity {
                     runOnUiThread(()->{if(destroyed)return;categoryBusy=false;if(epoch!=categoryEpoch||ticket!=navigation||!summonerPage()||!url.equals(web.getUrl()))return;
                         if(result==null){status.setText("Saved drafts unreadable; nothing overwritten. Delete explicitly to start over.");return;}
                         categoryDrafts.clear();categoryDrafts.putAll(result);categoriesLoaded=true;status.setText("Private category drafts restored: "+categoryDrafts.keySet());
-                        if(captureAfter)captureCategory();
+                        if(captureAfter)captureCategory();else if(syncAfter)syncAllCaptured();
                     });
                 });
             }).show();
@@ -674,12 +678,14 @@ public final class MainActivity extends Activity {
     }
     private void syncAllCaptured(){
         if(categoryBusy||checkingSheets||STORE_WORK.get()||checkpointBusy||!summonerPage())return;
-        if(!categoriesLoaded){resumeCategories(false);return;}
-        if(collection!=null&&collection.active()&&collection.captured()>0){
-            if(!collection.isList(collectionPath(web.getUrl()))){status.setText("Return to Units list before Sync All captured.");return;}
+        if(!categoriesLoaded){resumeCategories(false,true);return;}
+        if(collection!=null&&collection.captured()>0&&(collection.active()||collection.windowPaused())&&collection.isList(collectionPath(web.getUrl()))){
             scanCollectionList(false,true,true);return;
         }
-        if(categoryDrafts.isEmpty()){status.setText("Resume unit collection on Units or capture categories first.");return;}
+        if(categoryDrafts.isEmpty()){
+            if(collection==null){collectionMenu(true);return;}
+            status.setText(collection.captured()>0?"Return to the original Units list to recheck saved observations; none were deleted.":"No details captured yet.");return;
+        }
         confirmCapturedBatch(null,navigation,collectionGeneration,web.getUrl());
     }
     private void confirmCapturedBatch(ProvisionalUnitSnapshot units,long ticket,long gen,String url){
@@ -712,7 +718,7 @@ public final class MainActivity extends Activity {
                 pendingTracker=target;pendingUploadAccount=null;pendingProvisional=snapshot;pendingCategories=null;startSheetsAuth();
             }).show();
     }
-    private void restoreOrStart(GuidedUnitCollection fresh,long ticket,long gen,String url){
+    private void restoreOrStart(GuidedUnitCollection fresh,long ticket,long gen,String url,boolean syncAfterRestore){
         checkpointBusy=true;final long action=++checkpointAction;
         final ProvisionalCheckpointFile disk=new ProvisionalCheckpointFile(getApplicationContext());
         status.setText("Checking private provisional checkpoint...");
@@ -727,7 +733,9 @@ public final class MainActivity extends Activity {
                 if(!foreground||ticket!=navigation||gen!=collectionGeneration||collection!=null||!summonerPage()||!url.equals(web.getUrl()))return;
                 if(!accepted){status.setText("Saved collection could not be matched or read. It was not overwritten. Delete saved collection explicitly to start over.");return;}
                 collection=fresh;savedCount=fresh.restored();checkpointError=false;
-                status.setText(collectionStatus(fresh));saveCheckpoint(fresh);
+                status.setText(collectionStatus(fresh));
+                if(syncAfterRestore&&fresh.captured()>0){scanCollectionList(false,true,true);return;}
+                saveCheckpoint(fresh);
             });
         });
     }
@@ -756,7 +764,7 @@ public final class MainActivity extends Activity {
             runOnUiThread(()->{if(!destroyed&&action==checkpointAction){checkpointBusy=false;savedCount=0;checkpointError=!deleted;if(!deleted)status.setText("Saved collection deletion could not be verified. Retry Delete saved.");else if(!clearing)status.setText("Provisional collection deleted.");}});
         });
     }
-    private String collectionStatus(GuidedUnitCollection c){return "Collection: "+c.captured()+"/"+c.size()+" details; "+c.optionalObservations()+" optional fields; "+c.failed()+" errors; "+c.comparisons()+" matching list checks; saved "+savedCount+(checkpointError?" (save failed)":"")+(c.active()?".":"; stopped.");}
+    private String collectionStatus(GuidedUnitCollection c){return "Collection: "+c.captured()+"/"+c.size()+" details; "+c.optionalObservations()+" optional fields; "+c.failed()+" errors; "+c.comparisons()+" matching list checks; saved "+savedCount+(checkpointError?" (save failed)":"")+(c.windowPaused()?"; paused, saved observations retained. Recheck original Units list.":c.active()?(c.exactWindow()?".":"; matching captured subset, export only."):"; stopped.");}
     private void scheduleCollectionCapture(){
         if(collection==null||!foreground||!summonerPage()||checkingSheets||STORE_WORK.get())return;
         final String url=web.getUrl(),path=collectionPath(url);

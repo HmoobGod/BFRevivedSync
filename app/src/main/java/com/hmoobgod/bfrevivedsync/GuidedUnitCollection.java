@@ -18,6 +18,7 @@ public final class GuidedUnitCollection {
     private boolean active=true, changed=false;
     private int comparisons=0;
     private boolean comparedAfterCapture;
+    private boolean windowPaused, exactWindow=true;
     public GuidedUnitCollection(String listPath,List<String> paths,List<String> labels){
         if(!validListPath(listPath))throw new IllegalArgumentException("list path");
         this.listPath=listPath;entries=manifest(listPath,paths,labels);
@@ -40,13 +41,36 @@ public final class GuidedUnitCollection {
     public int captured(){return observed.size();}
     public int failed(){return failed.size();}
     public int comparisons(){return comparisons;}
-    public boolean needs(String path){return active&&isKnown(path)&&!observed.containsKey(path);}
-    public void invalidate(){changed=true;active=false;}
-    public void cancel(){active=false;observed.clear();observedAt.clear();failed.clear();}
+    public boolean needs(String path){return active&&exactWindow&&isKnown(path)&&!observed.containsKey(path);}
+    public void invalidate(){changed=true;active=false;windowPaused=false;exactWindow=false;comparedAfterCapture=false;}
+    public void cancel(){invalidate();observed.clear();observedAt.clear();failed.clear();}
+    /** A changed viewport must not destroy the private observations or admit new routes. */
+    public void pauseRenderedWindow(){
+        if(!active&&!windowPaused)return;
+        active=false;changed=true;windowPaused=true;exactWindow=false;comparedAfterCapture=false;
+    }
+    public boolean windowPaused(){return windowPaused;}
+    public boolean exactWindow(){return active&&exactWindow;}
+    /** Recheck the same list. Exact match resumes capture. A matching changed window
+     * permits export ONLY when every previously captured route is still present,
+     * all shared labels agree, and at least one detail was captured. No new routes
+     * are admitted; the original manifest, snapshot IDs and checkpoint bytes stay unchanged. */
+    public boolean recheckRenderedWindow(String path,List<String> paths,List<String> labels){
+        if(!active&&!windowPaused)return false;
+        if(!isList(path)){pauseRenderedWindow();return false;}
+        final Map<String,String> rendered;
+        try{rendered=manifest(path,paths,labels);}catch(IllegalArgumentException e){pauseRenderedWindow();return false;}
+        boolean exact=entries.equals(rendered);
+        if(!exact){
+            if(observed.isEmpty()||!rendered.keySet().containsAll(observed.keySet())){pauseRenderedWindow();return false;}
+            for(Map.Entry<String,String> e:rendered.entrySet())if(entries.containsKey(e.getKey())&&!entries.get(e.getKey()).equals(e.getValue())){pauseRenderedWindow();return false;}
+        }
+        active=true;changed=false;windowPaused=false;exactWindow=exact;comparisons++;comparedAfterCapture=true;return true;
+    }
     public boolean compare(String path,List<String> paths,List<String> labels){
         if(!active)return false;
-        if(!isList(path)||!entries.equals(manifest(path,paths,labels))){changed=true;active=false;return false;}
-        comparisons++;comparedAfterCapture=true;return true;
+        if(!isList(path)||!entries.equals(manifest(path,paths,labels))){invalidate();return false;}
+        exactWindow=true;comparisons++;comparedAfterCapture=true;return true;
     }
     public void fail(String path){if(needs(path))failed.add(path);}
     public boolean accept(String path,Map<String,String> fields){
@@ -152,13 +176,13 @@ public final class GuidedUnitCollection {
     public int optionalObservations(){int n=0;for(Map<String,String> f:observed.values())n+=f.size()-CORE.size();return n;}
     /** Owner-triggered navigation only; fresh manifest comparison is required by caller. */
     public String nextPath(){
-        if(!active)return null;
+        if(!exactWindow())return null;
         for(String path:entries.keySet())if(needs(path)&&!failed.contains(path))return path;
         for(String path:entries.keySet())if(needs(path))return path;
         return null;
     }
     public String listPath(){return active?listPath:null;}
-    public String summary(){return "Guided unit collection R18\nCandidate routes: "+size()+"\nCaptured details: "+captured()+"\nOptional field observations: "+optionalObservations()+"\nUncaptured routes with errors: "+failed()+"\nMatching list comparisons: "+comparisons()+"\nRestored provisional details: "+restored+"\nCollection: "+(changed?"list changed; stopped":active?"active":"stopped")+"\nRoute identifiers are provisional. No verified inventory saved or uploaded.";}
+    public String summary(){return "Guided unit collection R18\nCandidate routes: "+size()+"\nCaptured details: "+captured()+"\nOptional field observations: "+optionalObservations()+"\nUncaptured routes with errors: "+failed()+"\nMatching list comparisons: "+comparisons()+"\nRestored provisional details: "+restored+"\nCollection: "+(windowPaused?"paused; saved observations retained":active?(exactWindow?"active":"matching captured subset; export only"):"stopped")+"\nRoute identifiers are provisional. No verified inventory saved or uploaded.";}
     public String preview(){StringBuilder out=new StringBuilder();int i=0;for(Map.Entry<String,String> row:entries.entrySet()){
         out.append(++i).append(". ").append(row.getValue());Map<String,String> fields=observed.get(row.getKey());
         if(fields!=null){out.append("\n  Observed at: ").append(new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z",Locale.ROOT).format(new Date(observedAt.get(row.getKey()))));for(String k:fieldKeys(fields))out.append("\n  ").append(k).append(": ").append(fields.get(k));}else out.append(failed.contains(row.getKey())?" — retry opening":" — not captured");out.append("\n\n");
