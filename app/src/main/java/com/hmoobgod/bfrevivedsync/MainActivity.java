@@ -24,6 +24,9 @@ public final class MainActivity extends Activity {
     private long domNav,domGeneration,domCategoryEpoch;
     private String domUrl;
     private AlertDialog domDialog;
+    private LinearLayout[] domToolBars;
+    private Button domCancelButton;
+    private boolean domLayoutPending,domScanLayout;
     private TextView status;
     private boolean clearing;
     private long navigation;
@@ -107,6 +110,9 @@ public final class MainActivity extends Activity {
         add(syncBar,"Sync All",this::syncAllCaptured);
         add(syncBar,"Capture category",this::captureCategory);
         add(syncBar,"Saved categories",this::categoryMenu);
+        domToolBars=new LinearLayout[]{bar,tools,captureBar,syncBar};
+        domCancelButton=new Button(this);domCancelButton.setText("Cancel scan");domCancelButton.setVisibility(android.view.View.GONE);
+        domCancelButton.setOnClickListener(v->cancelDomFlow());root.addView(domCancelButton);
         web = new WebView(this);
         domHost=new R50DomUnitHost(this,web,new R50DomUnitHost.Listener(){
             public void progress(int saved,int expected){if(domCurrent())status.setText("Saving Units: "+saved+"/"+expected);}
@@ -1054,7 +1060,7 @@ public final class MainActivity extends Activity {
         return domFlow&&!destroyed&&foreground&&categoriesLoaded&&!checkingSheets&&!STORE_WORK.get()&&!categoryBusy&&!checkpointBusy&&domNav==navigation&&domGeneration==collectionGeneration&&domCategoryEpoch==categoryEpoch&&summonerPage()&&R50DomUnitHost.allowedUrl(web.getUrl())&&java.util.Objects.equals(domUrl,web.getUrl());
     }
     private void endDomFlow(){
-        if(!domFlow)return;domFlow=false;collectionGeneration++;passiveWindowTicket++;passiveCategoryTicket++;
+        if(!domFlow)return;domFlow=false;domLayoutPending=false;setDomScanLayout(false);collectionGeneration++;passiveWindowTicket++;passiveCategoryTicket++;
         AlertDialog old=domDialog;domDialog=null;if(old!=null&&old.isShowing())old.dismiss();
         unitPublishDialog=false;categorySignalSuspended=false;
     }
@@ -1076,14 +1082,29 @@ public final class MainActivity extends Activity {
             .setNeutralButton("Review saved",(d,w)->beginDomScan(true))
             .setPositiveButton("Scan Units",(d,w)->beginDomScan(false)).create();
         domDialog=dialog;
-        dialog.setOnDismissListener(d->{if(domDialog==dialog){domDialog=null;if(domFlow&&!domHost.active())endDomFlow();}});
+        dialog.setOnDismissListener(d->{if(domDialog==dialog){domDialog=null;if(domFlow&&!domHost.active()&&!domLayoutPending)endDomFlow();}});
         dialog.show();
     }
     private void beginDomScan(boolean historical){
         if(!domCurrent()){cancelDomFlow();return;}
         domHistorical=historical;
+        if(historical){startDomHost(true);return;}
+        // Native status text previously changed WebView height between windows.
+        // Reserve a stable one-line status and hide bulky controls before reset.
+        domLayoutPending=true;setDomScanLayout(true);status.setText("Preparing Units scan...");
+        web.postDelayed(()->{if(!domCurrent()||!domLayoutPending){if(domFlow)cancelDomFlow();return;}domLayoutPending=false;startDomHost(false);},500);
+    }
+    private void startDomHost(boolean historical){
         try{if(historical)domHost.reviewLatest(true);else domHost.start(true);}
         catch(RuntimeException e){endDomFlow();status.setText("Unable to start saved or live Units scan. Private observations retained.");}
+    }
+    private void setDomScanLayout(boolean scanning){
+        if(domScanLayout==scanning)return;domScanLayout=scanning;
+        for(LinearLayout b:domToolBars)b.setVisibility(scanning?android.view.View.GONE:android.view.View.VISIBLE);
+        domCancelButton.setVisibility(scanning?android.view.View.VISIBLE:android.view.View.GONE);
+        if(scanning){status.setSingleLine(true);status.setEllipsize(android.text.TextUtils.TruncateAt.END);}
+        else{status.setSingleLine(false);status.setMaxLines(Integer.MAX_VALUE);status.setEllipsize(null);}
+
     }
     private void reviewDomResult(R50DomUnitSweep.Saved result){
         if(!domCurrent()||!result.listComplete){cancelDomFlow();return;}

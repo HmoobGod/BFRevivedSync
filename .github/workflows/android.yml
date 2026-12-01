@@ -135,6 +135,10 @@ jobs:
           java -Xmx512m -cp "$out" com.hmoobgod.bfrevivedsync.R50DomUnitSweepTest
           node --test tests/r50_dom_host_test.cjs
           python3 tests/r50_activity_wiring_test.py
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R51MobileSweepTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.R51MobileSweepTest
+          node --test tests/r51_mobile_host_test.cjs
+          python3 tests/r51_activity_wiring_test.py
       - name: Use hosted runner Android SDK
         shell: bash
         run: |
@@ -157,7 +161,7 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r50-dom-units
+          name: bf-sync-r51-mobile-sweep
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
@@ -184,12 +188,12 @@ jobs:
 
       - name: Exact source backup
         run: |
-          git archive --format=zip --output="$RUNNER_TEMP/bf-sync-r50-source.zip" HEAD
-          git rev-parse HEAD > "$RUNNER_TEMP/bf-sync-r50-source-commit.txt"
+          git archive --format=zip --output="$RUNNER_TEMP/bf-sync-r51-source.zip" HEAD
+          git rev-parse HEAD > "$RUNNER_TEMP/bf-sync-r51-source-commit.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r50-source
+          name: bf-sync-r51-source
           path: |
-            ${{ runner.temp }}/bf-sync-r50-source.zip
-            ${{ runner.temp }}/bf-sync-r50-source-commit.txt
+            ${{ runner.temp }}/bf-sync-r51-source.zip
+            ${{ runner.temp }}/bf-sync-r51-source-commit.txt
           if-no-files-found: error

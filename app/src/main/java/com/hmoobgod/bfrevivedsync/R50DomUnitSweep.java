@@ -8,6 +8,11 @@ import java.security.MessageDigest;
  * All accepted windows are persisted and read back before the caller may scroll. */
 public final class R50DomUnitSweep {
     public static final int MAX_COPIES=5000, MAX_WINDOWS=1000;
+    /** Fixed codes are safe to display; no raw copy IDs, labels or exception messages. */
+    public static final class Rejection extends IOException {
+        public final String code;
+        Rejection(String code){super(code);this.code=code;}
+    }
     public interface Checkpoint { void saveAndVerify(byte[] bytes) throws IOException; }
     public static final class Copy {
         public final String id,label; public final long at;
@@ -37,21 +42,26 @@ public final class R50DomUnitSweep {
     private Frame last;private int windows;private boolean complete;
     public R50DomUnitSweep(String capture,Checkpoint disk){if(capture==null||!capture.matches("[0-9a-f-]{36}"))throw new IllegalArgumentException("capture");this.capture=capture;this.disk=Objects.requireNonNull(disk);}
     public synchronized Saved accept(Frame f,Frame confirmation)throws IOException{
-        if(complete||windows>=MAX_WINDOWS||f==null||!f.sameRender(confirmation))throw new IOException("unstable or closed sweep");
-        if(last==null&&f.top>2)throw new IOException("not at top");
+        if(complete)throw new Rejection("SWEEP_CLOSED");
+        if(windows>=MAX_WINDOWS)throw new Rejection("WINDOW_LIMIT");
+        if(f==null||!f.sameRender(confirmation))throw new Rejection("UNSTABLE_WINDOW");
+        if(last==null&&f.top>2)throw new Rejection("NOT_AT_TOP");
         if(last!=null){
-            if(f.total!=last.total||Math.abs(f.extent-last.extent)>2||Math.abs(f.viewport-last.viewport)>2||f.top<last.top||f.top-last.top>Math.floor(last.viewport*.75)+2)throw new IOException("count or geometry changed");
-            if(f.top<=last.top+0.1)throw new IOException("scroll stalled");
+            if(f.total!=last.total)throw new Rejection("COUNT_CHANGED");
+            // Virtualized row measurements can legitimately change extent. A settled,
+            // monotonic bounded move and actual shared copy evidence remain mandatory.
+            if(f.top<last.top||f.top-last.top>Math.floor(last.viewport*.75)+2)throw new Rejection("SCROLL_GEOMETRY_CHANGED");
+            if(f.top<=last.top+0.1)throw new Rejection("SCROLL_STALLED");
             Set<String> previous=new HashSet<>();for(Copy c:last.rows)previous.add(c.id);
-            if(f.rows.stream().noneMatch(c->previous.contains(c.id)))throw new IOException("window overlap missing");
+            if(f.rows.stream().noneMatch(c->previous.contains(c.id)))throw new Rejection("WINDOW_OVERLAP_MISSING");
         }
         Map<String,Copy> staged=new TreeMap<>(copies);
-        for(Copy c:confirmation.rows){Copy old=staged.get(c.id);if(old!=null&&!old.label.equals(c.label))throw new IOException("copy label changed");if(old==null)staged.put(c.id,c);}
-        if(staged.size()>f.total)throw new IOException("count exceeded");
+        for(Copy c:confirmation.rows){Copy old=staged.get(c.id);if(old!=null&&!old.label.equals(c.label))throw new Rejection("COPY_LABEL_CHANGED");if(old==null)staged.put(c.id,c);}
+        if(staged.size()>f.total)throw new Rejection("COUNT_EXCEEDED");
         boolean done=f.bottom&&staged.size()==f.total;
         Saved s=new Saved(capture,f.total,windows+1,done,staged.values());
         // Caller must not advance on storage failure. Previous in-memory state remains intact.
-        disk.saveAndVerify(encode(s));copies.clear();copies.putAll(staged);last=confirmation;windows++;complete=done;return s;
+        try{disk.saveAndVerify(encode(s));}catch(IOException|RuntimeException e){throw new Rejection("CHECKPOINT_WRITE_OR_READBACK_FAILED");}copies.clear();copies.putAll(staged);last=confirmation;windows++;complete=done;return s;
     }
     public synchronized int count(){return copies.size();}
     public static byte[] encode(Saved s)throws IOException{
