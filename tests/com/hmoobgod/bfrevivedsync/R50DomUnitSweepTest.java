@@ -1,0 +1,31 @@
+package com.hmoobgod.bfrevivedsync;
+import java.io.*;import java.util.*;import java.nio.charset.StandardCharsets;import java.nio.file.*;
+public final class R50DomUnitSweepTest {
+ static int n;static void ok(boolean b){if(!b)throw new AssertionError("check "+n);n++;}
+ interface Work{void run()throws Exception;}static void reject(Work r)throws Exception{try{r.run();throw new AssertionError("accepted invalid evidence");}catch(IOException|IllegalArgumentException e){n++;}}
+ static final String ID="12345678-1234-1234-1234-123456789abc";
+ static R50DomUnitSweep.Copy c(String id,String label){return new R50DomUnitSweep.Copy(id,"/my-summoner/units/"+id,label,1234);}
+ static R50DomUnitSweep.Frame f(int total,int top,int extent,R50DomUnitSweep.Copy... rows){return new R50DomUnitSweep.Frame(total,total,top,extent,100,top>=extent-2,Arrays.asList(rows));}
+ static class Disk implements R50DomUnitSweep.Checkpoint{byte[] bytes;int calls;boolean fail;public void saveAndVerify(byte[] b)throws IOException{calls++;if(fail)throw new IOException("disk");bytes=b.clone();}}
+ static class Sheets implements SheetsWriter.Transport{int writes;final List<List<String>> rows=new ArrayList<>();boolean uncertain;Sheets(){rows.add(SheetsSnapshot.HEADER);}public List<List<String>> readOwnedTab(){return new ArrayList<>(rows);}public void appendRaw(List<List<String>> r)throws IOException{writes++;rows.addAll(r);if(uncertain)throw new IOException("ambiguous");}}
+ static R50DomUnitSweep.Saved run(List<R50DomUnitSweep.Copy> rows,Disk disk)throws Exception{
+  R50DomUnitSweep s=new R50DomUnitSweep(ID,disk);R50DomUnitSweep.Saved saved=null;int top=0,extent=75*((rows.size()-1)/40); // adjusted to first window that contains end
+  extent=75*Math.max(0,(rows.size()-77+39)/40);
+  for(int i=0;;i+=40){List<R50DomUnitSweep.Copy> window=rows.subList(i,Math.min(i+77,rows.size()));R50DomUnitSweep.Frame f=new R50DomUnitSweep.Frame(rows.size(),rows.size(),top,extent,100,top==extent,window);saved=s.accept(f,f);if(top==extent)break;top+=75;}
+  ok(saved!=null&&saved.listComplete);ok(saved.copies.size()==rows.size());ok(disk.calls==saved.windows);ok(R50DomUnitSweep.decode(disk.bytes).copies.size()==rows.size());return saved;
+ }
+ public static void main(String[] args)throws Exception{
+  Disk disk=new Disk();R50DomUnitSweep s=new R50DomUnitSweep(ID,disk);R50DomUnitSweep.Copy a=c("1","Twin, Omni fire, level 1"),b=c("2","Twin, Omni fire, level 1"),d=c("3","Unknown unit, 0★ , level 150, locked");
+  R50DomUnitSweep.Frame first=f(3,0,75,a,b),second=f(3,75,75,b,d);reject(()->s.accept(first,second));ok(disk.calls==0);R50DomUnitSweep.Saved partial=s.accept(first,first);ok(!partial.listComplete&&s.count()==2);reject(()->ProvisionalUnitSnapshot.createDomList(partial));
+  disk.fail=true;reject(()->s.accept(second,second));ok(s.count()==2&&R50DomUnitSweep.decode(disk.bytes).copies.size()==2);disk.fail=false;
+  reject(()->s.accept(f(4,75,75,b,d),f(4,75,75,b,d)));reject(()->s.accept(f(3,75,75,d),f(3,75,75,d)));reject(()->s.accept(f(3,75,75,c("2","changed"),d),f(3,75,75,c("2","changed"),d)));reject(()->s.accept(first,first));
+  R50DomUnitSweep.Saved complete=s.accept(second,second);ok(complete.listComplete&&complete.copies.size()==3);ok(complete.copies.get(0).label.equals(complete.copies.get(1).label));reject(()->s.accept(second,second));byte[] corrupt=disk.bytes.clone();corrupt[15]^=1;reject(()->R50DomUnitSweep.decode(corrupt));
+  reject(()->new R50DomUnitSweep.Copy("2","/my-summoner/units/3","label",1));reject(()->new R50DomUnitSweep.Copy("2","/my-summoner/units/2","password",1));reject(()->f(3,0,75,a,a));reject(()->new R50DomUnitSweep.Frame(3,2,0,75,100,false,Arrays.asList(a,b)));
+  ProvisionalUnitSnapshot snapshot=ProvisionalUnitSnapshot.createDomList(complete);ok(snapshot.rows().size()==10);ok(snapshot.rows().stream().allMatch(r->r.get(4).equals("PROVISIONAL_PARTIAL")));ok(snapshot.rows().stream().anyMatch(r->r.get(5).equals("dom-copy-3")&&r.get(8).equals(d.label)));ok(snapshot.id().equals(ProvisionalUnitSnapshot.createDomList(R50DomUnitSweep.decode(disk.bytes)).id()));
+  Sheets sheets=new Sheets();sheets.uncertain=true;SheetsWriter writer=new SheetsWriter(sheets);ok(writer.publishProvisional(snapshot)==SheetsWriter.Outcome.WRITTEN);ok(writer.publishProvisional(snapshot)==SheetsWriter.Outcome.ALREADY_PRESENT&&sheets.writes==1);
+  List<R50DomUnitSweep.Copy> large=new ArrayList<>();for(int i=1;i<=2863;i++)large.add(c(""+i,"Fixture, Omni fire, level 1"));R50DomUnitSweep.Saved all=run(large,new Disk());ProvisionalUnitSnapshot export=ProvisionalUnitSnapshot.createDomList(all);List<List<List<String>>> parts=ProvisionalUnitChunks.partition(export);ok(parts.size()>1);ok(parts.stream().allMatch(p->ProvisionalUnitChunks.bytes(p)<=ProvisionalUnitChunks.LIMIT));Sheets transport=new Sheets();SheetsWriter w=new SheetsWriter(transport);ok(w.publishProvisional(export)==SheetsWriter.Outcome.WRITTEN);int writes=transport.writes;ok(w.publishProvisional(export)==SheetsWriter.Outcome.ALREADY_PRESENT&&transport.writes==writes);ok(transport.rows.stream().filter(r->r.get(7).equals("rendered_copy_id")).count()==2863);
+  // Optional private real-export test: the file is generated from the recovered JSON outside the patch.
+  if(args.length==1){List<R50DomUnitSweep.Copy> real=new ArrayList<>();for(String line:Files.readAllLines(Paths.get(args[0]),StandardCharsets.UTF_8)){String[] v=line.split("\t",-1);real.add(new R50DomUnitSweep.Copy(v[0],"/my-summoner/units/"+v[0],new String(Base64.getDecoder().decode(v[1]),StandardCharsets.UTF_8),Long.parseLong(v[2])));}ok(real.size()==2863);ok(new HashSet<>(Arrays.asList(real.stream().map(r->r.id).toArray(String[]::new))).size()==2863);R50DomUnitSweep.Saved recovered=run(real,new Disk());ProvisionalUnitSnapshot output=ProvisionalUnitSnapshot.createDomList(recovered);Sheets remote=new Sheets();SheetsWriter rw=new SheetsWriter(remote);ok(rw.publishProvisional(output)==SheetsWriter.Outcome.WRITTEN);ok(remote.rows.stream().filter(r->r.get(7).equals("rendered_copy_id")).count()==2863);ok(rw.publishProvisional(output)==SheetsWriter.Outcome.ALREADY_PRESENT);}
+  System.out.println(n+"/"+n+" R50 DOM copy ledger + existing Sheets writer assertions PASS"+(args.length==1?" (includes private real-export replay)":""));
+ }
+}

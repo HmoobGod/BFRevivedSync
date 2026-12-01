@@ -51,6 +51,26 @@ public final class ProvisionalUnitSnapshot {
         }
         return new ProvisionalUnitSnapshot(rows,details,labels,listOnly);
     }
+    /** DOM copy links are account-scoped observations, not verified server IDs. Keep
+     * legacy provisional status and the existing bounded append/readback path. */
+    public static ProvisionalUnitSnapshot createDomList(R50DomUnitSweep.Saved saved)throws IOException {
+        Objects.requireNonNull(saved);
+        // Round-trip checks checkpoint shape before publication; never publish from an incomplete scan.
+        R50DomUnitSweep.Saved checked=R50DomUnitSweep.decode(R50DomUnitSweep.encode(saved));
+        if(!checked.listComplete)throw new IOException("incomplete DOM list: retain privately");
+        String id="provisional-"+hex(EvidenceStore.hash(R50DomUnitSweep.encode(checked)));
+        long latest=0;for(R50DomUnitSweep.Copy c:checked.copies)latest=Math.max(latest,c.at);
+        String snapshotAt=Long.toString(latest),source="MY_SUMMONER_DOM_COPY_LINK";
+        List<List<String>> rows=new ArrayList<>();
+        rows.add(Collections.unmodifiableList(Arrays.asList(id,SCOPE,"UNITS",snapshotAt,COVERAGE,"","","rendered_count_evidence",Integer.toString(checked.expected),snapshotAt,source,"PROVISIONAL_SNAPSHOT")));
+        for(R50DomUnitSweep.Copy c:checked.copies){
+            String rec="dom-copy-"+c.id,at=Long.toString(c.at);
+            rows.add(Collections.unmodifiableList(Arrays.asList(id,SCOPE,"UNITS",snapshotAt,COVERAGE,rec,at,"","","",source,"PROVISIONAL_RECORD")));
+            rows.add(Collections.unmodifiableList(Arrays.asList(id,SCOPE,"UNITS",snapshotAt,COVERAGE,rec,at,"rendered_copy_id",c.id,at,source,"PROVISIONAL_FIELD")));
+            rows.add(Collections.unmodifiableList(Arrays.asList(id,SCOPE,"UNITS",snapshotAt,COVERAGE,rec,at,"rendered_entry_label",c.label,at,source,"PROVISIONAL_LIST_LABEL")));
+        }
+        return new ProvisionalUnitSnapshot(rows,0,checked.copies.size(),checked.copies.size());
+    }
     public List<List<String>> rows(){return rows;}
     public String id(){return rows.get(0).get(0);}
     private static String label(String s){return s!=null&&!s.trim().isEmpty()&&s.length()<=512&&!UNSAFE.matcher(s).find()?s:"";}

@@ -119,6 +119,13 @@ jobs:
           java -cp "$out" com.hmoobgod.bfrevivedsync.CompanionReferenceTest
           javac --release 8 -cp "$out" -d "$out" app/src/main/java/com/hmoobgod/bfrevivedsync/CompanionCache.java tests/com/hmoobgod/bfrevivedsync/CompanionCacheTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.CompanionCacheTest
+      - name: R50 rendered copy ledger and WebView integration gates
+        run: |
+          out=$(mktemp -d)
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -d "$out" tests/com/hmoobgod/bfrevivedsync/R50DomUnitSweepTest.java
+          java -Xmx512m -cp "$out" com.hmoobgod.bfrevivedsync.R50DomUnitSweepTest
+          node --test tests/r50_dom_host_test.cjs
+          python3 tests/r50_activity_wiring_test.py
       - name: Use hosted SDK
         shell: bash
         run: |
