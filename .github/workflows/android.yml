@@ -75,6 +75,8 @@ jobs:
           java -cp "$out" com.hmoobgod.bfrevivedsync.ProvisionalSyncTest
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/RenderedListSyncTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.RenderedListSyncTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/AutomaticCategoryCaptureTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.AutomaticCategoryCaptureTest
           node tests/unit_list_evidence_test.js
           node tests/unit_window_signal_test.js
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/ExpandedUnitTest.java
@@ -133,7 +135,7 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r40-rendered-list
+          name: bf-sync-r41-auto-category
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 

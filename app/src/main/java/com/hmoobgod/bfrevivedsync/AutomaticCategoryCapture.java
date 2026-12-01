@@ -1,0 +1,31 @@
+package com.hmoobgod.bfrevivedsync;
+
+import java.io.IOException;
+import java.util.*;
+
+/** The automatic path may use only the already-established explicit selection grammar.
+ * No click, navigation, quantity inference, account or completeness claim. */
+final class AutomaticCategoryCapture {
+    static String selectedCategory(List<String> categories,List<String> tabs,int hint,int selectedCount){
+        if(categories==null||tabs==null||categories.isEmpty()||categories.size()>3||tabs.size()<2||tabs.size()>32||selectedCount!=1||hint<0||hint>=tabs.size()||new HashSet<>(categories).size()!=categories.size()||new HashSet<>(tabs).size()!=tabs.size())return null;
+        if(!Arrays.asList("ITEMS","SPHERES","SQUADS").containsAll(categories))return null;
+        String label=tabs.get(hint);
+        if(label==null)return null;
+        String category=label.matches("Spheres [0-9]{1,6}")?"SPHERES":label.matches("(Usable|Materials|Evolution) [0-9]{1,6}")?"ITEMS":null;
+        return category!=null&&categories.contains(category)?category:null;
+    }
+    /** Identical rendered observations preserve their previous IDs and timestamps.
+     * A changed view remains a separate provisional draft where the existing archive permits it. */
+    static Map<String,ProvisionalCategorySnapshot> stage(ProvisionalCategorySnapshot candidate,Map<String,ProvisionalCategorySnapshot> prior)throws IOException{
+        Objects.requireNonNull(candidate);Objects.requireNonNull(prior);
+        Map<String,ProvisionalCategorySnapshot> staged=new LinkedHashMap<>(prior);
+        ProvisionalCategorySnapshot prepared=CategoryDraftArchive.prepareDraft(candidate,staged.values());
+        if(prepared!=null&&!prepared.sameObservation(staged.get(prepared.draftKey()))){
+            if(staged.containsKey(prepared.draftKey()))throw new IOException("changed unkeyed draft; preserve previous observation");
+            staged.put(prepared.draftKey(),prepared);
+        }
+        // Validate bounds before returning a staged state; original map remains untouched.
+        CategoryDraftArchive.encode(staged.values());
+        return Collections.unmodifiableMap(staged);
+    }
+}

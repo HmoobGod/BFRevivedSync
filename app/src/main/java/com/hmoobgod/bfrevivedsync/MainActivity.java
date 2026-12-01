@@ -42,7 +42,11 @@ public final class MainActivity extends Activity {
     private ProvisionalUnitSnapshot pendingProvisional;
     private final java.util.Map<String,ProvisionalCategorySnapshot> categoryDrafts=new java.util.LinkedHashMap<>();
     private java.util.List<ProvisionalCategorySnapshot> pendingCategories;
-    private boolean categoriesLoaded,categoryBusy;
+    private boolean categoriesLoaded,categoryBusy,automaticCategories;
+    private long passiveCategoryTicket;
+    private enum CaptureMode { MANUAL, SYNC, PASSIVE }
+    private ProvisionalUnitSnapshot lastDurableUnits;
+    private long unitWriteEpoch;
     private long categoryEpoch;
     private static final java.util.concurrent.atomic.AtomicBoolean STORE_WORK=new java.util.concurrent.atomic.AtomicBoolean();
     private static final int AUTH_REQUEST=604, COMPANION_REQUEST=605;
@@ -119,14 +123,14 @@ public final class MainActivity extends Activity {
                     loaded=true;
                     CookieManager.getInstance().flush();
                     status.setText("Revived page loaded. Confirm login visually; account status unverified.");
-                    if(url.equals(web.getUrl())){scheduleCollectionCapture();schedulePassiveUnitWindow();updateUnitWindowSignals();}
+                    if(url.equals(web.getUrl())){scheduleCollectionCapture();schedulePassiveUnitWindow();updateUnitWindowSignals();schedulePassiveCategoryCapture();}
                 }
             }
             @Override public void doUpdateVisitedHistory(WebView view,String url,boolean reload){
                 if(url.equals(web.getUrl())&&collectionPath(url)==null)detachCategories();
-                if(collection!=null&&url.equals(web.getUrl())){
-                    checkCollectionRoute(url);
-                    if(loaded){scheduleCollectionCapture();schedulePassiveUnitWindow();updateUnitWindowSignals();}
+                if(url.equals(web.getUrl())){
+                    if(collection!=null)checkCollectionRoute(url);
+                    if(loaded){scheduleCollectionCapture();schedulePassiveUnitWindow();updateUnitWindowSignals();schedulePassiveCategoryCapture();}
                 }
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
@@ -189,7 +193,7 @@ public final class MainActivity extends Activity {
         return trusted(u)&&u.getEncodedQuery()==null&&u.getEncodedFragment()==null&&GuidedUnitCollection.validListPath(p)?p:null;
     }
     private void discardCollection(){
-        stopUnitWindowSignals(true);lastSavedUnitHash=null;savedCount=0;savedListCount=0;
+        stopUnitWindowSignals(true);lastSavedUnitHash=null;savedCount=0;savedListCount=0;lastDurableUnits=null;unitWriteEpoch++;
         collectionGeneration++;
         if(collection!=null)collection.cancel();
         collection=null;
@@ -343,7 +347,7 @@ public final class MainActivity extends Activity {
     }
     /** Explicit current-page capture; never navigates, guesses fields or establishes identity. */
     private void detachCategories(){
-        categoryEpoch++; categoriesLoaded=false; categoryDrafts.clear();
+        categoryEpoch++; passiveCategoryTicket++; categoriesLoaded=false; automaticCategories=false; categoryDrafts.clear(); lastDurableUnits=null;unitWriteEpoch++;
     }
     private void companionMenu(){
         if(destroyed||companionBusy||checkingSheets||STORE_WORK.get())return;
@@ -430,7 +434,7 @@ public final class MainActivity extends Activity {
         if(categoryBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         final long ticket=navigation;final String url=web.getUrl();
         new AlertDialog.Builder(this).setTitle("Resume or initialize categories?")
-            .setMessage("Confirm this is the same intended Revived account as any saved drafts. Saved observations keep their original timestamps and are not verified account inventory. Delete saved drafts to switch accounts.")
+            .setMessage("Confirm this is the same intended Revived account as any saved drafts. Saved observations keep their original timestamps and are not verified account inventory. During this foreground session, supported unambiguous inventory views you open normally are saved automatically. Nothing is uploaded until you approve Sync All. Delete saved drafts before switching accounts.")
             .setNegativeButton("Cancel",null).setPositiveButton("Confirm",(d,w)->{
                 if(destroyed||checkingSheets||categoryBusy||ticket!=navigation||!summonerPage()||!url.equals(web.getUrl()))return;
                 categoryBusy=true;final long epoch=++categoryEpoch;final ProvisionalCheckpointFile disk=new ProvisionalCheckpointFile(getApplicationContext(),true);
@@ -438,23 +442,33 @@ public final class MainActivity extends Activity {
                     java.util.Map<String,ProvisionalCategorySnapshot> loadedDrafts=null;
                     try{byte[] b=disk.read();loadedDrafts=b==null?java.util.Collections.emptyMap():CategoryDraftArchive.decode(b);}catch(java.io.IOException|RuntimeException ignored){}
                     final java.util.Map<String,ProvisionalCategorySnapshot> result=loadedDrafts;
-                    runOnUiThread(()->{if(destroyed)return;categoryBusy=false;if(epoch!=categoryEpoch||ticket!=navigation||!summonerPage()||!url.equals(web.getUrl()))return;
+                    runOnUiThread(()->{if(destroyed)return;categoryBusy=false;if(epoch!=categoryEpoch||ticket!=navigation||!foreground||!summonerPage()||!url.equals(web.getUrl()))return;
                         if(result==null){status.setText("Saved drafts unreadable; nothing overwritten. Delete explicitly to start over.");return;}
-                        categoryDrafts.clear();categoryDrafts.putAll(result);categoriesLoaded=true;status.setText("Private category drafts restored: "+categoryDrafts.keySet());
+                        categoryDrafts.clear();categoryDrafts.putAll(result);categoriesLoaded=true;automaticCategories=true;status.setText("Private category drafts restored: "+categoryDrafts.keySet());
                         if(captureAfter)captureCategory();else if(syncAfter)syncAllCaptured();
                     });
                 });
             }).show();
     }
-    private void keepCategory(ProvisionalCategorySnapshot snapshot,long ticket,String url){
-        if(!categoriesLoaded||categoryBusy||checkingSheets||STORE_WORK.get())return;
-        java.util.Map<String,ProvisionalCategorySnapshot> staged=new java.util.LinkedHashMap<>(categoryDrafts);
-        final ProvisionalCategorySnapshot prepared;
-        try{prepared=CategoryDraftArchive.prepareDraft(snapshot,staged.values());}
-        catch(java.io.IOException|RuntimeException e){status.setText("View could not be saved. Previous drafts retained.");return;}
-        if(prepared==null||prepared.sameObservation(staged.get(prepared.draftKey()))){status.setText("Identical tab observation already saved. Original timestamp retained.");return;}
-        staged.put(prepared.draftKey(),prepared);
-        final byte[] data;try{data=CategoryDraftArchive.encode(staged.values());}catch(java.io.IOException|RuntimeException e){status.setText("Category draft exceeds storage limit. Previous drafts retained.");return;}
+    /** Stage through the existing archive. Automatic capture never replaces a changed
+     * unkeyed draft, and no upload starts before successful private write/readback. */
+    private void keepCategory(ProvisionalCategorySnapshot snapshot,long ticket,long gen,String url,CaptureMode mode){
+        if(!validCategoryView(ticket,gen,url))return;
+        final java.util.Map<String,ProvisionalCategorySnapshot> staged;
+        try{
+            if(mode!=CaptureMode.MANUAL)staged=AutomaticCategoryCapture.stage(snapshot,categoryDrafts);
+            else{
+                staged=new java.util.LinkedHashMap<>(categoryDrafts);
+                ProvisionalCategorySnapshot prepared=CategoryDraftArchive.prepareDraft(snapshot,staged.values());
+                if(prepared!=null&&!prepared.sameObservation(staged.get(prepared.draftKey())))staged.put(prepared.draftKey(),prepared);
+            }
+        }catch(java.io.IOException|RuntimeException e){categoryCaptureFailure(mode,"Changed or oversized view could not be saved automatically. Previous drafts retained; nothing sent.");return;}
+        if(staged.equals(categoryDrafts)){
+            if(mode==CaptureMode.SYNC)confirmCapturedBatch(lastDurableUnits,ticket,gen,url);
+            else if(mode==CaptureMode.MANUAL)status.setText("Identical tab observation already saved. Original timestamp retained.");
+            return;
+        }
+        final byte[] data;try{data=CategoryDraftArchive.encode(staged.values());}catch(java.io.IOException|RuntimeException e){categoryCaptureFailure(mode,"Category draft exceeds storage limit. Previous drafts retained.");return;}
         categoryBusy=true;final long epoch=categoryEpoch;final ProvisionalCheckpointFile disk=new ProvisionalCheckpointFile(getApplicationContext(),true);
         CHECKPOINT_IO.execute(()->{
             boolean ok=false;try{disk.write(data);ok=true;}catch(java.io.IOException|RuntimeException ignored){}
@@ -462,9 +476,24 @@ public final class MainActivity extends Activity {
             runOnUiThread(()->{if(destroyed)return;categoryBusy=false;if(epoch!=categoryEpoch)return;
                 if(!saved){detachCategories();status.setText("Category draft write could not be confirmed. Resume saved drafts before continuing.");return;}
                 if(ticket!=navigation||!summonerPage()||!url.equals(web.getUrl())){detachCategories();return;}
-                categoryDrafts.clear();categoryDrafts.putAll(staged);status.setText("Privately saved category drafts: "+categoryDrafts.size()+". Distinct views kept separately. No upload yet.");
+                categoryDrafts.clear();categoryDrafts.putAll(staged);
+                status.setText("Privately saved category drafts: "+categoryDrafts.size()+". Distinct views kept separately. No upload yet.");
+                if(mode==CaptureMode.SYNC&&validCategoryView(ticket,gen,url))confirmCapturedBatch(lastDurableUnits,ticket,gen,url);
             });
         });
+    }
+    private void categoryCaptureFailure(CaptureMode mode,String message){
+        if(mode!=CaptureMode.PASSIVE)status.setText(message);
+    }
+    private void schedulePassiveCategoryCapture(){
+        if(!automaticCategories||!categoriesLoaded||!foreground||destroyed||categoryBusy||unitPublishDialog||checkingSheets||STORE_WORK.get()||checkpointBusy||!summonerPage())return;
+        String path=collectionPath(web.getUrl());
+        if(path==null||collection!=null&&(collection.isList(path)||collection.isKnown(path)))return;
+        final long passive=++passiveCategoryTicket,ticket=navigation,gen=collectionGeneration,epoch=categoryEpoch;final String url=web.getUrl();
+        web.postDelayed(()->{
+            if(passive!=passiveCategoryTicket||epoch!=categoryEpoch||!automaticCategories||unitPublishDialog||checkpointBusy||!validCategoryView(ticket,gen,url))return;
+            captureCategory(CaptureMode.PASSIVE);
+        },1100);
     }
     private void deleteCategoryDrafts(){
         detachCategories();categoryBusy=true;final ProvisionalCheckpointFile disk=new ProvisionalCheckpointFile(getApplicationContext(),true);
@@ -545,15 +574,18 @@ public final class MainActivity extends Activity {
             }catch(java.io.IOException|org.json.JSONException|RuntimeException e){status.setText("No supported public catalog list. Existing references retained.");}
         });
     }
-    private void captureCategory(){
-        String section=publicCatalogSection();if(section!=null){importPublicCatalog(section);return;}
-        if(categoryBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
-        if(!categoriesLoaded){resumeCategories(true);return;}
+    private void captureCategory(){captureCategory(CaptureMode.MANUAL);}
+    private void captureCategory(CaptureMode mode){
+        String section=publicCatalogSection();if(section!=null){if(mode==CaptureMode.MANUAL)importPublicCatalog(section);return;}
+        if(!foreground||categoryBusy||unitPublishDialog||checkpointBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
+        if(!categoriesLoaded){if(mode==CaptureMode.MANUAL)resumeCategories(true);return;}
+        passiveCategoryTicket++;
         final long ticket=navigation,gen=++collectionGeneration;final String url=web.getUrl();
-        final String script;try{script=collectionScript("item_detail_capture.js");}catch(java.io.IOException e){status.setText("Item detail capture unavailable.");return;}
+        final String script;try{script=collectionScript("item_detail_capture.js");}catch(java.io.IOException e){categoryCaptureFailure(mode,"Item detail capture unavailable.");return;}
         web.evaluateJavascript(script,raw->{
             if(!validCategoryView(ticket,gen,url))return;
-            if("null".equals(raw)){captureCategoryGrid(ticket,gen,url);return;}
+            if("null".equals(raw)){captureCategoryGrid(ticket,gen,url,mode);return;}
+            if(mode==CaptureMode.PASSIVE)return;
             try{
                 if(raw==null||raw.length()>32768)throw new org.json.JSONException("detail size");
                 org.json.JSONObject o=new org.json.JSONObject(raw);
@@ -580,17 +612,18 @@ public final class MainActivity extends Activity {
                         if(!validCategoryView(ticket,gen,url))return;
                         try{
                             ProvisionalCategorySnapshot snap=categorySnapshot(choices[i],tab,false,new org.json.JSONArray().put(row),1);
-                            reviewCategory(snap,ticket,gen,url,script,raw,true);
+                            reviewCategory(snap,ticket,gen,url,script,raw,true,mode);
                         }catch(java.io.IOException|org.json.JSONException|RuntimeException e){status.setText("Item detail could not be validated. Nothing saved.");}
                     };
                 if(choices.length==1)reviewDetail.accept(0);
+                else if(mode!=CaptureMode.MANUAL){categoryCaptureFailure(mode,"Item detail category is ambiguous; no automatic upload. Previous drafts retained.");return;}
                 else new AlertDialog.Builder(this).setTitle("Confirm currently open item detail").setItems(choices,(d,i)->reviewDetail.accept(i)).setNegativeButton("Cancel",null).show();
             }catch(org.json.JSONException|RuntimeException e){status.setText("Item detail could not be validated. Nothing saved.");}
         });
     }
-    private void captureCategoryGrid(long ticket,long gen,String url){
+    private void captureCategoryGrid(long ticket,long gen,String url,CaptureMode mode){
         if(!validCategoryView(ticket,gen,url))return;
-        final String script;try{script=collectionScript("category_capture.js");}catch(java.io.IOException e){status.setText("Category capture unavailable.");return;}
+        final String script;try{script=collectionScript("category_capture.js");}catch(java.io.IOException e){categoryCaptureFailure(mode,"Category capture unavailable.");return;}
         web.evaluateJavascript(script,raw->{
             if(!validCategoryView(ticket,gen,url))return;
             try{
@@ -601,10 +634,10 @@ public final class MainActivity extends Activity {
                 // Tabbed lists must pass tile-aware inspection even if legacy text parsing succeeds.
                 boolean listOnly=v==2;
                 for(int i=0;i<observed.length();i++)if(!observed.getJSONObject(i).has("rendered_entry_label"))listOnly=false;
-                if(listOnly){captureCategoryFallback(ticket,gen,url);return;}
+                if(listOnly){captureCategoryFallback(ticket,gen,url,mode);return;}
                 ProvisionalCategorySnapshot snap=categorySnapshot(o.getString("category"),tab,empty,observed);
-                reviewCategory(snap,ticket,gen,url,script,raw,false);
-            }catch(org.json.JSONException|java.io.IOException|RuntimeException e){captureCategoryFallback(ticket,gen,url);}
+                reviewCategory(snap,ticket,gen,url,script,raw,false,mode);
+            }catch(org.json.JSONException|java.io.IOException|RuntimeException e){captureCategoryFallback(ticket,gen,url,mode);}
         });
     }
     private ProvisionalCategorySnapshot categorySnapshot(String cat,String tab,boolean empty,org.json.JSONArray rows)throws java.io.IOException,org.json.JSONException{
@@ -621,9 +654,9 @@ public final class MainActivity extends Activity {
         }
         return ProvisionalCategorySnapshot.createObservedTab(cat,tab,empty,System.currentTimeMillis(),data,visibleRows,visibleRows>=0&&PublicItemCatalog.item(cat));
     }
-    private void captureCategoryFallback(long ticket,long gen,String url){
+    private void captureCategoryFallback(long ticket,long gen,String url,CaptureMode mode){
         if(!validCategoryView(ticket,gen,url))return;
-        final String script;try{script=collectionScript("category_tiles.js");}catch(java.io.IOException e){status.setText("Category fallback asset unavailable.");return;}
+        final String script;try{script=collectionScript("category_tiles.js");}catch(java.io.IOException e){categoryCaptureFailure(mode,"Category fallback asset unavailable.");return;}
         web.evaluateJavascript(script,raw->{
             if(!validCategoryView(ticket,gen,url))return;
             try{
@@ -631,7 +664,7 @@ public final class MainActivity extends Activity {
                 org.json.JSONObject o=new org.json.JSONObject(raw);
                 if(o.getInt("version")!=2)throw new org.json.JSONException("version");
                 String summary=categoryDiagnostic(o);
-                if(!"candidate".equals(o.getString("kind"))){showCategoryFailure(summary);return;}
+                if(!"candidate".equals(o.getString("kind"))){if(mode==CaptureMode.MANUAL)showCategoryFailure(summary);else categoryCaptureFailure(mode,"Current category not recognized; previous drafts retained. Nothing sent.");return;}
                 org.json.JSONArray cats=o.getJSONArray("categories"),tabs=o.getJSONArray("tabLabels"),rows=o.getJSONArray("rows");
                 if(cats.length()<1||cats.length()>3||tabs.length()<2||tabs.length()>32)throw new org.json.JSONException("choices");
                 boolean empty=o.getBoolean("noVisibleRows");
@@ -653,12 +686,11 @@ public final class MainActivity extends Activity {
                 final int visibleRows=o.getInt("listItems"), unresolved=o.getInt("unreadable");
                 if(visibleRows<0||visibleRows>2500||unresolved<0||rows.length()+unresolved!=visibleRows||empty!=(visibleRows==0)||empty!=(rows.length()==0))throw new org.json.JSONException("coverage");
                 final int hint=o.optInt("hint",-1);
-                if(hint>=0&&hint<tabChoices.length&&o.getInt("ariaSelected")==1){
-                    String label=tabChoices[hint];String direct=label.matches("Spheres [0-9]{1,6}")?"SPHERES":label.matches("(Usable|Materials|Evolution) [0-9]{1,6}")?"ITEMS":null;
-                    if(direct!=null&&java.util.Arrays.asList(catChoices).contains(direct)){
-                        reviewCategory(categorySnapshot(direct,label,empty,rows,visibleRows),ticket,gen,url,script,raw,false);return;
-                    }
+                String direct=AutomaticCategoryCapture.selectedCategory(java.util.Arrays.asList(catChoices),java.util.Arrays.asList(tabChoices),hint,o.getInt("ariaSelected"));
+                if(direct!=null){
+                    reviewCategory(categorySnapshot(direct,tabChoices[hint],empty,rows,visibleRows),ticket,gen,url,script,raw,false,mode);return;
                 }
+                if(mode!=CaptureMode.MANUAL){categoryCaptureFailure(mode,"Category or selected tab is ambiguous. Nothing automatically uploaded; previous drafts retained.");return;}
                 java.util.function.Consumer<String> chooseTab=cat->{
                     if(!validCategoryView(ticket,gen,url))return;
                     String[] display=tabChoices.clone();
@@ -666,14 +698,14 @@ public final class MainActivity extends Activity {
                     new AlertDialog.Builder(this).setTitle("Confirm the tab currently visible")
                         .setItems(display,(dialog,index)->{
                             if(!validCategoryView(ticket,gen,url))return;
-                            try{reviewCategory(categorySnapshot(cat,tabChoices[index],empty,rows,visibleRows),ticket,gen,url,script,raw,true);}
+                            try{reviewCategory(categorySnapshot(cat,tabChoices[index],empty,rows,visibleRows),ticket,gen,url,script,raw,true,mode);}
                             catch(java.io.IOException|org.json.JSONException|RuntimeException e){showCategoryFailure(summary+"\nNative row validation failed.");}
                         }).setNegativeButton("Cancel",null).show();
                 };
                 if(catChoices.length==1)chooseTab.accept(catChoices[0]);
                 else new AlertDialog.Builder(this).setTitle("Which inventory is currently visible?")
                     .setItems(catChoices,(dialog,index)->chooseTab.accept(catChoices[index])).setNegativeButton("Cancel",null).show();
-            }catch(org.json.JSONException|java.io.IOException|RuntimeException e){showCategoryFailure("Category fallback result could not be validated. Nothing captured.");}
+            }catch(org.json.JSONException|java.io.IOException|RuntimeException e){if(mode==CaptureMode.MANUAL)showCategoryFailure("Category fallback result could not be validated. Nothing captured.");else categoryCaptureFailure(mode,"Current category could not be validated; nothing sent.");}
         });
     }
     private String categoryDiagnostic(org.json.JSONObject o)throws org.json.JSONException{
@@ -693,8 +725,15 @@ public final class MainActivity extends Activity {
                 if(cm!=null)cm.setPrimaryClip(android.content.ClipData.newPlainText("Category structure",summary));
             }).setPositiveButton("Close",null).show();
     }
-    private void reviewCategory(ProvisionalCategorySnapshot snap,long ticket,long gen,String url,String script,String original,boolean ownerSelected){
+    private void reviewCategory(ProvisionalCategorySnapshot snap,long ticket,long gen,String url,String script,String original,boolean ownerSelected,CaptureMode mode){
         if(!validCategoryView(ticket,gen,url))return;
+        if(mode!=CaptureMode.MANUAL){
+            web.evaluateJavascript(script,again->{
+                if(!validCategoryView(ticket,gen,url))return;
+                if(!original.equals(again)){categoryCaptureFailure(mode,"Visible category changed before save; prior drafts retained. Retry Sync All.");return;}
+                keepCategory(snap,ticket,gen,url,mode);
+            });return;
+        }
         StringBuilder preview=new StringBuilder("Provisional "+snap.draftKey()+" observations: "+snap.records+"\nNot verified inventory totals or account identity.\n"+(snap.visibleRows>=0?"Readable observations: "+snap.records+" / "+snap.visibleRows+" visible entries. Unresolved: "+(snap.visibleRows-snap.records)+". Numeric text is not a verified quantity. Accessibility labels are provisional.\n":"")+(ownerSelected?"Category and tab selected by you; confirm the currently displayed list matches.\n":"")+(snap.noVisibleRows?"No visible rows in selected tab; earlier observations are retained.\n":""));
         if(PublicItemCatalog.item(snap.category)&&snap.visibleRows>=0){
             preview.append("Named or catalog-linked candidates: ").append(snap.identifiedRows).append(" / ").append(snap.records)
@@ -712,7 +751,7 @@ public final class MainActivity extends Activity {
             web.evaluateJavascript(script,again->{
                 if(!validCategoryView(ticket,gen,url))return;
                 if(!original.equals(again)){status.setText("Visible category changed during review. Capture again; previous drafts retained.");return;}
-                keepCategory(snap,ticket,url);
+                keepCategory(snap,ticket,gen,url,mode);
             });
         }).show();
     }
@@ -745,16 +784,14 @@ public final class MainActivity extends Activity {
             }).show();
     }
     private void syncAllCaptured(){
-        if(categoryBusy||checkingSheets||STORE_WORK.get()||checkpointBusy||!summonerPage())return;
+        if(!foreground||unitPublishDialog||categoryBusy||checkingSheets||STORE_WORK.get()||checkpointBusy||!summonerPage())return;
+        passiveCategoryTicket++;
         if(!categoriesLoaded){resumeCategories(false,true);return;}
         if(collection!=null&&(collection.active()||collection.windowPaused())&&collection.isList(collectionPath(web.getUrl()))){
             scanCollectionList(false,true,true);return;
         }
         if(collection==null){probeUnitsForSync();return;}
-        if(categoryDrafts.isEmpty()){
-            status.setText("Return to the original Units list to collect or recheck saved observations; none were deleted.");return;
-        }
-        confirmCapturedBatch(null,navigation,collectionGeneration,web.getUrl());
+        captureCategory(CaptureMode.SYNC);
     }
     /** A single Sync All action can start the current rendered unit collection,
      * even if no detail has been visited. Never changes tabs or opens a unit. */
@@ -767,21 +804,23 @@ public final class MainActivity extends Activity {
             try{if(raw!=null&&raw.length()<=3200000){org.json.JSONObject obj=new org.json.JSONObject(raw);int count=obj.getJSONArray("rows").length();unitList=obj.getInt("version")==1&&"list".equals(obj.getString("kind"))&&count>0&&count<=2500&&obj.getInt("linked")==count&&obj.getInt("distinctTargets")==count&&obj.getInt("unlabeled")==0;}}
             catch(org.json.JSONException ignored){}
             if(unitList){collectionMenu(true);return;}
-            if(!categoryDrafts.isEmpty()){confirmCapturedBatch(null,ticket,gen,url);return;}
-            status.setText("Open the Units inventory or use previously saved category drafts. Nothing sent.");
+            captureCategory(CaptureMode.SYNC);
         });
     }
     private void confirmCapturedBatch(ProvisionalUnitSnapshot units,long ticket,long gen,String url){
-        if(categoryBusy||!categoriesLoaded)return;
+        if(categoryBusy||!categoriesLoaded||!foreground)return;
+        final boolean historicalUnits=units!=null&&(collection==null||!collection.isList(collectionPath(url)));
+        if(historicalUnits&&units!=lastDurableUnits)return;
+        if(units==null&&categoryDrafts.isEmpty()){status.setText("No validated observations to sync.");return;}
         final String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
         if(target.isEmpty()){status.setText("Use Check Sheets to authorize the designated tracker first.");return;}
         final java.util.List<ProvisionalCategorySnapshot> drafts=new java.util.ArrayList<>(categoryDrafts.values());
         final long epoch=categoryEpoch;
-        StringBuilder message=new StringBuilder("Captured observations only. Not live collection or complete inventory. Confirm same intended account.\n\nUNITS: "+(units==null?"NOT CAPTURED IN THIS BATCH (resume unit collection to include)":units.details+" detail observations, "+units.listOnly+" list-only observations"));
+        StringBuilder message=new StringBuilder("Captured observations only; not complete inventory. Confirm same intended account. Previously saved views retain their original observation times.\n\nUNITS: "+(units==null?"NOT CAPTURED IN THIS BATCH (resume unit collection to include)":units.details+" detail observations, "+units.listOnly+" list-only observations"+(historicalUnits?" (last durably saved same-session unit view; not freshly rechecked)":"")));
         message.append("\n").append(categoryDraftSummary(drafts));
         message.append("\n\nOnly BF Sync Observations v1 in the approved tracker receives provisional append-only rows. No verified account or copy identity.");
         showUnitConsent(new AlertDialog.Builder(this).setTitle("Sync All captured?").setMessage(message.toString()).setNegativeButton("Cancel",null).setPositiveButton("Sync available",(d,w)->{
-            if(destroyed||checkingSheets||STORE_WORK.get()||categoryBusy||epoch!=categoryEpoch||ticket!=navigation||gen!=collectionGeneration||!summonerPage()||!url.equals(web.getUrl())||!drafts.equals(new java.util.ArrayList<>(categoryDrafts.values()))||!target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker","")))return;
+            if(destroyed||checkingSheets||STORE_WORK.get()||categoryBusy||(historicalUnits&&units!=lastDurableUnits)||epoch!=categoryEpoch||ticket!=navigation||gen!=collectionGeneration||!summonerPage()||!url.equals(web.getUrl())||!drafts.equals(new java.util.ArrayList<>(categoryDrafts.values()))||!target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker","")))return;
             pendingTracker=target;pendingUploadAccount=null;pendingProvisional=units;pendingCategories=drafts;startSheetsAuth();
         }));
     }
@@ -789,6 +828,7 @@ public final class MainActivity extends Activity {
      * A prior saved detail count alone does not prove the new ledger is durable. */
     private void persistBeforeUnitUpload(GuidedUnitCollection current,long ticket,long gen,String url,boolean all){
         if(checkpointBusy||current!=collection||!current.active())return;
+        lastDurableUnits=null;unitWriteEpoch++;
         final byte[] bytes;final int count=current.captured(),listCount=current.listObservations();
         try{bytes=current.checkpoint();}catch(java.io.IOException|RuntimeException e){checkpointError=true;status.setText(collectionStatus(current));return;}
         checkpointBusy=true;final long action=++checkpointAction;
@@ -812,6 +852,7 @@ public final class MainActivity extends Activity {
         final ProvisionalUnitSnapshot snapshot;
         try{snapshot=current.provisionalInventorySnapshot();}
         catch(java.io.IOException|RuntimeException e){status.setText("No matching captured subset available; nothing sent.");return;}
+        lastDurableUnits=snapshot;
         if(all){confirmCapturedBatch(snapshot,ticket,gen,url);return;}
         showUnitConsent(new AlertDialog.Builder(this).setTitle("Sync captured units as provisional?")
             .setMessage(snapshot.details+" captured details; "+snapshot.listOnly+" list-only observations; "+snapshot.labels+" rendered labels.\n\nDesignated tracker ID: "+target+"\nOnly BF Sync Observations v1 receives append-only PROVISIONAL rows. Account, copy identity and full inventory coverage are unverified. Original observation times are retained. No changes to game or manual tracker tabs.")
@@ -834,7 +875,7 @@ public final class MainActivity extends Activity {
                 checkpointBusy=false;
                 if(!foreground||ticket!=navigation||gen!=collectionGeneration||collection!=null||!summonerPage()||!url.equals(web.getUrl()))return;
                 if(!accepted){status.setText("Saved collection could not be matched or read. It was not overwritten. Return to a matching window or explicitly delete saved data.");return;}
-                collection=fresh;savedCount=fresh.restored();savedListCount=fresh.listObservations();lastSavedUnitHash=null;checkpointError=false;
+                collection=fresh;savedCount=fresh.restored();savedListCount=fresh.listObservations();lastSavedUnitHash=null;lastDurableUnits=null;unitWriteEpoch++;checkpointError=false;
                 status.setText(collectionStatus(fresh));
                 scanCollectionList(false,syncAfterRestore,syncAfterRestore,false);
             });
@@ -845,12 +886,15 @@ public final class MainActivity extends Activity {
         final byte[] bytes;final int count=c.captured(),listCount=c.listObservations();
         try{bytes=c.checkpoint();}catch(java.io.IOException|RuntimeException e){checkpointError=true;status.setText(collectionStatus(c));return;}
         final byte[] hash=EvidenceStore.hash(bytes);
-        if(!checkpointError&&java.util.Arrays.equals(lastSavedUnitHash,hash))return;
+        ProvisionalUnitSnapshot candidate=null;try{candidate=c.provisionalInventorySnapshot();}catch(java.io.IOException|RuntimeException ignored){}
+        final ProvisionalUnitSnapshot ready=candidate;
+        if(!checkpointError&&java.util.Arrays.equals(lastSavedUnitHash,hash)){if(ready!=null)lastDurableUnits=ready;return;}
+        final long write=++unitWriteEpoch;lastDurableUnits=null;
         final ProvisionalCheckpointFile disk=new ProvisionalCheckpointFile(getApplicationContext());
         CHECKPOINT_IO.execute(()->{
             boolean ok=false;try{disk.write(bytes);ok=true;}catch(java.io.IOException|RuntimeException ignored){}
             final boolean saved=ok;
-            runOnUiThread(()->{if(!destroyed&&collection==c){checkpointError=!saved;if(saved){savedCount=count;savedListCount=listCount;lastSavedUnitHash=hash;}status.setText(collectionStatus(c));}});
+            runOnUiThread(()->{if(!destroyed&&collection==c){checkpointError=!saved;if(saved){savedCount=count;savedListCount=listCount;lastSavedUnitHash=hash;}if(write==unitWriteEpoch)lastDurableUnits=saved?ready:null;status.setText(collectionStatus(c));}});
         });
     }
     private void confirmDeleteCheckpoint(){
@@ -920,7 +964,7 @@ public final class MainActivity extends Activity {
         });
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(web!=null){scheduleCollectionCapture();schedulePassiveUnitWindow();updateUnitWindowSignals();}}
-    @Override protected void onPause(){stopUnitWindowSignals(true);foreground=false;collectionGeneration++;super.onPause();}
+    @Override protected void onPause(){stopUnitWindowSignals(true);passiveCategoryTicket++;foreground=false;collectionGeneration++;super.onPause();}
     private void inspectPage() {
         if(!summonerPage()) { status.setText("Open a loaded My Summoner page first."); return; }
         final long ticket=navigation;
