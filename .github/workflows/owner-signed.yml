@@ -130,6 +130,10 @@ jobs:
           java -cp "$out" com.hmoobgod.bfrevivedsync.R51MobileSweepTest
           node --test tests/r51_mobile_host_test.cjs
           python3 tests/r51_activity_wiring_test.py
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R52ItemSweepTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.R52ItemSweepTest
+          node --test tests/r52_item_host_test.cjs tests/r52_account_capture_test.cjs
+          python3 tests/r52_activity_wiring_test.py
       - name: Use hosted SDK
         shell: bash
         run: |

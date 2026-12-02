@@ -20,6 +20,7 @@ public final class MainActivity extends Activity {
     private static final String HOME = "https://bfrevive.net/my-summoner/";
     private WebView web;
     private R50DomUnitHost domHost;
+    private R52ItemHost itemHost;
     private boolean domFlow,domHistorical;
     private long domNav,domGeneration,domCategoryEpoch;
     private String domUrl;
@@ -63,7 +64,7 @@ public final class MainActivity extends Activity {
     private long passiveCategoryTicket,categorySignalEpoch;
     private boolean categorySignalArmed,categorySignalInstalled,categorySignalSuspended;
     private final Runnable categorySignalTick=()->pollCategoryWindowSignal();
-    private enum CaptureMode { MANUAL, SYNC, PASSIVE }
+    private enum CaptureMode { MANUAL, SYNC, PASSIVE, RENDERED_CATEGORY_SYNC }
     private ProvisionalUnitSnapshot lastDurableUnits;
     private String historicalUnitNote="";
     private long unitWriteEpoch;
@@ -120,6 +121,11 @@ public final class MainActivity extends Activity {
             public void stopped(String code,java.io.File partialCheckpoint){
                 if(!domFlow)return;endDomFlow();if(!destroyed)status.setText("Units scan stopped: "+code+". Private observations retained; use Sync All to retry or review a completed scan.");
             }
+        });
+        itemHost=new R52ItemHost(this,web,new R52ItemHost.Listener(){
+            public void progress(int n,int total){if(itemCurrent())status.setText("Scanning item tab: "+n+"/"+total);}
+            public void complete(ProvisionalCategorySnapshot snapshot){if(!itemCurrent()){cancelDomFlow();return;}String url=domUrl;endDomFlow();categorySignalSuspended=true;keepCategory(snapshot,navigation,collectionGeneration,url,CaptureMode.RENDERED_CATEGORY_SYNC);}
+            public void stopped(String code){if(!domFlow)return;endDomFlow();if(!destroyed)status.setText("Item scan stopped: "+code+". Prior saved drafts retained.");}
         });
         web.setOnTouchListener((view,event)->{if(domFlow){cancelDomFlow();return false;}if(unitBrowse.cancelPending()){collectionGeneration++;categorySignalSuspended=false;updateCategoryWindowSignals();}if(unitSweepActive)stopUnitSweep("Unit scan stopped by touch. Saved observations retained.");if(categorySweep!=null)stopCategorySweep("Category scan stopped by touch. Saved observations retained.");return false;});
         web.setOnScrollChangeListener((view,x,y,oldX,oldY)->{if(x!=oldX||y!=oldY)schedulePassiveUnitWindow();});
@@ -609,6 +615,7 @@ public final class MainActivity extends Activity {
             staged=AutomaticCategoryCapture.stageCurrent(snapshot,categoryDrafts);
         }catch(java.io.IOException|RuntimeException e){categoryCaptureFailure(mode,"Changed or oversized view could not be saved automatically. Previous drafts retained; nothing sent.");return;}
         if(staged.equals(categoryDrafts)){
+            if(mode==CaptureMode.RENDERED_CATEGORY_SYNC){confirmCapturedBatch(null,ticket,gen,url,renderedCategoryNote(snapshot));return;}
             if(mode==CaptureMode.SYNC||categorySweep!=null)categorySaved(ticket,gen,url,parser,original);
             else if(mode==CaptureMode.MANUAL)status.setText("Identical tab observation already saved. Original timestamp retained.");
             return;
@@ -623,7 +630,8 @@ public final class MainActivity extends Activity {
                 if(collectionPath(web.getUrl())==null){detachCategories();return;}
                 categoryDrafts.clear();categoryDrafts.putAll(staged);
                 status.setText("Privately saved category drafts: "+categoryDrafts.size()+". Distinct views kept separately. No upload yet.");
-                if((mode==CaptureMode.SYNC||categorySweep!=null)&&validCategoryView(ticket,gen,url))categorySaved(ticket,gen,url,parser,original);
+                if(mode==CaptureMode.RENDERED_CATEGORY_SYNC&&validCategoryView(ticket,gen,url))confirmCapturedBatch(null,ticket,gen,url,renderedCategoryNote(snapshot));
+                else if((mode==CaptureMode.SYNC||categorySweep!=null)&&validCategoryView(ticket,gen,url))categorySaved(ticket,gen,url,parser,original);
                 else if(categorySweep!=null)stopCategorySweep("Category scan interrupted. Saved observations retained.");
             });
         });
@@ -642,7 +650,7 @@ public final class MainActivity extends Activity {
     private void categoryCaptureFailure(CaptureMode mode,String message){
         if(categorySweep!=null){stopCategorySweep(message);return;}
         if(mode!=CaptureMode.PASSIVE)status.setText(message);
-        if(mode==CaptureMode.SYNC){categorySignalSuspended=false;updateCategoryWindowSignals();}
+        if(mode==CaptureMode.SYNC||mode==CaptureMode.RENDERED_CATEGORY_SYNC){categorySignalSuspended=false;updateCategoryWindowSignals();}
     }
     private void cancelCategorySweep(){
         if(categorySweep!=null){categorySweep=null;categorySweepPublish=false;collectionGeneration++;categorySignalSuspended=false;}
@@ -1040,11 +1048,33 @@ public final class MainActivity extends Activity {
                 pendingTracker=target;pendingUploadAccount=null;pendingProvisional=null;pendingCategories=drafts;startSheetsAuth();
             }).show();
     }
+    private String renderedCategoryNote(ProvisionalCategorySnapshot snapshot){return ("ACCOUNT".equals(snapshot.category)?"Explicit rendered account fields captured; unavailable fields remain unknown.":"Rendered item tab count matched. "+snapshot.records+" rows in this tab.")+" Other drafts remain historical/provisional.";}
+    private boolean accountRoute(){String u=web==null?null:web.getUrl();return "https://bfrevive.net/my-summoner/account".equals(u)||"https://bfrevive.net/my-summoner/account/".equals(u);}
+    private boolean accountCurrent(){return domFlow&&!destroyed&&foreground&&categoriesLoaded&&!checkingSheets&&!STORE_WORK.get()&&!categoryBusy&&!checkpointBusy&&domNav==navigation&&domGeneration==collectionGeneration&&domCategoryEpoch==categoryEpoch&&summonerPage()&&accountRoute()&&java.util.Objects.equals(domUrl,web.getUrl());}
+    private void offerAccountSync(){
+        if(domFlow||unitSweepActive||categorySweep!=null||!accountRoute())return;
+        domFlow=true;unitBrowse.cancelPending();passiveWindowTicket++;passiveCategoryTicket++;domNav=navigation;domGeneration=++collectionGeneration;domCategoryEpoch=categoryEpoch;domUrl=web.getUrl();categorySignalSuspended=true;stopUnitWindowSignals(true);stopCategoryWindowSignals(true);unitPublishDialog=true;
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("Capture account summary").setMessage("Confirm same intended account. Read numeric fields from this opened page only; no profile identifiers, credentials or guessed values. Save privately before reviewing upload.").setNegativeButton("Cancel",null).setPositiveButton("Capture",(dialog,w)->{
+            if(!accountCurrent()){cancelDomFlow();return;}domLayoutPending=true;setDomScanLayout(true);status.setText("Reading account fields...");web.postDelayed(()->{if(accountCurrent())readAccountFields();else if(domFlow)cancelDomFlow();},500);
+        }).create();domDialog=d;d.setOnDismissListener(x->{if(domDialog==d){domDialog=null;if(domFlow&&!domLayoutPending)endDomFlow();}});d.show();
+    }
+    private void readAccountFields(){
+        if(!accountCurrent())return;final long run=domGeneration;final String js;
+        try{js="(function(){"+collectionScript("my_summoner_extractor.js")+"\n"+collectionScript("r52_account_capture.js")+"\nreturn BFRAccountScan.read(document);})()";}catch(java.io.IOException e){endDomFlow();status.setText("Account capture unavailable.");return;}
+        web.postDelayed(()->{if(accountCurrent()&&run==domGeneration){endDomFlow();status.setText("Account read timed out; prior drafts retained.");}},8000);
+        web.evaluateJavascript(js,first->{if(!accountCurrent()||run!=domGeneration)return;web.postDelayed(()->{if(!accountCurrent()||run!=domGeneration)return;web.evaluateJavascript(js,second->{
+            if(!accountCurrent()||run!=domGeneration)return;
+            try{if(first==null||!first.equals(second)||second.length()>16384)throw new java.io.IOException("unstable account");org.json.JSONObject o=new org.json.JSONObject(second);if(!o.getBoolean("ok"))throw new java.io.IOException("account rejected");org.json.JSONObject fields=o.getJSONObject("fields");if(fields.length()<6||fields.length()>40)throw new java.io.IOException("account field count");java.util.Map<String,String> row=new java.util.TreeMap<>();java.util.Iterator<String> keys=fields.keys();while(keys.hasNext()){String k=keys.next();Object value=fields.get(k);if(!(value instanceof String))throw new java.io.IOException("account field type");row.put(k,(String)value);}if(!row.keySet().containsAll(java.util.Arrays.asList("level","unit_capacity","item_capacity","gems","zel","karma")))throw new java.io.IOException("account core fields");ProvisionalCategorySnapshot snapshot=ProvisionalCategorySnapshot.create("ACCOUNT",System.currentTimeMillis(),java.util.Collections.singletonList(row));String url=domUrl;endDomFlow();categorySignalSuspended=true;keepCategory(snapshot,navigation,collectionGeneration,url,CaptureMode.RENDERED_CATEGORY_SYNC);
+            }catch(java.io.IOException|org.json.JSONException|RuntimeException e){endDomFlow();status.setText("Account layout or values could not be confirmed; prior drafts retained.");}
+        });},350);});
+    }
     private void syncAllCaptured(){
         if(domFlow||!foreground||unitPublishDialog||categoryBusy||checkingSheets||STORE_WORK.get()||checkpointBusy||!summonerPage())return;
         unitSweepNote="";passiveCategoryTicket++;
         if(!categoriesLoaded){resumeCategories(false,true);return;}
         if(R50DomUnitHost.allowedUrl(web.getUrl())){offerDomSync();return;}
+        if(R52ItemHost.allowedUrl(web.getUrl())){offerItemSync();return;}
+        if(accountRoute()){offerAccountSync();return;}
         syncAllLegacy();
     }
     private void syncAllLegacy(){
@@ -1066,8 +1096,16 @@ public final class MainActivity extends Activity {
     }
     private void cancelDomFlow(){
         if(!domFlow)return;
-        endDomFlow();if(domHost!=null)domHost.cancel();
-        if(!destroyed&&status!=null)status.setText("Units scan cancelled. Private observations retained.");
+        endDomFlow();if(domHost!=null)domHost.cancel();if(itemHost!=null)itemHost.cancel();
+        if(!destroyed&&status!=null)status.setText("Scan cancelled. Private observations retained.");
+    }
+    private boolean itemCurrent(){return domFlow&&!destroyed&&foreground&&categoriesLoaded&&!checkingSheets&&!STORE_WORK.get()&&!categoryBusy&&!checkpointBusy&&domNav==navigation&&domGeneration==collectionGeneration&&domCategoryEpoch==categoryEpoch&&summonerPage()&&R52ItemHost.allowedUrl(web.getUrl())&&java.util.Objects.equals(domUrl,web.getUrl());}
+    private void offerItemSync(){
+        if(domFlow||unitSweepActive||categorySweep!=null||!R52ItemHost.allowedUrl(web.getUrl()))return;
+        domFlow=true;unitBrowse.cancelPending();passiveWindowTicket++;passiveCategoryTicket++;domNav=navigation;domGeneration=++collectionGeneration;domCategoryEpoch=categoryEpoch;domUrl=web.getUrl();categorySignalSuspended=true;stopUnitWindowSignals(true);stopCategoryWindowSignals(true);unitPublishDialog=true;
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("Scan opened item tab").setMessage("Confirm same intended account. Only the currently selected Items tab is scanned, including Spheres when selected. No automatic tab changes. Previously saved drafts are retained; a completed tab is saved privately before review.").setNegativeButton("Cancel",null).setPositiveButton("Scan tab",(dialog,w)->{
+            if(!itemCurrent()){cancelDomFlow();return;}domLayoutPending=true;setDomScanLayout(true);status.setText("Preparing item scan...");web.postDelayed(()->{if(!itemCurrent()||!domLayoutPending){if(domFlow)cancelDomFlow();return;}domLayoutPending=false;try{itemHost.start();}catch(RuntimeException e){endDomFlow();status.setText("Item scan could not start; prior drafts retained.");}},500);
+        }).create();domDialog=d;d.setOnDismissListener(x->{if(domDialog==d){domDialog=null;if(domFlow&&!domLayoutPending&&!itemHost.active())endDomFlow();}});d.show();
     }
     private void offerDomSync(){
         if(domFlow||domHost==null||unitSweepActive||categorySweep!=null||!R50DomUnitHost.allowedUrl(web.getUrl()))return;

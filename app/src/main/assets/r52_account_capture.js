@@ -1,0 +1,18 @@
+/* R52: numeric fields only from explicitly opened rendered account page. */
+(function(root){'use strict';
+ const specs=[['Level','Level','level'],['Squad cost cap','Cost cap','squad_cost_cap'],['Frontier Hunter rank','Hunter rank','hunter_rank'],['EXP to next level','EXP to next level','exp_to_next_level',true],['Energy','Energy','energy',true],['Unit box','Unit box','unit_capacity',true],['Item box','Item box','item_capacity',true],['Friends','Friends','friends_capacity',true],['Days logged in','Days','days_logged_in'],['Login streak','Streak','login_streak'],['Login bonus day','Bonus day','login_bonus_day'],['Quest battles','Battles','quest_battles'],['Quest wins','Wins','quest_wins'],['Units fused','Fused','units_fused'],['Units evolved','Evolved','units_evolved'],['Best sparks in a battle','Sparks','best_sparks'],['Gems','Gems','gems'],['Zel','Zel','zel'],['Karma','Karma','karma'],['Merit points','Merit points','merit_points'],['Friend points','Friend points','friend_points'],['Hunter orbs','Hunter orbs','hunter_orbs'],['Guild tokens','Guild tokens','guild_tokens'],['Brave medals','Brave medals','brave_medals'],['Brave insignia','Brave insignia','brave_insignia'],['Brave points','Brave points','brave_points'],['Metal Key','Metal Key','metal_keys'],['Jewel Key','Jewel Key','jewel_keys'],['Imp Key','Imp Key','imp_keys'],['Arcanum Token','Arcanum Token','arcanum_tokens'],['Rift Token','Rift Token','rift_tokens'],['Spring Token','Spring Token','spring_tokens'],['Valiant Medal','Valiant Medal','valiant_medals'],['Burst Token','Burst Token','burst_tokens']];
+ const numeric='(?:[0-9]{1,3}(?:,[0-9]{3}){1,3}|[0-9]{1,12})';
+ const escape=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+ function read(doc){try{
+  const l=doc.location;if(!l||l.origin!=='https://bfrevive.net'||!/^\/my-summoner\/account\/?$/.test(l.pathname)||l.search||l.hash)return {ok:false,code:'WRONG_ROUTE'};
+  if(doc.querySelector('input[type="password"]'))return {ok:false,code:'AUTH_REQUIRED'};
+  const pane=doc.querySelector('#bfc-content');if(!pane||!pane.getClientRects().length)return {ok:false,code:'ACCOUNT_NOT_READY'};
+  if(Array.from(doc.querySelectorAll('[role="dialog"],dialog[open]')).some(x=>x.getClientRects().length&&!x.closest('[hidden],[aria-hidden="true"]')))return {ok:false,code:'DIALOG_OPEN'};
+  if(/too many requests|rate limit(?:ed| exceeded)/i.test((pane.innerText||'').slice(0,4000)))return {ok:false,code:'RATE_LIMITED'};
+  const source=root.BFRSyncDOM.readAccount(doc);const lines=source.rawText.split('\n').map(x=>x.trim()).filter(Boolean);if(lines.length>2000||!lines.includes('Level and boxes')||!lines.includes('Currencies')||!lines.includes('Keys, tokens and tickets'))return {ok:false,code:'ACCOUNT_LAYOUT_UNKNOWN'};
+  const fields={};for(const [heading,label,key,pair] of specs){const hits=[];for(let i=0;i<lines.length-1;i++)if(lines[i]===heading){const pattern=new RegExp('^'+escape(label)+' ('+numeric+')'+(pair?' of ('+numeric+')':'')+'$');const m=lines[i+1].match(pattern);if(m)hits.push(m[1].replace(/,/g,'')+(pair?'/'+m[2].replace(/,/g,''):''));}if(new Set(hits).size>1)return {ok:false,code:'ACCOUNT_FIELD_CONFLICT'};if(hits.length)fields[key]=hits[0];}
+  if(!['level','unit_capacity','item_capacity','gems','zel','karma'].every(k=>Object.prototype.hasOwnProperty.call(fields,k)))return {ok:false,code:'ACCOUNT_CORE_FIELDS_MISSING'};
+  return {ok:true,fields};
+ }catch(e){return {ok:false,code:'ACCOUNT_READ_FAILED'};}}
+ root.BFRAccountScan={read};if(typeof module==='object'&&module.exports)module.exports={read};
+})(typeof globalThis!=='undefined'?globalThis:this);
