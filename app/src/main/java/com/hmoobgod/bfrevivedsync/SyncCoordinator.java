@@ -74,7 +74,7 @@ public final class SyncCoordinator {
         if(units!=null){try{result.put("UNITS",writer.publishProvisional(units).name());}catch(IOException|RuntimeException e){result.put("UNITS","FAILED");}}
         Map<String,String> outcomes=publishProvisionalCategories(categories);
         for(ProvisionalCategorySnapshot s:categories){String outcome=outcomes.get(s.draftKey()),prior=result.get(s.category);
-            if("NOT_CAPTURED".equals(prior))result.put(s.category,outcome);
+            if(prior==null||"NOT_CAPTURED".equals(prior))result.put(s.category,outcome);
             else if(!prior.equals(outcome))result.put(s.category,"MIXED_RESULTS");
             if(s.tab!=null)result.put(s.draftKey(),outcome);
         }return Collections.unmodifiableMap(result);

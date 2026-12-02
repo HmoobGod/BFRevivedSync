@@ -20,6 +20,21 @@ final class AutomaticCategoryCapture {
      * establish an ordered inventory state or stable copy membership. */
     static Map<String,ProvisionalCategorySnapshot> stageCurrent(ProvisionalCategorySnapshot candidate,Map<String,ProvisionalCategorySnapshot> prior)throws IOException{
         Objects.requireNonNull(candidate);Objects.requireNonNull(prior);
+        if(candidate.openedEvidence()){
+            ProvisionalCategorySnapshot latest=null;boolean tie=false;
+            for(ProvisionalCategorySnapshot old:prior.values())if(old.openedEvidence()&&candidate.category.equals(old.category)&&Objects.equals(candidate.tab,old.tab)){
+                if(latest==null||old.observedAt()>latest.observedAt()){latest=old;tie=false;}
+                else if(old.observedAt()==latest.observedAt()&&!old.sameEvidence(latest))tie=true;
+            }
+            if(latest==null)return stage(candidate,prior);
+            if(!tie&&candidate.sameEvidence(latest))return Collections.unmodifiableMap(new LinkedHashMap<>(prior));
+            if(candidate.observedAt()<=latest.observedAt())throw new IOException("opened observation clock did not advance");
+            if(prior.values().stream().noneMatch(candidate::sameEvidence))return stage(candidate,prior);
+            ProvisionalCategorySnapshot repeat=candidate.retainOpenedRecurrence();
+            Map<String,ProvisionalCategorySnapshot> staged=new LinkedHashMap<>(prior);
+            if(staged.putIfAbsent(repeat.draftKey(),repeat)!=null)throw new IOException("opened recurrence conflict");
+            CategoryDraftArchive.encode(staged.values());return Collections.unmodifiableMap(staged);
+        }
         if(!"ACCOUNT".equals(candidate.category)||candidate.tab!=null){
             Map<String,ProvisionalCategorySnapshot> staged=stage(candidate,prior);
             if(!staged.equals(prior)||!PublicItemCatalog.item(candidate.category)||!QuantityEvidence.recurrence(candidate,prior.values()))return staged;
