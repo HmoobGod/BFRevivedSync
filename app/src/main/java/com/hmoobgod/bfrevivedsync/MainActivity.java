@@ -557,7 +557,7 @@ public final class MainActivity extends Activity {
     private void categoryMenu(){
         if(categoryBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         new AlertDialog.Builder(this).setTitle("Private provisional category drafts")
-            .setItems(new String[]{"Resume / initialize drafts","Review saved drafts","Sync non-unit categories","Sync captured units only","Open public item catalog","Companion reference","Latest quantity evidence","Delete saved category drafts","Last upload result"},(d,i)->{
+            .setItems(new String[]{"Resume / initialize drafts","Review saved drafts","Sync non-unit categories","Sync captured units only","Open public item catalog","Companion reference","Latest quantity evidence","Delete saved category drafts","Last upload result","Open synced roster"},(d,i)->{
                 if(i==0)resumeCategories(false);
                 else if(i==1){
                     if(!categoriesLoaded){resumeCategories(false);return;}
@@ -574,11 +574,21 @@ public final class MainActivity extends Activity {
                     TextView review=new TextView(this);review.setText(QuantityEvidence.review(categoryDrafts.values()));scroll.addView(review);
                     new AlertDialog.Builder(this).setTitle("Latest recorded quantity evidence").setView(scroll).setPositiveButton("Close",null).show();
                 }
+                else if(i==9){openManagedRoster();}
                 else if(i==8){
                     new AlertDialog.Builder(this).setTitle("Last upload result").setMessage(lastUploadDetails.isEmpty()?"No upload result in this session.":lastUploadDetails).setPositiveButton("Close",null).show();
                 }
                 else new AlertDialog.Builder(this).setTitle("Delete local category drafts?").setMessage("This clears only private provisional category observations, not game data or tracker history.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(x,y)->deleteCategoryDrafts()).show();
             }).setNegativeButton("Close",null).show();
+    }
+    /** Open only the already approved tracker in a normal external browser. No OAuth token or game data is passed. */
+    private void openManagedRoster(){
+        if(!foreground||domFlow||categoryBusy||checkpointBusy||checkingSheets||STORE_WORK.get())return;
+        String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
+        final String link;
+        try{link=TrackerTarget.managedRosterUrl(target);}catch(IllegalArgumentException e){status.setText("Approve the designated tracker with Check Sheets first.");return;}
+        try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(link)));}
+        catch(android.content.ActivityNotFoundException e){status.setText("No browser available to open the tracker.");}
     }
     private void resumeCategories(boolean captureAfter){resumeCategories(captureAfter,false);}
     private void resumeCategories(boolean captureAfter,boolean syncAfter){

@@ -141,6 +141,9 @@ jobs:
           java -cp "$out" com.hmoobgod.bfrevivedsync.R54OpenedEvidenceTest
           node --test tests/r54_opened_capture_test.cjs
           python3 tests/r54_activity_wiring_test.py
+          javac --release 8 -sourcepath app/src/main/java -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R55TrackerViewTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.R55TrackerViewTest
+          python3 tests/r55_managed_views_test.py
       - name: Use hosted SDK
         shell: bash
         run: |

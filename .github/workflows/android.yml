@@ -150,6 +150,9 @@ jobs:
           java -cp "$out" com.hmoobgod.bfrevivedsync.R54OpenedEvidenceTest
           node --test tests/r54_opened_capture_test.cjs
           python3 tests/r54_activity_wiring_test.py
+          javac --release 8 -sourcepath app/src/main/java -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R55TrackerViewTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.R55TrackerViewTest
+          python3 tests/r55_managed_views_test.py
       - name: Use hosted runner Android SDK
         shell: bash
         run: |
@@ -172,7 +175,7 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r54-opened-details
+          name: bf-sync-r55-managed-roster
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
@@ -199,12 +202,12 @@ jobs:
 
       - name: Exact source backup
         run: |
-          git archive --format=zip --output="$RUNNER_TEMP/bf-sync-r54-source.zip" HEAD
-          git rev-parse HEAD > "$RUNNER_TEMP/bf-sync-r54-source-commit.txt"
+          git archive --format=zip --output="$RUNNER_TEMP/bf-sync-r55-source.zip" HEAD
+          git rev-parse HEAD > "$RUNNER_TEMP/bf-sync-r55-source-commit.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r54-source
+          name: bf-sync-r55-source
           path: |
-            ${{ runner.temp }}/bf-sync-r54-source.zip
-            ${{ runner.temp }}/bf-sync-r54-source-commit.txt
+            ${{ runner.temp }}/bf-sync-r55-source.zip
+            ${{ runner.temp }}/bf-sync-r55-source-commit.txt
           if-no-files-found: error
