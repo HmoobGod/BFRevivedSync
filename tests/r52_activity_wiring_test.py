@@ -13,7 +13,7 @@ checks=[
 ('account only numeric','return {ok:true,fields}' in a and 'return BFRAccountScan.read(document)' in s),
 ('account stable result','!first.equals(second)' in s),
 ('existing private archive','keepCategory(snapshot,navigation,collectionGeneration,url,CaptureMode.RENDERED_CATEGORY_SYNC)' in s),
-('no repeated units','confirmCapturedBatch(null,ticket,gen,url,renderedCategoryNote(snapshot))' in s),
+('no repeated units; save only','showBatchSaved(snapshot,false)' in s and 'confirmCapturedBatch(null,ticket,gen,url,renderedCategoryNote(snapshot))' not in s),
 ('existing tracker confirmation','pendingProvisional=units;pendingCategories=drafts;startSheetsAuth()' in s),
 ]
 for label,ok in checks:assert ok,label

@@ -28,6 +28,9 @@ public final class MainActivity extends Activity {
     private LinearLayout[] domToolBars;
     private Button domCancelButton;
     private boolean domLayoutPending,domScanLayout;
+    // Consent is foreground-only, never persisted, and never substitutes for upload review.
+    private boolean batchCaptureConfirmed;
+    private String lastUploadDetails="";
     private TextView status;
     private boolean clearing;
     private long navigation;
@@ -111,6 +114,7 @@ public final class MainActivity extends Activity {
         add(syncBar,"Sync All",this::syncAllCaptured);
         add(syncBar,"Capture category",this::captureCategory);
         add(syncBar,"Saved categories",this::categoryMenu);
+        add(syncBar,"Upload batch",this::syncCategories);
         domToolBars=new LinearLayout[]{bar,tools,captureBar,syncBar};
         domCancelButton=new Button(this);domCancelButton.setText("Cancel scan");domCancelButton.setVisibility(android.view.View.GONE);
         domCancelButton.setOnClickListener(v->cancelDomFlow());root.addView(domCancelButton);
@@ -483,6 +487,7 @@ public final class MainActivity extends Activity {
     }
     /** Explicit current-page capture; never navigates, guesses fields or establishes identity. */
     private void detachCategories(){
+        batchCaptureConfirmed=false;lastUploadDetails="";
         cancelDomFlow();
         unitBrowse.disable();cancelCategorySweep();cancelUnitSweep();stopCategoryWindowSignals(true);categorySignalSuspended=false;categoryEpoch++; passiveCategoryTicket++; categoriesLoaded=false; automaticCategories=false; categoryBrowseScanEnabled=false;categoryBrowseVisits.clear(); categoryDrafts.clear(); historicalUnitNote="";lastDurableUnits=null;unitWriteEpoch++;
     }
@@ -552,7 +557,7 @@ public final class MainActivity extends Activity {
     private void categoryMenu(){
         if(categoryBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         new AlertDialog.Builder(this).setTitle("Private provisional category drafts")
-            .setItems(new String[]{"Resume / initialize drafts","Review saved drafts","Sync non-unit categories","Sync captured units only","Open public item catalog","Companion reference","Latest quantity evidence","Delete saved category drafts"},(d,i)->{
+            .setItems(new String[]{"Resume / initialize drafts","Review saved drafts","Sync non-unit categories","Sync captured units only","Open public item catalog","Companion reference","Latest quantity evidence","Delete saved category drafts","Last upload result"},(d,i)->{
                 if(i==0)resumeCategories(false);
                 else if(i==1){
                     if(!categoriesLoaded){resumeCategories(false);return;}
@@ -569,6 +574,9 @@ public final class MainActivity extends Activity {
                     TextView review=new TextView(this);review.setText(QuantityEvidence.review(categoryDrafts.values()));scroll.addView(review);
                     new AlertDialog.Builder(this).setTitle("Latest recorded quantity evidence").setView(scroll).setPositiveButton("Close",null).show();
                 }
+                else if(i==8){
+                    new AlertDialog.Builder(this).setTitle("Last upload result").setMessage(lastUploadDetails.isEmpty()?"No upload result in this session.":lastUploadDetails).setPositiveButton("Close",null).show();
+                }
                 else new AlertDialog.Builder(this).setTitle("Delete local category drafts?").setMessage("This clears only private provisional category observations, not game data or tracker history.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(x,y)->deleteCategoryDrafts()).show();
             }).setNegativeButton("Close",null).show();
     }
@@ -577,7 +585,7 @@ public final class MainActivity extends Activity {
         if(categoryBusy||checkpointBusy||unitPublishDialog||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         final long ticket=navigation;final String url=web.getUrl();
         new AlertDialog.Builder(this).setTitle("Resume or initialize categories?")
-            .setMessage("Confirm this is the same intended Revived account as any saved unit and category drafts. Saved observations, including recovered unit history, keep their original timestamps and are not verified account inventory. During this foreground session, supported unambiguous inventory views you open normally are saved automatically, including settled same-page tab and list changes. Each recognized category/tab and the Units list can scroll automatically once while visible; touch stops scrolling. The same-account confirmation also allows restoring or starting the provisional Units collection when its visible manifest is recognized. No automatic tab changes or detail requests. Press Sync All to review and publish the saved observations; nothing is uploaded without your approval. Delete saved drafts before switching accounts.")
+            .setMessage("Confirm this is the same intended Revived account as any saved unit and category drafts. Saved observations, including recovered unit history, keep their original timestamps and are not verified account inventory. During this foreground session, supported unambiguous inventory views you open normally are saved automatically, including settled same-page tab and list changes. Each recognized category/tab and the Units list can scroll automatically once while visible; touch stops scrolling. The same-account confirmation also allows restoring or starting the provisional Units collection when its visible manifest is recognized. No automatic tab changes or detail requests. On Items or Account, Sync All saves the opened tab privately; use Upload batch once you are ready. On Units, Sync All retains the existing review and upload workflow. Nothing is uploaded without your approval. Delete saved drafts before switching accounts.")
             .setNegativeButton("Cancel",null).setPositiveButton("Confirm",(d,w)->{
                 if(destroyed||checkingSheets||categoryBusy||checkpointBusy||unitPublishDialog||!foreground||ticket!=navigation||!summonerPage()||!url.equals(web.getUrl()))return;
                 categoryBusy=true;final long epoch=++categoryEpoch,unitEpoch=unitWriteEpoch;final boolean recoverUnits=collection==null&&lastDurableUnits==null;
@@ -615,7 +623,7 @@ public final class MainActivity extends Activity {
             staged=AutomaticCategoryCapture.stageCurrent(snapshot,categoryDrafts);
         }catch(java.io.IOException|RuntimeException e){categoryCaptureFailure(mode,"Changed or oversized view could not be saved automatically. Previous drafts retained; nothing sent.");return;}
         if(staged.equals(categoryDrafts)){
-            if(mode==CaptureMode.RENDERED_CATEGORY_SYNC){confirmCapturedBatch(null,ticket,gen,url,renderedCategoryNote(snapshot));return;}
+            if(mode==CaptureMode.RENDERED_CATEGORY_SYNC){showBatchSaved(snapshot,true);return;}
             if(mode==CaptureMode.SYNC||categorySweep!=null)categorySaved(ticket,gen,url,parser,original);
             else if(mode==CaptureMode.MANUAL)status.setText("Identical tab observation already saved. Original timestamp retained.");
             return;
@@ -630,7 +638,7 @@ public final class MainActivity extends Activity {
                 if(collectionPath(web.getUrl())==null){detachCategories();return;}
                 categoryDrafts.clear();categoryDrafts.putAll(staged);
                 status.setText("Privately saved category drafts: "+categoryDrafts.size()+". Distinct views kept separately. No upload yet.");
-                if(mode==CaptureMode.RENDERED_CATEGORY_SYNC&&validCategoryView(ticket,gen,url))confirmCapturedBatch(null,ticket,gen,url,renderedCategoryNote(snapshot));
+                if(mode==CaptureMode.RENDERED_CATEGORY_SYNC&&validCategoryView(ticket,gen,url))showBatchSaved(snapshot,false);
                 else if((mode==CaptureMode.SYNC||categorySweep!=null)&&validCategoryView(ticket,gen,url))categorySaved(ticket,gen,url,parser,original);
                 else if(categorySweep!=null)stopCategorySweep("Category scan interrupted. Saved observations retained.");
             });
@@ -1031,32 +1039,40 @@ public final class MainActivity extends Activity {
         return out.toString();
     }
     private void syncCategories(){
-        if(categoryBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
+        if(domFlow||!foreground||unitPublishDialog||categoryBusy||checkpointBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         if(!categoriesLoaded){resumeCategories(false);return;}
-        if(categoryDrafts.isEmpty()){status.setText("Open Spheres, Items, Squads or Account normally and use Capture category first.");return;}
+        if(categoryDrafts.isEmpty()){status.setText("No saved categories. Open an item tab or Account and press Sync All first.");return;}
         final String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
         if(target.isEmpty()){status.setText("Use Check Sheets first.");return;}
         final java.util.List<ProvisionalCategorySnapshot> drafts=new java.util.ArrayList<>(categoryDrafts.values());
-        final long ticket=navigation;
-        StringBuilder description=new StringBuilder("Confirm these observations are from the same intended account. Account identity is not verified. Each category is a partial snapshot.\n");
+        final long ticket=navigation,gen=collectionGeneration,epoch=categoryEpoch;final String url=web.getUrl();
+        categorySignalSuspended=true;stopCategoryWindowSignals(true);
+        StringBuilder description=new StringBuilder("Confirm these saved observations are from the same intended account. Account identity is not verified. Earlier observations retain original timestamps; no new scan is required. Units already in Sheets are unchanged.\n");
         description.append(categoryDraftSummary(drafts));
-        description.append("\nOnly BF Sync Observations v1 in the approved tracker receives appended provisional rows. No game changes or manual tab edits.");
-        new AlertDialog.Builder(this).setTitle("Sync captured categories?").setMessage(description.toString()).setNegativeButton("Cancel",null)
-            
-            .setPositiveButton("Sync",(d,w)->{
-                if(destroyed||checkingSheets||STORE_WORK.get()||ticket!=navigation||!summonerPage()||!drafts.equals(new java.util.ArrayList<>(categoryDrafts.values()))||!target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker","")))return;
+        description.append("\nOnly BF Sync Observations v1 receives provisional append-only rows. No game changes or manual tab edits.");
+        showUnitConsent(new AlertDialog.Builder(this).setTitle("Upload saved batch?").setMessage(description.toString()).setNegativeButton("Cancel",null)
+            .setPositiveButton("Upload batch",(d,w)->{
+                if(destroyed||!foreground||checkingSheets||STORE_WORK.get()||categoryBusy||checkpointBusy||ticket!=navigation||gen!=collectionGeneration||epoch!=categoryEpoch||!summonerPage()||!url.equals(web.getUrl())||!drafts.equals(new java.util.ArrayList<>(categoryDrafts.values()))||!target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))){status.setText("Saved batch changed; review again. Nothing sent.");return;}
                 pendingTracker=target;pendingUploadAccount=null;pendingProvisional=null;pendingCategories=drafts;startSheetsAuth();
-            }).show();
+            }));
     }
-    private String renderedCategoryNote(ProvisionalCategorySnapshot snapshot){return ("ACCOUNT".equals(snapshot.category)?"Explicit rendered account fields captured; unavailable fields remain unknown.":"Rendered item tab count matched. "+snapshot.records+" rows in this tab.")+" Other drafts remain historical/provisional.";}
+    private void showBatchSaved(ProvisionalCategorySnapshot snapshot,boolean unchanged){
+        // The explicit scanner already stopped passive window signals; do not recapture
+        // this completed tab automatically just because the compact layout was restored.
+        categorySignalSuspended=true;
+        status.setText((unchanged?"Already saved: ":"Saved privately: ")+(snapshot.tab==null?snapshot.category:snapshot.tab)+" ("+snapshot.records+" observations). Open next tab or Upload batch.");
+    }
     private boolean accountRoute(){String u=web==null?null:web.getUrl();return "https://bfrevive.net/my-summoner/account".equals(u)||"https://bfrevive.net/my-summoner/account/".equals(u);}
     private boolean accountCurrent(){return domFlow&&!destroyed&&foreground&&categoriesLoaded&&!checkingSheets&&!STORE_WORK.get()&&!categoryBusy&&!checkpointBusy&&domNav==navigation&&domGeneration==collectionGeneration&&domCategoryEpoch==categoryEpoch&&summonerPage()&&accountRoute()&&java.util.Objects.equals(domUrl,web.getUrl());}
     private void offerAccountSync(){
         if(domFlow||unitSweepActive||categorySweep!=null||!accountRoute())return;
         domFlow=true;unitBrowse.cancelPending();passiveWindowTicket++;passiveCategoryTicket++;domNav=navigation;domGeneration=++collectionGeneration;domCategoryEpoch=categoryEpoch;domUrl=web.getUrl();categorySignalSuspended=true;stopUnitWindowSignals(true);stopCategoryWindowSignals(true);unitPublishDialog=true;
-        AlertDialog d=new AlertDialog.Builder(this).setTitle("Capture account summary").setMessage("Confirm same intended account. Read numeric fields from this opened page only; no profile identifiers, credentials or guessed values. Save privately before reviewing upload.").setNegativeButton("Cancel",null).setPositiveButton("Capture",(dialog,w)->{
-            if(!accountCurrent()){cancelDomFlow();return;}domLayoutPending=true;setDomScanLayout(true);status.setText("Reading account fields...");web.postDelayed(()->{if(accountCurrent())readAccountFields();else if(domFlow)cancelDomFlow();},500);
-        }).create();domDialog=d;d.setOnDismissListener(x->{if(domDialog==d){domDialog=null;if(domFlow&&!domLayoutPending)endDomFlow();}});d.show();
+        if(batchCaptureConfirmed){beginAccountBatchScan();return;}
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("Capture account summary").setMessage("Confirm same intended account for item and account captures during this foreground session. Read numeric fields from this opened page only; no profile identifiers, credentials or guessed values. Save privately; use Upload batch when ready.").setNegativeButton("Cancel",null).setPositiveButton("Capture",(dialog,w)->beginAccountBatchScan()).create();domDialog=d;d.setOnDismissListener(x->{if(domDialog==d){domDialog=null;if(domFlow&&!domLayoutPending)endDomFlow();}});d.show();
+    }
+    private void beginAccountBatchScan(){
+        if(!accountCurrent()){cancelDomFlow();return;}
+        batchCaptureConfirmed=true;domLayoutPending=true;setDomScanLayout(true);status.setText("Reading account fields...");web.postDelayed(()->{if(accountCurrent())readAccountFields();else if(domFlow)cancelDomFlow();},500);
     }
     private void readAccountFields(){
         if(!accountCurrent())return;final long run=domGeneration;final String js;
@@ -1103,9 +1119,12 @@ public final class MainActivity extends Activity {
     private void offerItemSync(){
         if(domFlow||unitSweepActive||categorySweep!=null||!R52ItemHost.allowedUrl(web.getUrl()))return;
         domFlow=true;unitBrowse.cancelPending();passiveWindowTicket++;passiveCategoryTicket++;domNav=navigation;domGeneration=++collectionGeneration;domCategoryEpoch=categoryEpoch;domUrl=web.getUrl();categorySignalSuspended=true;stopUnitWindowSignals(true);stopCategoryWindowSignals(true);unitPublishDialog=true;
-        AlertDialog d=new AlertDialog.Builder(this).setTitle("Scan opened item tab").setMessage("Confirm same intended account. Only the currently selected Items tab is scanned, including Spheres when selected. No automatic tab changes. Previously saved drafts are retained; a completed tab is saved privately before review.").setNegativeButton("Cancel",null).setPositiveButton("Scan tab",(dialog,w)->{
-            if(!itemCurrent()){cancelDomFlow();return;}domLayoutPending=true;setDomScanLayout(true);status.setText("Preparing item scan...");web.postDelayed(()->{if(!itemCurrent()||!domLayoutPending){if(domFlow)cancelDomFlow();return;}domLayoutPending=false;try{itemHost.start();}catch(RuntimeException e){endDomFlow();status.setText("Item scan could not start; prior drafts retained.");}},500);
-        }).create();domDialog=d;d.setOnDismissListener(x->{if(domDialog==d){domDialog=null;if(domFlow&&!domLayoutPending&&!itemHost.active())endDomFlow();}});d.show();
+        if(batchCaptureConfirmed){beginItemBatchScan();return;}
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("Scan opened item tab").setMessage("Confirm same intended account. Only the currently selected Items tab is scanned, including Spheres when selected. No automatic tab changes. This confirmation applies to item and account captures during this foreground session. Completed tabs are saved privately; use Upload batch once ready.").setNegativeButton("Cancel",null).setPositiveButton("Scan tab",(dialog,w)->beginItemBatchScan()).create();domDialog=d;d.setOnDismissListener(x->{if(domDialog==d){domDialog=null;if(domFlow&&!domLayoutPending&&!itemHost.active())endDomFlow();}});d.show();
+    }
+    private void beginItemBatchScan(){
+        if(!itemCurrent()){cancelDomFlow();return;}
+        batchCaptureConfirmed=true;domLayoutPending=true;setDomScanLayout(true);status.setText("Preparing item scan...");web.postDelayed(()->{if(!itemCurrent()||!domLayoutPending){if(domFlow)cancelDomFlow();return;}domLayoutPending=false;try{itemHost.start();}catch(RuntimeException e){endDomFlow();status.setText("Item scan could not start; prior drafts retained.");}},500);
     }
     private void offerDomSync(){
         if(domFlow||domHost==null||unitSweepActive||categorySweep!=null||!R50DomUnitHost.allowedUrl(web.getUrl()))return;
@@ -1360,7 +1379,7 @@ public final class MainActivity extends Activity {
         });
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(web!=null){scheduleCollectionCapture();schedulePassiveUnitWindow();updateUnitWindowSignals();updateCategoryWindowSignals();}}
-    @Override protected void onPause(){cancelDomFlow();unitBrowse.disable();cancelCategorySweep();cancelUnitSweep();categoryBrowseScanEnabled=false;categoryBrowseVisits.clear();categorySignalSuspended=false;stopUnitWindowSignals(true);stopCategoryWindowSignals(true);passiveCategoryTicket++;foreground=false;collectionGeneration++;super.onPause();}
+    @Override protected void onPause(){cancelDomFlow();batchCaptureConfirmed=false;unitBrowse.disable();cancelCategorySweep();cancelUnitSweep();categoryBrowseScanEnabled=false;categoryBrowseVisits.clear();categorySignalSuspended=false;stopUnitWindowSignals(true);stopCategoryWindowSignals(true);passiveCategoryTicket++;foreground=false;collectionGeneration++;super.onPause();}
     private void inspectPage() {
         if(!summonerPage()) { status.setText("Open a loaded My Summoner page first."); return; }
         final long ticket=navigation;
@@ -1704,20 +1723,23 @@ public final class MainActivity extends Activity {
         if(!STORE_WORK.compareAndSet(false,true)){finishCheck("Another operation is in progress.");return;}
         status.setText(categories!=null?"Verifying destination and uploading captured categories...":provisional!=null?"Verifying destination and uploading provisional details...":uploadAccount==null?"Checking sync tab header...":"Verifying destination and uploading saved snapshots...");
         new Thread(()->{
-            String message;
-            boolean verified=false;
+            String message,compact=null;
+            boolean verified=false,problem=true;
             try{
                 GoogleSheetsTransport transport=new GoogleSheetsTransport(target,()->token);
                 if(!SheetsSnapshot.HEADER.equals(transport.readHeader()))message="Sync tab header mismatch. Nothing sent.";
                 else if(categories!=null){
                     java.util.Map<String,String> outcomes=new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),new SheetsWriter(transport)).publishCapturedGrouped(provisional,categories);
-                    message="Captured sync results (unverified identity):\n"+SyncCoordinator.capturedSummary(outcomes)+"\nRetry unconfirmed drafts from private storage. Conflicting prior rows are not overwritten.";
+                    R53SyncFeedback feedback=R53SyncFeedback.captured(outcomes);
+                    problem=!feedback.success;compact=feedback.status;
+                    message="Captured sync results (unverified identity):\n"+SyncCoordinator.capturedSummary(outcomes)+"\nConflicting prior rows are not overwritten."+(problem?" Retry unconfirmed drafts from private storage.":"");
                 }
                 else if(provisional!=null){
                     SheetsWriter.Outcome outcome=new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),new SheetsWriter(transport)).publishProvisionalUnits(provisional);
+                    problem=false;compact="Units: "+(outcome==SheetsWriter.Outcome.WRITTEN?"written":"already present")+". See Saved categories > Last upload result.";
                     message="Provisional subset confirmed by readback. Details: "+provisional.details+"; "+(outcome==SheetsWriter.Outcome.WRITTEN?"new snapshot written":"identical snapshot already present")+". Account and copy identity remain unverified.";
                 }
-                else if(uploadAccount==null){verified=true;message="Tracker sync header verified. Use Sync captured units for provisional collection uploads.";}
+                else if(uploadAccount==null){verified=true;problem=false;message="Tracker sync header verified. Use Sync captured units for provisional collection uploads.";}
                 else{
                     SyncCoordinator.Report report=new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),new SheetsWriter(transport)).uploadSaved(uploadAccount);
                     StringBuilder detail=new StringBuilder("Saved history only. Confirmed snapshots: ").append(report.confirmedSnapshots()).append("\nCategories with failures: ").append(report.failures());
@@ -1725,18 +1747,21 @@ public final class MainActivity extends Activity {
                         SyncCoordinator.CategoryResult r=item.getValue();
                         detail.append("\n").append(item.getKey().name()).append(": ").append(r.local.name()).append(", ").append(r.remote.name()).append("; records ").append(r.records).append("; new ").append(r.uploaded).append(", existing ").append(r.alreadyPresent);
                     }
-                    if(report.failures()>0)detail.append("\nSaved history retained. Retry after resolving errors.");
+                    problem=report.failures()>0;
+                    if(problem)detail.append("\nSaved history retained. Retry after resolving errors.");
+                    compact="Saved history: "+report.confirmedSnapshots()+" confirmed snapshots; "+report.failures()+" category failures.";
                     message=detail.toString();
                 }
             }catch(java.io.IOException|RuntimeException e){message="Tracker operation failed or could not be confirmed. Saved history retained. Verify OAuth, per-file grant and Sheets API.";}
             finally{STORE_WORK.set(false);}
-            final String shown=message;
-            final boolean connected=verified;
+            final String shown=message,brief=compact==null?message:compact;
+            final boolean connected=verified,failed=problem;
             runOnUiThread(()->{
                 if(destroyed)return;
                 if(connected)getPreferences(MODE_PRIVATE).edit().putString("approved_tracker",target).apply();
-                finishCheck(shown);
-                if(uploadAccount!=null||provisional!=null||categories!=null)new AlertDialog.Builder(this).setTitle(provisional!=null?"Provisional sync result":"Upload saved result").setMessage(shown).setPositiveButton("Close",null).show();
+                if(uploadAccount!=null||provisional!=null||categories!=null)lastUploadDetails=shown;
+                finishCheck(brief);
+                if(failed&&foreground&&(uploadAccount!=null||provisional!=null||categories!=null))new AlertDialog.Builder(this).setTitle("Sync needs attention").setMessage(shown).setPositiveButton("Close",null).show();
             });
         },"sheets-sync-worker").start();
     }
