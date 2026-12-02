@@ -1209,7 +1209,44 @@ public final class MainActivity extends Activity {
     }
     private void beginItemBatchScan(){
         if(!itemCurrent()){cancelDomFlow();return;}
-        batchCaptureConfirmed=true;domLayoutPending=true;setDomScanLayout(true);status.setText("Preparing item scan...");web.postDelayed(()->{if(!itemCurrent()||!domLayoutPending){if(domFlow)cancelDomFlow();return;}domLayoutPending=false;try{itemHost.start();}catch(RuntimeException e){endDomFlow();status.setText("Item scan could not start; prior drafts retained.");}},500);
+        batchCaptureConfirmed=true;domLayoutPending=true;setDomScanLayout(true);status.setText("Preparing item scan...");web.postDelayed(()->{if(!itemCurrent()||!domLayoutPending){if(domFlow)cancelDomFlow();return;}readSphereOrStartItemScan();},500);
+    }
+    /** The same explicit item/account consent covers a normally opened sphere dialog.
+     * No reset/scroll if any modal is present, and no additional site requests. */
+    private void readSphereOrStartItemScan(){
+        if(!itemCurrent()||!domLayoutPending){cancelDomFlow();return;}
+        final long run=domGeneration;final String js;
+        try{js="(function(){"+collectionScript("r58_sphere_capture.js")+"\nreturn BFRSphereCapture.read(document);})()";}
+        catch(java.io.IOException e){endDomFlow();status.setText("Sphere capture unavailable; prior drafts retained.");return;}
+        final boolean[] finished={false};
+        web.postDelayed(()->{if(!finished[0]&&itemCurrent()&&run==domGeneration){finished[0]=true;endDomFlow();status.setText("Item/dialog readiness timed out; prior drafts retained.");}},8000);
+        web.evaluateJavascript(js,first->{
+            if(finished[0]||!itemCurrent()||run!=domGeneration)return;
+            try{
+                if(first==null||first.length()>32768)throw new java.io.IOException("dialog response");
+                org.json.JSONObject initial=new org.json.JSONObject(first);
+                if(!initial.getBoolean("ok")&&"NO_DIALOG".equals(initial.optString("code"))){
+                    finished[0]=true;domLayoutPending=false;itemHost.start();return;
+                }
+                if(!initial.getBoolean("ok")){finished[0]=true;String code=initial.optString("code","SPHERE_READ_FAILED");endDomFlow();status.setText("Dialog capture stopped: "+(code.matches("[A-Z_]{1,50}")?code:"SPHERE_READ_FAILED")+". Prior drafts retained.");return;}
+                web.postDelayed(()->{if(finished[0]||!itemCurrent()||run!=domGeneration)return;web.evaluateJavascript(js,second->{
+                    if(finished[0]||!itemCurrent()||run!=domGeneration)return;finished[0]=true;
+                    try{
+                        if(!first.equals(second))throw new java.io.IOException("unstable dialog");
+                        org.json.JSONObject obj=new org.json.JSONObject(second);
+                        org.json.JSONArray data=obj.getJSONArray("rows");if(data.length()<1||data.length()>65)throw new java.io.IOException("dialog rows");
+                        java.util.List<java.util.Map<String,String>> rows=new java.util.ArrayList<>();
+                        for(int i=0;i<data.length();i++){
+                            org.json.JSONObject row=data.getJSONObject(i);java.util.Map<String,String> fields=new java.util.TreeMap<>();
+                            java.util.Iterator<String> keys=row.keys();while(keys.hasNext()){String k=keys.next();Object v=row.get(k);if(!(v instanceof String))throw new java.io.IOException("dialog field");fields.put(k,(String)v);}rows.add(fields);
+                        }
+                        ProvisionalCategorySnapshot snapshot=R58SphereEvidence.create(domUrl,obj.getString("tab"),rows,System.currentTimeMillis());
+                        String url=domUrl;boolean uploadView=domReviewAfter;endDomFlow();categorySignalSuspended=true;
+                        keepCategory(snapshot,navigation,collectionGeneration,url,uploadView?CaptureMode.RENDERED_CATEGORY_UPLOAD:CaptureMode.RENDERED_CATEGORY_SYNC);
+                    }catch(java.io.IOException|org.json.JSONException|RuntimeException e){endDomFlow();status.setText("Sphere evidence not confirmed; prior drafts retained.");}
+                });},350);
+            }catch(java.io.IOException|org.json.JSONException|RuntimeException e){finished[0]=true;endDomFlow();status.setText("Item scan could not start; prior drafts retained.");}
+        });
     }
     private void offerDomSync(){
         if(domFlow||domHost==null||unitSweepActive||categorySweep!=null||!R50DomUnitHost.allowedUrl(web.getUrl()))return;
