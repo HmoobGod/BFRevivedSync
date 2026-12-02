@@ -21,7 +21,8 @@ public final class MainActivity extends Activity {
     private WebView web;
     private R50DomUnitHost domHost;
     private R52ItemHost itemHost;
-    private boolean domFlow,domHistorical,domReviewAfter;
+    private boolean domFlow,domHistorical,domReviewAfter,domPassiveOpened;
+    private final R57OpenedVisit openedVisit=new R57OpenedVisit();
     private long domNav,domGeneration,domCategoryEpoch;
     private String domUrl;
     private AlertDialog domDialog;
@@ -131,7 +132,7 @@ public final class MainActivity extends Activity {
             public void complete(ProvisionalCategorySnapshot snapshot){if(!itemCurrent()){cancelDomFlow();return;}String url=domUrl;boolean review=domReviewAfter;endDomFlow();categorySignalSuspended=true;if(review)keepCategory(snapshot,navigation,collectionGeneration,url,CaptureMode.RENDERED_CATEGORY_UPLOAD);else keepCategory(snapshot,navigation,collectionGeneration,url,CaptureMode.RENDERED_CATEGORY_SYNC);}
             public void stopped(String code){if(!domFlow)return;endDomFlow();if(!destroyed)status.setText("Item scan stopped: "+code+". Prior saved drafts retained.");}
         });
-        web.setOnTouchListener((view,event)->{if(domFlow){cancelDomFlow();return false;}if(unitBrowse.cancelPending()){collectionGeneration++;categorySignalSuspended=false;updateCategoryWindowSignals();}if(unitSweepActive)stopUnitSweep("Unit scan stopped by touch. Saved observations retained.");if(categorySweep!=null)stopCategorySweep("Category scan stopped by touch. Saved observations retained.");return false;});
+        web.setOnTouchListener((view,event)->{if(domFlow){cancelDomFlow();return false;}if(R54OpenedEvidence.allowed(web.getUrl()))passiveCategoryTicket++;if(unitBrowse.cancelPending()){collectionGeneration++;categorySignalSuspended=false;updateCategoryWindowSignals();}if(unitSweepActive)stopUnitSweep("Unit scan stopped by touch. Saved observations retained.");if(categorySweep!=null)stopCategorySweep("Category scan stopped by touch. Saved observations retained.");return false;});
         web.setOnScrollChangeListener((view,x,y,oldX,oldY)->{if(x!=oldX||y!=oldY)schedulePassiveUnitWindow();});
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
@@ -156,7 +157,7 @@ public final class MainActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
                 cancelDomFlow();
                 unitBrowse.cancelPending();cancelCategorySweep();cancelUnitSweep();stopUnitWindowSignals(false);stopCategoryWindowSignals(false);categorySignalSuspended=false;
-                navigation++; loaded=false; collectionGeneration++;
+                navigation++; loaded=false; collectionGeneration++;openedVisit.observe(url,navigation,categoryEpoch);
                 if(collectionPath(url)==null&&!R54OpenedEvidence.squad(url))detachCategories();
                 checkCollectionRoute(url);
                 if(!trusted(Uri.parse(url)))previousDetailPath=null;
@@ -170,7 +171,7 @@ public final class MainActivity extends Activity {
                 }
             }
             @Override public void doUpdateVisitedHistory(WebView view,String url,boolean reload){
-                cancelDomFlow();
+                cancelDomFlow();openedVisit.observe(url,navigation,categoryEpoch);
                 if(unitBrowse.cancelPending())collectionGeneration++;if(unitSweepActive)cancelUnitSweep();cancelCategorySweep();
                 if(url.equals(web.getUrl())&&collectionPath(url)==null&&!R54OpenedEvidence.squad(url))detachCategories();
                 if(url.equals(web.getUrl())){
@@ -597,7 +598,7 @@ public final class MainActivity extends Activity {
         if(categoryBusy||checkpointBusy||unitPublishDialog||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         final long ticket=navigation;final String url=web.getUrl();
         new AlertDialog.Builder(this).setTitle("Resume or initialize categories?")
-            .setMessage("Confirm this is the same intended Revived account as any saved unit and category drafts. Saved observations, including recovered unit history, keep their original timestamps and are not verified account inventory. During this foreground session, supported unambiguous inventory views you open normally are saved automatically, including settled same-page tab and list changes. Each recognized category/tab and the Units list can scroll automatically once while visible; touch stops scrolling. The same-account confirmation also allows restoring or starting the provisional Units collection when its visible manifest is recognized. No automatic tab changes or detail requests. On Items, Account, squad detail or unit detail, Sync All saves the opened view privately; use Upload batch once you are ready. On Units, Sync All retains the existing review and upload workflow. Nothing is uploaded without your approval. Delete saved drafts before switching accounts.")
+            .setMessage("Confirm this is the same intended Revived account as any saved unit and category drafts. Saved observations, including recovered unit history, keep their original timestamps and are not verified account inventory. During this foreground session, supported unambiguous inventory views you open normally are saved automatically, including settled same-page tab and list changes. Each recognized category/tab and the Units list can scroll automatically once while visible; touch stops scrolling. The same-account confirmation also allows restoring or starting the provisional Units collection when its visible manifest is recognized. Normally opened squad formations and unit details are also saved once per eligible foreground visit when their rendered layout is recognized. No automatic tab changes or detail requests. On Items, Account, squad detail or unit detail, Sync All saves the opened view privately; use Upload batch once you are ready. On Units, Sync All retains the existing review and upload workflow. Nothing is uploaded without your approval. Delete saved drafts before switching accounts.")
             .setNegativeButton("Cancel",null).setPositiveButton("Confirm",(d,w)->{
                 if(destroyed||checkingSheets||categoryBusy||checkpointBusy||unitPublishDialog||!foreground||ticket!=navigation||!summonerPage()||!url.equals(web.getUrl()))return;
                 categoryBusy=true;final long epoch=++categoryEpoch,unitEpoch=unitWriteEpoch;final boolean recoverUnits=collection==null&&lastDurableUnits==null;
@@ -726,7 +727,7 @@ public final class MainActivity extends Activity {
     private boolean categorySignalEligible(){
         if(domFlow||web==null||destroyed||unitSweepActive||categorySweep!=null||!foreground||!automaticCategories||!categoriesLoaded||categorySignalSuspended||!summonerPage())return false;
         String path=collectionPath(web.getUrl());
-        return path!=null&&(collection==null||!collection.isList(path)&&!collection.isKnown(path));
+        return !R54OpenedEvidence.allowed(web.getUrl())&&path!=null&&(collection==null||!collection.isList(path)&&!collection.isKnown(path));
     }
     private void stopCategoryWindowSignals(boolean disconnect){
         categorySignalEpoch++;categorySignalArmed=false;passiveCategoryTicket++;
@@ -752,6 +753,21 @@ public final class MainActivity extends Activity {
         });
     }
     private void schedulePassiveCategoryCapture(){
+        String current=web==null?null:web.getUrl();
+        openedVisit.observe(current,navigation,categoryEpoch);
+        if(R54OpenedEvidence.allowed(current)){
+            // Use only normal owner visits, after the same-account foreground opt-in.
+            if(!categoryBrowseScanEnabled||!automaticCategories||domFlow||unitSweepActive||categorySweep!=null||unitBrowse.pending()||unitPublishDialog||checkpointBusy||!validCategoryView(navigation,collectionGeneration,current))return;
+            String path=collectionPath(current);
+            if(collection!=null&&collection.needs(path))return; // legacy guided capture owns this visit
+            final long ticket=navigation,gen=collectionGeneration,epoch=categoryEpoch;
+            final long passive=++passiveCategoryTicket;
+            web.postDelayed(()->{
+                if(passive!=passiveCategoryTicket||epoch!=categoryEpoch||!categoryBrowseScanEnabled||!automaticCategories||domFlow||unitSweepActive||categorySweep!=null||unitBrowse.pending()||unitPublishDialog||checkpointBusy||!validCategoryView(ticket,gen,current)||!openedVisit.claim(current,ticket,epoch))return;
+                beginPassiveOpenedEvidence(current);
+            },1100);
+            return;
+        }
         if(!categorySignalEligible()||categoryBusy||unitPublishDialog||checkingSheets||STORE_WORK.get()||checkpointBusy)return;
         String path=collectionPath(web.getUrl());
         if(path==null||collection!=null&&(collection.isList(path)||collection.isKnown(path)))return;
@@ -1105,6 +1121,11 @@ public final class MainActivity extends Activity {
         if(batchCaptureConfirmed){beginOpenedEvidence();return;}
         AlertDialog d=new AlertDialog.Builder(this).setTitle("Capture opened page").setMessage("Confirm same intended account. Save rendered squad or unit detail observations privately. No other pages are requested; missing details remain unknown. Upload batch when ready.").setNegativeButton("Cancel",null).setPositiveButton("Capture",(dialog,w)->beginOpenedEvidence()).create();domDialog=d;d.setOnDismissListener(x->{if(domDialog==d){domDialog=null;if(domFlow&&!domLayoutPending)endDomFlow();}});d.show();
     }
+    /** Passive capture reuses the exact existing two-read parser and archive, without hiding controls or asking for upload. */
+    private void beginPassiveOpenedEvidence(String url){
+        domFlow=true;domPassiveOpened=true;unitBrowse.cancelPending();passiveWindowTicket++;passiveCategoryTicket++;domNav=navigation;domGeneration=++collectionGeneration;domCategoryEpoch=categoryEpoch;domUrl=url;categorySignalSuspended=true;stopUnitWindowSignals(true);stopCategoryWindowSignals(true);unitPublishDialog=true;
+        status.setText("Saving opened view privately...");readOpenedEvidence();
+    }
     private void beginOpenedEvidence(){
         if(!openedEvidenceCurrent()){cancelDomFlow();return;}
         batchCaptureConfirmed=true;domLayoutPending=true;setDomScanLayout(true);status.setText("Reading opened page...");web.postDelayed(()->{if(openedEvidenceCurrent())readOpenedEvidence();else if(domFlow)cancelDomFlow();},500);
@@ -1117,7 +1138,7 @@ public final class MainActivity extends Activity {
             if(!openedEvidenceCurrent()||run!=domGeneration)return;
             try{if(first==null||!first.equals(second)||second.length()>32768)throw new java.io.IOException("unstable");org.json.JSONObject o=new org.json.JSONObject(second);if(!o.getBoolean("ok")){String code=o.optString("code","OPENED_READ_FAILED");endDomFlow();status.setText("Capture stopped: "+(code.matches("[A-Z_]{1,50}")?code:"OPENED_READ_FAILED")+". Prior drafts retained.");return;}
                 org.json.JSONArray data=o.getJSONArray("rows");if(data.length()>12)throw new java.io.IOException("rows");java.util.List<java.util.Map<String,String>> rows=new java.util.ArrayList<>();for(int i=0;i<data.length();i++){org.json.JSONObject row=data.getJSONObject(i);java.util.Map<String,String> fields=new java.util.TreeMap<>();java.util.Iterator<String> keys=row.keys();while(keys.hasNext()){String k=keys.next();Object v=row.get(k);if(!(v instanceof String))throw new java.io.IOException("field");fields.put(k,(String)v);}rows.add(fields);}
-                ProvisionalCategorySnapshot snapshot=R54OpenedEvidence.create(domUrl,o.getString("category"),o.getString("tab"),rows,System.currentTimeMillis());String url=domUrl;boolean review=domReviewAfter;endDomFlow();categorySignalSuspended=true;if(review)keepCategory(snapshot,navigation,collectionGeneration,url,CaptureMode.RENDERED_CATEGORY_UPLOAD);else keepCategory(snapshot,navigation,collectionGeneration,url,CaptureMode.RENDERED_CATEGORY_SYNC);
+                ProvisionalCategorySnapshot snapshot=R54OpenedEvidence.create(domUrl,o.getString("category"),o.getString("tab"),rows,System.currentTimeMillis());String url=domUrl;boolean passive=domPassiveOpened;boolean review=domReviewAfter;endDomFlow();categorySignalSuspended=true;if(passive){categorySignalSuspended=false;keepCategory(snapshot,navigation,collectionGeneration,url,CaptureMode.PASSIVE);}else if(review)keepCategory(snapshot,navigation,collectionGeneration,url,CaptureMode.RENDERED_CATEGORY_UPLOAD);else keepCategory(snapshot,navigation,collectionGeneration,url,CaptureMode.RENDERED_CATEGORY_SYNC);
             }catch(java.io.IOException|org.json.JSONException|RuntimeException e){endDomFlow();status.setText("Opened-page evidence rejected; prior drafts retained.");}
         });},350);});
     }
@@ -1170,7 +1191,7 @@ public final class MainActivity extends Activity {
         return domFlow&&!destroyed&&foreground&&categoriesLoaded&&!checkingSheets&&!STORE_WORK.get()&&!categoryBusy&&!checkpointBusy&&domNav==navigation&&domGeneration==collectionGeneration&&domCategoryEpoch==categoryEpoch&&summonerPage()&&R50DomUnitHost.allowedUrl(web.getUrl())&&java.util.Objects.equals(domUrl,web.getUrl());
     }
     private void endDomFlow(){
-        if(!domFlow)return;domReviewAfter=false;domFlow=false;domLayoutPending=false;setDomScanLayout(false);collectionGeneration++;passiveWindowTicket++;passiveCategoryTicket++;
+        if(!domFlow)return;domPassiveOpened=false;domReviewAfter=false;domFlow=false;domLayoutPending=false;setDomScanLayout(false);collectionGeneration++;passiveWindowTicket++;passiveCategoryTicket++;
         AlertDialog old=domDialog;domDialog=null;if(old!=null&&old.isShowing())old.dismiss();
         unitPublishDialog=false;categorySignalSuspended=false;
     }
