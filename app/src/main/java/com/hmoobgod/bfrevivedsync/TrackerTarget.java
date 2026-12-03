@@ -12,6 +12,10 @@ public final class TrackerTarget {
         if(approvedId==null||!ID.matcher(approvedId).matches())throw new IllegalArgumentException("Approved tracker required");
         return "https://docs.google.com/spreadsheets/d/"+approvedId+"/edit#gid=2055";
     }
+    public static String managedEquipmentUrl(String approvedId) {
+        if(approvedId==null||!ID.matcher(approvedId).matches())throw new IllegalArgumentException("Approved tracker required");
+        return "https://docs.google.com/spreadsheets/d/"+approvedId+"/edit#gid=2058";
+    }
     public static String parse(String input) {
         if(input==null)throw new IllegalArgumentException("Enter the designated tracker URL or ID");
         String s=input.trim();

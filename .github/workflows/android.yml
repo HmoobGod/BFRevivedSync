@@ -153,6 +153,7 @@ jobs:
           javac --release 8 -sourcepath app/src/main/java -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R55TrackerViewTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R55TrackerViewTest
           python3 tests/r55_managed_views_test.py
+          python3 tests/r61_equipment_view_test.py
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R56OpenedUploadTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R56OpenedUploadTest
           python3 tests/r56_activity_wiring_test.py
@@ -188,7 +189,7 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r60-roster-changes
+          name: bf-sync-r61-sphere-tracker
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
@@ -215,12 +216,12 @@ jobs:
 
       - name: Exact source backup
         run: |
-          git archive --format=zip --output="$RUNNER_TEMP/bf-sync-r60-source.zip" HEAD
-          git rev-parse HEAD > "$RUNNER_TEMP/bf-sync-r60-source-commit.txt"
+          git archive --format=zip --output="$RUNNER_TEMP/bf-sync-r61-source.zip" HEAD
+          git rev-parse HEAD > "$RUNNER_TEMP/bf-sync-r61-source-commit.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r60-source
+          name: bf-sync-r61-source
           path: |
-            ${{ runner.temp }}/bf-sync-r60-source.zip
-            ${{ runner.temp }}/bf-sync-r60-source-commit.txt
+            ${{ runner.temp }}/bf-sync-r61-source.zip
+            ${{ runner.temp }}/bf-sync-r61-source-commit.txt
           if-no-files-found: error

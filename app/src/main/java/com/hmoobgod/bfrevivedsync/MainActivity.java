@@ -558,7 +558,7 @@ public final class MainActivity extends Activity {
     private void categoryMenu(){
         if(categoryBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         new AlertDialog.Builder(this).setTitle("Private provisional category drafts")
-            .setItems(new String[]{"Resume / initialize drafts","Review saved drafts","Sync non-unit categories","Sync captured units only","Open public item catalog","Companion reference","Latest quantity evidence","Delete saved category drafts","Last upload result","Open synced roster","Sync opened + upload"},(d,i)->{
+            .setItems(new String[]{"Resume / initialize drafts","Review saved drafts","Sync non-unit categories","Sync captured units only","Open public item catalog","Companion reference","Latest quantity evidence","Delete saved category drafts","Last upload result","Open synced roster","Sync opened + upload","Open synced equipment"},(d,i)->{
                 if(i==0)resumeCategories(false);
                 else if(i==1){
                     if(!categoriesLoaded){resumeCategories(false);return;}
@@ -577,6 +577,7 @@ public final class MainActivity extends Activity {
                 }
                 else if(i==9){openManagedRoster();}
                 else if(i==10){syncOpenedAndReview();}
+                else if(i==11){openManagedEquipment();}
                 else if(i==8){
                     new AlertDialog.Builder(this).setTitle("Last upload result").setMessage(lastUploadDetails.isEmpty()?"No upload result in this session.":lastUploadDetails).setPositiveButton("Close",null).show();
                 }
@@ -589,6 +590,14 @@ public final class MainActivity extends Activity {
         String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
         final String link;
         try{link=TrackerTarget.managedRosterUrl(target);}catch(IllegalArgumentException e){status.setText("Approve the designated tracker with Check Sheets first.");return;}
+        try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(link)));}
+        catch(android.content.ActivityNotFoundException e){status.setText("No browser available to open the tracker.");}
+    }
+    private void openManagedEquipment(){
+        if(!foreground||domFlow||categoryBusy||checkpointBusy||checkingSheets||STORE_WORK.get())return;
+        String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
+        final String link;
+        try{link=TrackerTarget.managedEquipmentUrl(target);}catch(IllegalArgumentException e){status.setText("Approve the designated tracker with Check Sheets first.");return;}
         try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(link)));}
         catch(android.content.ActivityNotFoundException e){status.setText("No browser available to open the tracker.");}
     }

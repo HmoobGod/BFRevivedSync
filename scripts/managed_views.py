@@ -4,6 +4,7 @@ Run with fresh metadata and source header JSON from the explicitly approved trac
 Refuse existing view names/IDs; never edit a pre-existing tab.
 """
 import json, sys
+import r61_equipment_view as wearer_view
 SOURCE = 'BF Sync Observations v1'
 HEADER = 'snapshot_id account_scope category snapshot_at coverage record_id last_seen_at field value field_observed_at source status'.split()
 def c(col): return f"'{SOURCE}'!{col}2:{col}"
@@ -35,7 +36,7 @@ def generate(meta,header):
         if any(x['title']==title or x['sheetId']==sid for x in props): raise ValueError('Managed view already exists; do not overwrite')
     result=[]
     for sid,title,n,note,headers,formulas,widths in VIEWS:
-        result.append({'addSheet':{'properties':{'sheetId':sid,'title':title,'gridProperties':{'rowCount':n,'columnCount':max(8,len(headers)),'frozenRowCount':2,'frozenColumnCount':1 if sid==2055 else 0}}}})
+        result.append({'addSheet':{'properties':{'sheetId':sid,'title':title,'gridProperties':{'rowCount':n,'columnCount':17 if sid==2058 else max(8,len(headers)),'frozenRowCount':2,'frozenColumnCount':1 if sid==2055 else 0}}}})
     for sid,title,n,note,headers,formulas,widths in VIEWS:
         def write(row,col,val,formula=False):
             return {'updateCells':{'start':{'sheetId':sid,'rowIndex':row,'columnIndex':col},'rows':[{'values':[{'userEnteredValue':{'formulaValue' if formula else 'stringValue':val}}]}],'fields':'userEnteredValue'}}
@@ -45,6 +46,7 @@ def generate(meta,header):
             if f is not None: result.append(write(2,col,f,True))
         result.append({'repeatCell':{'range':{'sheetId':sid,'startRowIndex':1,'endRowIndex':2,'startColumnIndex':0,'endColumnIndex':len(headers)},'cell':{'userEnteredFormat':{'backgroundColor':{'red':.89,'green':.91,'blue':.93},'textFormat':{'bold':True},'wrapStrategy':'WRAP'}},'fields':'userEnteredFormat'}})
         for col,width in enumerate(widths): result.append({'updateDimensionProperties':{'range':{'sheetId':sid,'dimension':'COLUMNS','startIndex':col,'endIndex':col+1},'properties':{'pixelSize':width},'fields':'pixelSize'}})
+    result.extend(wearer_view.section())
     return {'requests':result}
 if __name__=='__main__':
     if len(sys.argv)!=3: sys.exit('Usage: managed_views.py fresh-metadata.json observation-header.json')

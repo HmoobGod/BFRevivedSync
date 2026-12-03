@@ -144,6 +144,7 @@ jobs:
           javac --release 8 -sourcepath app/src/main/java -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R55TrackerViewTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R55TrackerViewTest
           python3 tests/r55_managed_views_test.py
+          python3 tests/r61_equipment_view_test.py
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R56OpenedUploadTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R56OpenedUploadTest
           python3 tests/r56_activity_wiring_test.py
