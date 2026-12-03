@@ -175,11 +175,13 @@ final class R73BulkCapture {
             Map<String,String> account = fields(data.getJSONObject("account"));
             if (!Integer.toString(expected).equals(account.get("unit_box_used"))) throw new IOException("bulk count mismatch");
             records.add(new R73BulkData.Record("ACCOUNT","current",account));
-            final ProvisionalUnitSnapshot snapshot = ProvisionalUnitSnapshot.createBulk(observedAt,expected,records);
+            final String scope = data.getString("scope");
+            final ProvisionalUnitSnapshot snapshot = ProvisionalUnitSnapshot.createBulk(observedAt,expected,scope,records);
             final String summary = expected + " unique owned copies matched the profile’s box count. " +
                 detailed + " copies included Imp, SP or ordered sphere evidence.\n" +
                 count(records,"ITEMS") + " item records, " + count(records,"SPHERES") + " sphere records, " +
-                count(records,"SQUADS") + " squad records, and " + account.size() + " account fields.";
+                count(records,"SQUADS") + " squad records, and " + account.size() + " account fields." +
+                ("UNVERIFIED".equals(scope)?" Incremental matching is unavailable for this capture.":"");
             web.post(() -> {
                 if (!active || current != generation || !ITEMS.equals(web.getUrl())) return;
                 stop();

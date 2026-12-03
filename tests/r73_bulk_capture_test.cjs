@@ -4,11 +4,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
+const {webcrypto,createHash} = require('node:crypto');
+const settled = () => new Promise(resolve => setImmediate(resolve));
 
 const source = fs.readFileSync('app/src/main/assets/r73_bulk_capture.js','utf8');
 const url = 'https://bfrevive.net/companion/api/profile';
 
-function setup(pathname = '/my-summoner/items') {
+function setup(pathname = '/my-summoner/items', key = '') {
   class Response {
     constructor(url, body, status = 200) {
       this.url = url;
@@ -19,11 +21,11 @@ function setup(pathname = '/my-summoner/items') {
     json() { return this.promise; }
   }
   let visible = true;
-  const root = {Response, location:{origin:'https://bfrevive.net',pathname,search:'',hash:''},
+  const root = {Response, crypto:webcrypto, location:{origin:'https://bfrevive.net',pathname,search:'',hash:''},
     document:{getElementById:() => visible ? {textContent:'Items'} : null,querySelector:() => ({})}};
   root.top = root;
   const original = Response.prototype.json;
-  vm.runInNewContext(source,{window:root,URL});
+  vm.runInNewContext(source.replace('__BF_INSTALL_KEY__',key),{window:root,URL,TextEncoder});
   return { root, Response, original, hide:() => { visible = false; }, show:() => { visible = true; } };
 }
 
@@ -45,6 +47,7 @@ test('large profile keeps duplicate species separate and only transfers allowlis
   const res = new Response(url,profile(copies));
   assert.equal(res.json(),res.promise);
   await res.promise;
+  await settled();
   const output = root.__bfBulkCapture.take();
   assert.equal(output.code,'READY');
   assert.equal(output.units.length,2882);
@@ -84,6 +87,7 @@ test('Items readiness, route and envelope are enforced',async () => {
   await new Response(url,profile([{user_unit_id:4,unit_id:100}])).json();
   assert.equal(root.__bfBulkCapture.take(),null);
   show();
+  await settled();
   assert.equal(root.__bfBulkCapture.take().code,'READY');
   const bad = setup();
   await new bad.Response(url,{ok:false,data:profile([]).data}).json();
@@ -108,4 +112,19 @@ test('cancellation suppresses pending materialization and preserves the site par
   await parsed;
   assert.equal(root.__bfBulkCapture,undefined);
   assert.equal(Response.prototype.json,original);
+});
+
+
+test('the opaque account scope uses the installation key and transfers no friend ID',async () => {
+  const key = 'a'.repeat(64), {root,Response} = setup('/my-summoner/items',key);
+  const data = profile([{user_unit_id:4,unit_id:100}]);
+  data.data.player.friend_id = 1234567;
+  await new Response(url,data).json();
+  let captured;
+  for (let i = 0; i < 40 && !captured; i++) {
+    await new Promise(resolve => setTimeout(resolve,5));
+    captured = root.__bfBulkCapture.take();
+  }
+  assert.equal(captured.scope,'bulk-' + createHash('sha256').update('bf-revived-sync-account-v1:' + key + ':1234567').digest('hex'));
+  assert.doesNotMatch(JSON.stringify(captured),/1234567|friend_id/);
 });

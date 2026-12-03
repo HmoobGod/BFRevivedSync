@@ -72,8 +72,9 @@ public final class ProvisionalUnitSnapshot {
         return new ProvisionalUnitSnapshot(rows,0,checked.copies.size(),checked.copies.size());
     }
     /** Bulk records share the managed append-only tab and its bounded readback path. */
-    static ProvisionalUnitSnapshot createBulk(long observedAt, int expected, List<R73BulkData.Record> records) throws IOException {
-        if (observedAt <= 0 || expected < 1 || expected > 5000 || records.size() > 7601) throw new IOException("bulk scope");
+    static ProvisionalUnitSnapshot createBulk(long observedAt, int expected, String scope, List<R73BulkData.Record> records) throws IOException {
+        if (observedAt <= 0 || expected < 1 || expected > 5000 || records.size() > 7601 ||
+            scope == null || !SCOPE.equals(scope) && !R74BulkDelta.validScope(scope)) throw new IOException("bulk scope");
         Map<String,R73BulkData.Record> ordered = new TreeMap<>();
         int units = 0;
         for (R73BulkData.Record rec : records) {
@@ -83,7 +84,8 @@ public final class ProvisionalUnitSnapshot {
         if (units != expected) throw new IOException("bulk count");
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (DataOutputStream out = new DataOutputStream(bytes)) {
-            out.writeUTF("bf-my-summoner-bulk-v1");
+            out.writeUTF("bf-my-summoner-bulk-v2");
+            out.writeUTF(scope);
             out.writeLong(observedAt);
             out.writeInt(expected);
             for (R73BulkData.Record rec : ordered.values()) {
@@ -99,20 +101,45 @@ public final class ProvisionalUnitSnapshot {
         String batch = "provisional-" + hex(EvidenceStore.hash(bytes.toByteArray()));
         String time = Long.toString(observedAt);
         List<List<String>> rows = new ArrayList<>();
-        rows.add(bulkRow(batch,"UNITS",time,"","bulk_count_evidence",Integer.toString(expected),"PROVISIONAL_SNAPSHOT"));
+        rows.add(bulkRow(batch,scope,"UNITS",time,"","bulk_count_evidence",Integer.toString(expected),"PROVISIONAL_SNAPSHOT"));
         for (R73BulkData.Record rec : ordered.values()) {
             String key = "bulk-" + rec.id;
-            rows.add(bulkRow(batch,rec.category,time,key,"","","PROVISIONAL_RECORD"));
+            rows.add(bulkRow(batch,scope,rec.category,time,key,"","","PROVISIONAL_RECORD"));
             for (Map.Entry<String,String> field : rec.fields.entrySet()) {
-                rows.add(bulkRow(batch,rec.category,time,key,field.getKey(),field.getValue(),"PROVISIONAL_FIELD"));
+                rows.add(bulkRow(batch,scope,rec.category,time,key,field.getKey(),field.getValue(),"PROVISIONAL_FIELD"));
             }
         }
         return new ProvisionalUnitSnapshot(rows,units,0,0);
     }
 
-    private static List<String> bulkRow(String batch,String category,String time,String record,String field,String value,String status) {
-        return Collections.unmodifiableList(Arrays.asList(batch,SCOPE,category,time,COVERAGE,record,
+    private static List<String> bulkRow(String batch,String scope,String category,String time,String record,String field,String value,String status) {
+        return Collections.unmodifiableList(Arrays.asList(batch,scope,category,time,COVERAGE,record,
             record.isEmpty()?"":time,field,value,field.isEmpty()?"":time,R73BulkData.SOURCE,status));
+    }
+
+    ProvisionalUnitSnapshot bulkSubset(List<List<String>> selected) throws IOException {
+        if (selected.isEmpty() || !R73BulkData.SOURCE.equals(rows.get(0).get(10))) throw new IOException("bulk subset");
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (DataOutputStream data = new DataOutputStream(bytes)) {
+            data.writeUTF("bf-my-summoner-bulk-delta-v1");
+            data.writeUTF(id());
+            for (List<String> row : selected) {
+                data.writeUTF(row.get(2));
+                data.writeUTF(row.get(5));
+                data.writeUTF(row.get(7));
+            }
+        }
+        String delta = "provisional-" + hex(EvidenceStore.hash(bytes.toByteArray()));
+        List<List<String>> result = new ArrayList<>();
+        result.add(withBulkId(rows.get(0),delta));
+        for (List<String> row : selected) result.add(withBulkId(row,delta));
+        return new ProvisionalUnitSnapshot(result,details,labels,listOnly);
+    }
+
+    private static List<String> withBulkId(List<String> row,String id) {
+        List<String> updated = new ArrayList<>(row);
+        updated.set(0,id);
+        return Collections.unmodifiableList(updated);
     }
 
     public List<List<String>> rows(){return rows;}

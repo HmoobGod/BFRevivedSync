@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
-/** Checked projection of a current My Summoner profile, with no account identifier. */
+/** Checked projection of a current My Summoner profile, with no raw account identifier. */
 final class R73BulkData {
     static final String SOURCE = "MY_SUMMONER_BULK_PROFILE";
     private static final String POSITIVE_ID = "[1-9][0-9]{0,31}";

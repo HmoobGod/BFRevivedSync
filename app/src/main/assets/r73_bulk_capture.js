@@ -1,5 +1,5 @@
 /* Observe the result already parsed by the normal Items page. */
-(function (root) {
+(function (root, installationKey) {
   'use strict';
   const origin = 'https://bfrevive.net';
   const route = '/my-summoner/items';
@@ -125,6 +125,18 @@
     return {code:'READY', expected, detailed, units, items, squads, account};
   }
 
+  async function accountScope(body) {
+    const friendId = id(body?.data?.player?.friend_id);
+    if (!friendId || !/^[0-9a-f]{64}$/.test(installationKey) || !root.crypto?.subtle) return 'UNVERIFIED';
+    try {
+      const input = new TextEncoder().encode('bf-revived-sync-account-v1:' + installationKey + ':' + friendId);
+      const digest = await root.crypto.subtle.digest('SHA-256',input);
+      return 'bulk-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2,'0')).join('');
+    } catch (_) {
+      return 'UNVERIFIED';
+    }
+  }
+
   let result = null, active = true;
   function restore() {
     active = false;
@@ -142,10 +154,13 @@
         if (response.status === 429) result.retryAfter = response.headers.get('Retry-After');
         restore();
       } else if (response.status === 200 && url.pathname === '/companion/api/profile' && !url.search && !url.hash) {
-        promise.then(body => {
+        promise.then(async body => {
           if (!active) return;
-          try { result = project(body); }
-          catch (_) { result = {code:'PROFILE_SHAPE'}; }
+          try {
+            const next = project(body);
+            if (next.code === 'READY') next.scope = await accountScope(body);
+            if (active) result = next;
+          } catch (_) { if (active) result = {code:'PROFILE_SHAPE'}; }
         }, () => { if (active) result = {code:'PROFILE_SHAPE'}; });
       }
     } catch (_) { /* Leave the site's response unchanged. */ }
@@ -167,4 +182,4 @@
     stop() { restore(); result = null; delete root.__bfBulkCapture; }
   });
   proto.json = wrapped;
-})(window);
+})(window,"__BF_INSTALL_KEY__");

@@ -1362,7 +1362,7 @@ public final class MainActivity extends Activity {
             return;
         }
         final String source;
-        try{source=collectionScript("r73_bulk_capture.js");}
+        try{source=collectionScript("r73_bulk_capture.js").replace("__BF_INSTALL_KEY__",bulkInstallationKey());}
         catch(java.io.IOException e){syncRenderedPage();return;}
         final long ticket=navigation;
         final String url=web.getUrl();
@@ -1381,6 +1381,17 @@ public final class MainActivity extends Activity {
             setDomScanLayout(true);
             status.setText("Reading the normal Items page for bulk sync...");
         });
+    }
+    private String bulkInstallationKey(){
+        android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);
+        String key=prefs.getString("bulk_installation_key","");
+        if(key.matches("[0-9a-f]{64}"))return key;
+        byte[] bytes=new byte[32];
+        new java.security.SecureRandom().nextBytes(bytes);
+        StringBuilder encoded=new StringBuilder(64);
+        for(byte value:bytes)encoded.append(String.format(java.util.Locale.ROOT,"%02x",value&255));
+        String generated=encoded.toString();
+        return prefs.edit().putString("bulk_installation_key",generated).commit()?generated:"";
     }
     private void reviewBulk(ProvisionalUnitSnapshot snapshot,String summary){
         setDomScanLayout(false);
@@ -2094,9 +2105,11 @@ public final class MainActivity extends Activity {
                     message="Captured sync results (unverified identity):\n"+SyncCoordinator.capturedSummary(outcomes)+"\nConflicting prior rows are not overwritten."+(problem?" Retry unconfirmed drafts from private storage.":"");
                 }
                 else if(provisional!=null){
-                    SheetsWriter.Outcome outcome=new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),new SheetsWriter(transport)).publishProvisionalUnits(provisional);
                     boolean bulk=R73BulkData.SOURCE.equals(provisional.rows().get(0).get(10));
-                    String resultLabel=outcome==SheetsWriter.Outcome.WRITTEN?"written":"already present";
+                    SheetsWriter writer=new SheetsWriter(transport);
+                    SheetsWriter.Outcome outcome=bulk?writer.publishBulk(provisional):
+                        new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),writer).publishProvisionalUnits(provisional);
+                    String resultLabel=outcome==SheetsWriter.Outcome.WRITTEN?"written":bulk?"no changed fields":"already present";
                     problem=false;compact=(bulk?"Bulk profile: ":"Units: ")+resultLabel+". See Saved categories > Last upload result.";
                     message=(bulk?"Bulk profile confirmed by readback. Owned copies observed: ":"Provisional details confirmed by readback: ")+provisional.details+". Snapshot "+resultLabel+".";
                 }

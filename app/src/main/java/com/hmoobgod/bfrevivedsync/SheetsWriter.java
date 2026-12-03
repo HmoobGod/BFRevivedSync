@@ -63,6 +63,16 @@ public final class SheetsWriter {
         if(!plan.hasSavings()||ProvisionalUnitChunks.bytes(delta)>ProvisionalUnitChunks.LIMIT)return publishProvisional(snapshot);
         return appendConfirmed(delta);
     }
+    /** Append only new or changed fields in the same bulk account scope. */
+    synchronized Outcome publishBulk(ProvisionalUnitSnapshot snapshot)throws IOException {
+        if (!R73BulkData.SOURCE.equals(snapshot.rows().get(0).get(10))) throw new IOException("bulk source");
+        if (!R74BulkDelta.eligible(snapshot)) return publishProvisional(snapshot);
+        R74BulkDelta delta = new R74BulkDelta(snapshot);
+        transport.visitOwnedRows(delta::observe);
+        ProvisionalUnitSnapshot changed = delta.finish();
+        return changed == null ? Outcome.ALREADY_PRESENT : publishProvisional(changed);
+    }
+
     public synchronized Outcome publishProvisionalCategory(ProvisionalCategorySnapshot snapshot)throws IOException {return publishExact(Objects.requireNonNull(snapshot).rows());}
     /** Bounded grouped publication of independently identified provisional snapshots.
      * No snapshot is split, no blind retry, no verified-store access. A transport
