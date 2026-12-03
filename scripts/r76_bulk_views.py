@@ -26,16 +26,17 @@ def latest_fields(field_names):
     """Use one observation per scope, copy and field, keeping disagreements visible."""
     a, b, cat, d, e, rec, g, h, i, j, k, status = map(legacy.c, 'ABCDEFGHIJKL')
     selector = '|'.join(field_names)
-    source = (
-        f'FILTER(HSTACK({b},REGEXREPLACE({rec},"^bulk-",""),{h},{i},IFERROR(VALUE({j}),0)),'
-        f'{k}="MY_SUMMONER_BULK_PROFILE",{cat}="UNITS",{e}="PROVISIONAL_PARTIAL",'
-        f'{status}="PROVISIONAL_FIELD",REGEXMATCH({a},"^provisional-[0-9a-f]{{64}}$"),'
-        f'REGEXMATCH({b},"^bulk-[0-9a-f]{{64}}$"),REGEXMATCH({rec},"^bulk-[1-9][0-9]{{0,31}}$"),'
-        f'{g}={j},{d}={j},REGEXMATCH(TO_TEXT({j}),"^[1-9][0-9]{{12}}$"),'
-        f'REGEXMATCH({h},"^({selector})$"),{i}<>"")'
+    eligible = (
+        f'({k}="MY_SUMMONER_BULK_PROFILE")*({cat}="UNITS")*({e}="PROVISIONAL_PARTIAL")*'
+        f'({status}="PROVISIONAL_FIELD")*REGEXMATCH({a},"^provisional-[0-9a-f]{{64}}$")*'
+        f'REGEXMATCH({b},"^bulk-[0-9a-f]{{64}}$")*REGEXMATCH({rec},"^bulk-[1-9][0-9]{{0,31}}$")*'
+        f'({g}={j})*({d}={j})*REGEXMATCH(TO_TEXT({j}),"^[1-9][0-9]{{12}}$")*'
+        f'REGEXMATCH({h},"^({selector})$")*({i}<>"")'
     )
+    source = f'FILTER(HSTACK({b},REGEXREPLACE({rec},"^bulk-",""),{h},{i},IFERROR(VALUE({j}),0)),eligible=1)'
     # Exact repeats are harmless. Distinct values at the same newest timestamp remain a conflict.
     return (
+        f'eligible,{eligible},IF(SUM(eligible)=0,"",LET('
         f'history,UNIQUE({source}),'
         'copykeys,CHOOSECOLS(history,1)&"|"&CHOOSECOLS(history,2),'
         'fieldkeys,copykeys&"|"&CHOOSECOLS(history,3),'
@@ -53,20 +54,21 @@ def roster_formula():
         f'IFNA(VLOOKUP(rosterkeys&"|{field}",lookup,2,FALSE),"")' for field in fields
     )
     return (
-        '=ARRAYFORMULA(IFNA(LET(' + latest_fields(fields) +
+        '=ARRAYFORMULA(LET(' + latest_fields(fields) +
+        'IF(COUNTIF(CHOOSECOLS(latest,5),"unit_id")=0,"",LET('
         'copies,SORT(FILTER(CHOOSECOLS(latest,3,4),CHOOSECOLS(latest,5)="unit_id"),1,TRUE,2,TRUE),'
         'rosterkeys,CHOOSECOLS(copies,1)&"|"&CHOOSECOLS(copies,2),'
         'lookup,HSTACK(CHOOSECOLS(latest,1),observed),'
         'HSTACK(CHOOSECOLS(copies,2),' + columns +
-        ',CHOOSECOLS(copies,1))),""))'
+        ',CHOOSECOLS(copies,1))))))))'
     )
 
 
 def equipment_formula():
     return (
-        '=ARRAYFORMULA(IFNA(LET(' + latest_fields(EQUIPMENT_FIELDS) +
+        '=ARRAYFORMULA(LET(' + latest_fields(EQUIPMENT_FIELDS) +
         'SORT(HSTACK(CHOOSECOLS(latest,4,5),observed,CHOOSECOLS(latest,7,3)),5,TRUE,1,TRUE,2,TRUE)'
-        '),""))'
+        '))))'
     )
 
 

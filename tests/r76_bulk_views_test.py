@@ -76,11 +76,12 @@ class BulkViews(unittest.TestCase):
                             'copykeys,CHOOSECOLS(history,1)&"|"&CHOOSECOLS(history,2)',
                             'fieldkeys,copykeys&"|"&CHOOSECOLS(history,3)',
                             'eventkeys,fieldkeys&"|"&CHOOSECOLS(history,5)',
-                            'UNIQUE(FILTER(', 'SORT(HSTACK(fieldkeys,eventkeys,history),7,FALSE)',
+                            'IF(SUM(eligible)=0,"",LET(', 'UNIQUE(FILTER(', 'SORT(HSTACK(fieldkeys,eventkeys,history),7,FALSE)',
                             'REVIEW TIED VALUES'):
                 self.assertIn(element, formula)
             self.assertNotIn('UNVERIFIED', formula)
         self.assertIn('CHOOSECOLS(latest,5)="unit_id"', roster)
+        self.assertIn('IF(COUNTIF(CHOOSECOLS(latest,5),"unit_id")=0,"",LET(', roster)
         self.assertIn('^(' + '|'.join(bulk.EQUIPMENT_FIELDS) + ')$', equipment)
         self.assertNotIn('SPLIT(', equipment)
 
