@@ -77,6 +77,33 @@
   const maxLine='The score rates this unit fully levelled with its whole kit (bursts and skills at max), the same number as the unit finder. It is a guide, not a battle number. This copy is at max level with its BB and SBB at max.';
   if(power>=0&&finder>power&&beforeSkills.lastIndexOf('Power')===power&&beforeSkills.lastIndexOf('See it in the unit finder')===finder&&beforeSkills.slice(power+1,finder).filter(v=>v===maxLine).length===1&&row.bb_level==='10'&&row.sbb_level==='10')row.level_status='MAX_DISPLAYED';
   if(equipment&&safe(equipment.equipped_sphere_names)&&equipment.equipped_sphere_names.length<=243)row.equipped_sphere_names=equipment.equipped_sphere_names;
+  // R69: rated Omni layout, exact score/finder/SP boundaries. The historical
+  // rendered equipment panel contains one or two name/effect or Empty slot cards,
+  // optionally followed by explicit squad-plan links. No recommendation scope.
+  if(row.detail_rarity==='Omni'&&row.sp_enhancements_picked!==undefined&&power>=0&&finder>power&&beforeSkills.lastIndexOf('Power')===power&&beforeSkills.lastIndexOf('See it in the unit finder')===finder&&spHeads.length===1&&spHeads[0]>finder&&after.lastIndexOf('Skills')===skills){
+   const score=beforeSkills.slice(power+1,finder);
+   const scorePrefix='The score rates this unit fully levelled with its whole kit (bursts and skills at max), the same number as the unit finder. It is a guide, not a battle number. This copy is ';
+   if(score.filter(s=>s.startsWith(scorePrefix)).length===1&&score[score.length-1].startsWith(scorePrefix)){
+    const panel=beforeSkills.slice(finder+1,spHeads[0]),names=[];
+    const plan=/^See the plan for (?:Squad|Raid squad|Summoner squad) (?:[1-9]|10)$/;
+    const title=s=>safe(s)&&s.length<=120&&/\p{L}/u.test(s)&&!/;|^(?:SP spent|Skills|Spheres|Elgifs?|Empty slot|Power|See |What |Recommended|Equip|[0-9])/i.test(s);
+    const effect=s=>typeof s==='string'&&s.length<=4096&&/^(?:[0-9]{1,4}% |Boosts? )/.test(s)&&!/(?:https?:|www\.|\/my-summoner|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b(?:password|access token|refresh token|session token|authorization code|api key|cookie)\b|[\x00-\x1f\x7f])/i.test(s);
+    let i=0,slots=0,empty=0,valid=true;
+    while(i<panel.length&&!plan.test(panel[i])){
+     if(++slots>2){valid=false;break;}
+     if(panel[i]==='Empty slot'){empty++;i++;continue;}
+     if(!title(panel[i])||!effect(panel[i+1])){valid=false;break;}
+     names.push(panel[i]);i+=2;
+    }
+    const plans=panel.slice(i),joined=names.join('; ');
+    if(valid&&slots>=1&&plans.length<=30&&plans.every(s=>plan.test(s))&&new Set(plans).size===plans.length&&(!row.equipped_sphere_names||row.equipped_sphere_names===joined)){
+     row.sphere_layout_scope='RATED_UNIT_DISPLAYED_CARDS';
+     row.sphere_displayed_slots=String(slots);
+     row.sphere_empty_slots=String(empty);
+     if(joined)row.equipped_sphere_names=joined;
+    }
+   }
+  }
   return {ok:true,category:'UNIT_DETAILS',tab:'Unit copy '+copyId,rows:[row]};
  }catch(e){return {ok:false,code:'OPENED_READ_FAILED'};}}
  root.BFROpenedCapture={read};if(typeof module==='object'&&module.exports)module.exports={read,parseUnitText};
