@@ -133,7 +133,7 @@ public final class MainActivity extends Activity {
             public void complete(ProvisionalCategorySnapshot snapshot){if(!itemCurrent()){cancelDomFlow();return;}String url=domUrl;boolean review=domReviewAfter;endDomFlow();categorySignalSuspended=true;if(review)keepCategory(snapshot,navigation,collectionGeneration,url,CaptureMode.RENDERED_CATEGORY_UPLOAD);else keepCategory(snapshot,navigation,collectionGeneration,url,CaptureMode.RENDERED_CATEGORY_SYNC);}
             public void stopped(String code){if(!domFlow)return;endDomFlow();if(!destroyed)status.setText("Item scan stopped: "+code+". Prior saved drafts retained.");}
         });
-        web.setOnTouchListener((view,event)->{if(domFlow){cancelDomFlow();return false;}if(R54OpenedEvidence.allowed(web.getUrl()))passiveCategoryTicket++;if(unitBrowse.cancelPending()){collectionGeneration++;categorySignalSuspended=false;updateCategoryWindowSignals();}if(unitSweepActive)stopUnitSweep("Unit scan stopped by touch. Saved observations retained.");if(categorySweep!=null)stopCategorySweep("Category scan stopped by touch. Saved observations retained.");return false;});
+        web.setOnTouchListener((view,event)->{if(domFlow){cancelDomFlow();return false;}if(R54OpenedEvidence.allowed(web.getUrl()))passiveCategoryTicket++;if(R52ItemHost.allowedUrl(web.getUrl()))passiveCategoryTicket++;if(unitBrowse.cancelPending()){collectionGeneration++;categorySignalSuspended=false;updateCategoryWindowSignals();}if(unitSweepActive)stopUnitSweep("Unit scan stopped by touch. Saved observations retained.");if(categorySweep!=null)stopCategorySweep("Category scan stopped by touch. Saved observations retained.");return false;});
         web.setOnScrollChangeListener((view,x,y,oldX,oldY)->{if(x!=oldX||y!=oldY)schedulePassiveUnitWindow();});
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
@@ -802,9 +802,49 @@ public final class MainActivity extends Activity {
         web.postDelayed(()->{
             if(passive!=passiveCategoryTicket||epoch!=categoryEpoch||!categorySignalEligible()||unitPublishDialog||checkpointBusy||!validCategoryView(ticket,gen,url))return;
             if(unitBrowse.pending())return;
-            if(collection==null&&categoryBrowseScanEnabled&&unitBrowse.available())probeUnitsForBrowse(ticket,gen,url);
-            else captureCategory(CaptureMode.PASSIVE);
+            if(R52ItemHost.allowedUrl(url)&&categoryBrowseScanEnabled){probePassiveSphere(passive,ticket,gen,epoch,url);return;}
+            continuePassiveCategory(ticket,gen,url);
         },1100);
+    }
+    private void continuePassiveCategory(long ticket,long gen,String url){
+        if(collection==null&&categoryBrowseScanEnabled&&unitBrowse.available())probeUnitsForBrowse(ticket,gen,url);
+        else captureCategory(CaptureMode.PASSIVE);
+    }
+    private boolean passiveSphereCurrent(long passive,long ticket,long gen,long epoch,String url){
+        return passive==passiveCategoryTicket&&epoch==categoryEpoch&&categoryBrowseScanEnabled&&categorySignalEligible()&&!unitPublishDialog&&!checkpointBusy&&!unitBrowse.pending()&&validCategoryView(ticket,gen,url)&&R52ItemHost.allowedUrl(url);
+    }
+    /** Owner-opened dialog only. A malformed modal never falls through to list scrolling. */
+    private void probePassiveSphere(long passive,long ticket,long gen,long epoch,String url){
+        if(!passiveSphereCurrent(passive,ticket,gen,epoch,url))return;
+        final String js;
+        try{js="(function(){"+collectionScript("r58_sphere_capture.js")+"\nreturn BFRSphereCapture.read(document);})()";}catch(java.io.IOException e){return;}
+        web.evaluateJavascript(js,first->{
+            if(!passiveSphereCurrent(passive,ticket,gen,epoch,url))return;
+            try{
+                if(first==null||first.length()>32768)return;
+                org.json.JSONObject initial=new org.json.JSONObject(first);
+                if(!initial.getBoolean("ok")){
+                    if("NO_DIALOG".equals(initial.optString("code")))continuePassiveCategory(ticket,gen,url);
+                    return;
+                }
+                web.postDelayed(()->{
+                    if(!passiveSphereCurrent(passive,ticket,gen,epoch,url))return;
+                    web.evaluateJavascript(js,second->{
+                        if(!passiveSphereCurrent(passive,ticket,gen,epoch,url)||!first.equals(second))return;
+                        try{
+                            org.json.JSONArray data=initial.getJSONArray("rows");if(data.length()<1||data.length()>65)return;
+                            java.util.List<java.util.Map<String,String>> rows=new java.util.ArrayList<>();
+                            for(int i=0;i<data.length();i++){
+                                org.json.JSONObject row=data.getJSONObject(i);java.util.Map<String,String> fields=new java.util.TreeMap<>();
+                                java.util.Iterator<String> keys=row.keys();while(keys.hasNext()){String k=keys.next();Object v=row.get(k);if(!(v instanceof String))return;fields.put(k,(String)v);}rows.add(fields);
+                            }
+                            ProvisionalCategorySnapshot snapshot=R58SphereEvidence.create(url,initial.getString("tab"),rows,System.currentTimeMillis());
+                            keepCategory(snapshot,ticket,gen,url,CaptureMode.PASSIVE);
+                        }catch(java.io.IOException|org.json.JSONException|RuntimeException ignored){}
+                    });
+                },350);
+            }catch(org.json.JSONException|RuntimeException ignored){}
+        });
     }
     private void deleteCategoryDrafts(){
         detachCategories();categoryBusy=true;final ProvisionalCheckpointFile disk=new ProvisionalCheckpointFile(getApplicationContext(),true);
@@ -1195,17 +1235,23 @@ public final class MainActivity extends Activity {
         if(!openedEvidenceCurrent()){cancelDomFlow();return;}
         batchCaptureConfirmed=true;domLayoutPending=true;setDomScanLayout(true);status.setText("Reading opened page...");web.postDelayed(()->{if(openedEvidenceCurrent())readOpenedEvidence();else if(domFlow)cancelDomFlow();},500);
     }
-    private void readOpenedEvidence(){
+    private void readOpenedEvidence(){readOpenedEvidence(0);}
+    private void readOpenedEvidence(int attempt){
         if(!openedEvidenceCurrent())return;final long run=domGeneration;final String js;
         try{js="(function(){"+collectionScript("my_summoner_extractor.js")+"\n"+collectionScript("r54_opened_capture.js")+"\nvar equipment={};try{equipment="+collectionScript("equipped_spheres.js")+";}catch(e){}return BFROpenedCapture.read(document,equipment);})()";}catch(java.io.IOException e){endDomFlow();status.setText("Opened-page capture unavailable.");return;}
         web.postDelayed(()->{if(openedEvidenceCurrent()&&run==domGeneration){endDomFlow();status.setText("Opened-page read timed out; prior drafts retained.");}},8000);
         web.evaluateJavascript(js,first->{if(!openedEvidenceCurrent()||run!=domGeneration)return;web.postDelayed(()->{if(!openedEvidenceCurrent()||run!=domGeneration)return;web.evaluateJavascript(js,second->{
             if(!openedEvidenceCurrent()||run!=domGeneration)return;
-            try{if(first==null||!first.equals(second)||second.length()>32768)throw new java.io.IOException("unstable");org.json.JSONObject o=new org.json.JSONObject(second);if(!o.getBoolean("ok")){String code=o.optString("code","OPENED_READ_FAILED");endDomFlow();status.setText("Capture stopped: "+(code.matches("[A-Z_]{1,50}")?code:"OPENED_READ_FAILED")+". Prior drafts retained.");return;}
+            try{if(first==null||second==null||second.length()>32768)throw new java.io.IOException("invalid callback");if(!first.equals(second)){if(retryOpened(attempt,run,"UNSTABLE"))return;throw new java.io.IOException("unstable");}org.json.JSONObject o=new org.json.JSONObject(second);if(!o.getBoolean("ok")){String code=o.optString("code","OPENED_READ_FAILED");if(retryOpened(attempt,run,code))return;endDomFlow();status.setText("Capture stopped: "+(code.matches("[A-Z_]{1,50}")?code:"OPENED_READ_FAILED")+". Prior drafts retained.");return;}
                 org.json.JSONArray data=o.getJSONArray("rows");if(data.length()>12)throw new java.io.IOException("rows");java.util.List<java.util.Map<String,String>> rows=new java.util.ArrayList<>();for(int i=0;i<data.length();i++){org.json.JSONObject row=data.getJSONObject(i);java.util.Map<String,String> fields=new java.util.TreeMap<>();java.util.Iterator<String> keys=row.keys();while(keys.hasNext()){String k=keys.next();Object v=row.get(k);if(!(v instanceof String))throw new java.io.IOException("field");fields.put(k,(String)v);}rows.add(fields);}
                 ProvisionalCategorySnapshot snapshot=R54OpenedEvidence.create(domUrl,o.getString("category"),o.getString("tab"),rows,System.currentTimeMillis());String url=domUrl;boolean passive=domPassiveOpened;boolean review=domReviewAfter;endDomFlow();categorySignalSuspended=true;if(passive){categorySignalSuspended=false;keepCategory(snapshot,navigation,collectionGeneration,url,CaptureMode.PASSIVE);}else if(review)keepCategory(snapshot,navigation,collectionGeneration,url,CaptureMode.RENDERED_CATEGORY_UPLOAD);else keepCategory(snapshot,navigation,collectionGeneration,url,CaptureMode.RENDERED_CATEGORY_SYNC);
             }catch(java.io.IOException|org.json.JSONException|RuntimeException e){endDomFlow();status.setText("Opened-page evidence rejected; prior drafts retained.");}
         });},350);});
+    }
+    private boolean retryOpened(int attempt,long run,String code){
+        if(!R66ReadRetry.allowed(attempt,code)||!openedEvidenceCurrent()||run!=domGeneration)return false;
+        web.postDelayed(()->{if(openedEvidenceCurrent()&&run==domGeneration)readOpenedEvidence(attempt+1);},900);
+        return true;
     }
     /** Optional explicit current-page capture and publication review. No cross-page navigation. */
     private void syncOpenedAndReview(){

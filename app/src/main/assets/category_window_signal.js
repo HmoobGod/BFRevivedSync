@@ -10,8 +10,9 @@
  const text=e=>(e.innerText||'').replace(/\s+/g,' ').trim().toLowerCase();
  const heads=Array.from(document.querySelectorAll('h1,h2,h3,h4,[role="heading"]')).filter(visible);
  const nodes=document.querySelectorAll('button,[role="tab"]');
- if(heads.length>100||nodes.length>2000||heads.some(e=>text(e)==='units')||!heads.concat(Array.from(nodes).filter(visible)).some(e=>['items','spheres','squads','account'].includes(text(e)))){clear();return 0;}
- const selector='[role="tab"],[role="tablist"],[role="tabpanel"],ul,ol,[role="list"],table,[role="grid"],h1,h2,h3,h4,[role="heading"]';
+ const itemDialog=/^\/my-summoner\/items\/?$/.test(location.pathname)&&Array.from(document.querySelectorAll('[role="dialog"],dialog[open]')).some(visible);
+ if(heads.length>100||nodes.length>2000||heads.some(e=>text(e)==='units')||(!itemDialog&&!heads.concat(Array.from(nodes).filter(visible)).some(e=>['items','spheres','squads','account'].includes(text(e))))){clear();return 0;}
+ const selector='[role="dialog"],dialog[open],[role="tab"],[role="tablist"],[role="tabpanel"],ul,ol,[role="list"],table,[role="grid"],h1,h2,h3,h4,[role="heading"]';
  const relevant=node=>{const e=node&&node.nodeType===3?node.parentElement:node;return !!(e&&e.nodeType===1&&!e.closest(forbidden)&&(e.closest(selector)||e.matches(selector)||e.querySelector(selector)));};
  if(!state||state.body!==document.body||state.path!==location.pathname){
   clear();
@@ -21,7 +22,7 @@
    if(records.length>1000){mark();return;}
    for(const r of records){if(relevant(r.target)){mark();return;}if(r.type==='childList'&&Array.from(r.addedNodes).concat(Array.from(r.removedNodes)).some(relevant)){mark();return;}}
   });
-  s.observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['aria-selected','aria-hidden','hidden','aria-controls','data-state','class','alt','title','aria-label','href']});
+  s.observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['aria-selected','aria-hidden','hidden','open','aria-controls','data-state','class','alt','title','aria-label','href']});
   s.scroll=e=>{if(e.target===document||e.target===window||relevant(e.target))mark();};
   window.addEventListener('scroll',s.scroll,{capture:true,passive:true});window[key]=state=s;
  }

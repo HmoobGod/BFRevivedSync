@@ -154,6 +154,9 @@ jobs:
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R65SavedRosterTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R65SavedRosterTest
           python3 tests/r65_activity_wiring_test.py
+          javac --release 8 -sourcepath app/src/main/java -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R66ReadRetryTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.R66ReadRetryTest
+          python3 tests/r66_activity_wiring_test.py
           python3 tests/r54_activity_wiring_test.py
           javac --release 8 -sourcepath app/src/main/java -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R55TrackerViewTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R55TrackerViewTest
@@ -198,7 +201,7 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r65-saved-all
+          name: bf-sync-r66-passive-owned-details
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
@@ -225,12 +228,12 @@ jobs:
 
       - name: Exact source backup
         run: |
-          git archive --format=zip --output="$RUNNER_TEMP/bf-sync-r64-source.zip" HEAD
-          git rev-parse HEAD > "$RUNNER_TEMP/bf-sync-r64-source-commit.txt"
+          git archive --format=zip --output="$RUNNER_TEMP/bf-sync-r66-source.zip" HEAD
+          git rev-parse HEAD > "$RUNNER_TEMP/bf-sync-r66-source-commit.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r65-source
+          name: bf-sync-r66-source
           path: |
-            ${{ runner.temp }}/bf-sync-r64-source.zip
-            ${{ runner.temp }}/bf-sync-r64-source-commit.txt
+            ${{ runner.temp }}/bf-sync-r66-source.zip
+            ${{ runner.temp }}/bf-sync-r66-source-commit.txt
           if-no-files-found: error
