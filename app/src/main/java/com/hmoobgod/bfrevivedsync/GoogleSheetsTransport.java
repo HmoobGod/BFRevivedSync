@@ -11,6 +11,9 @@ import org.json.*;
  * Obtain access tokens from supported Google authorization, never a password or pasted token.
  * Call off the UI thread; caller must prevent concurrent writers to the same sheet. */
 public final class GoogleSheetsTransport implements SheetsWriter.Transport {
+    private static final SheetsRateLimit.Window QUOTA = new SheetsRateLimit.Window(
+        android.os.SystemClock::elapsedRealtime, System::currentTimeMillis);
+    static void checkQuota() throws SheetsRateLimit { QUOTA.check(); }
     public interface AuthorizedToken { String accessToken() throws IOException; }
     private final String base, spreadsheet;
     private final AuthorizedToken auth;
@@ -84,6 +87,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport {
         }catch(JSONException e){throw new IOException("Invalid export payload",e);}
     }
     private JSONObject request(String method,String url,byte[] body)throws IOException,JSONException {
+        checkQuota();
         if(body!=null&&body.length>EvidenceStore.LIMIT)throw new IOException("Sheets payload too large");
         String token=auth.accessToken();if(token==null||token.isEmpty()||token.indexOf('\r')>=0||token.indexOf('\n')>=0)throw new IOException("Google authorization required");
         HttpsURLConnection c=(HttpsURLConnection)new URL(url).openConnection();
@@ -91,7 +95,9 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport {
             c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(30000);c.setRequestMethod(method);
             c.setRequestProperty("Authorization","Bearer "+token);c.setRequestProperty("Accept","application/json");
             if(body!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json; charset=utf-8");c.setFixedLengthStreamingMode(body.length);try(OutputStream out=c.getOutputStream()){out.write(body);}}
-            int code=c.getResponseCode();if(code<200||code>=300)throw new IOException("Sheets request failed (HTTP "+code+")");
+            int code=c.getResponseCode();
+            if(code==429)throw QUOTA.record(c.getHeaderField("Retry-After"));
+            if(code<200||code>=300)throw new IOException("Sheets request failed (HTTP "+code+")");
             try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
                 byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>EvidenceStore.LIMIT)throw new PagedSheetRead.TooLarge();out.write(buf,0,n);}return new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));
             }

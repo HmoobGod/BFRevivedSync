@@ -1357,6 +1357,8 @@ public final class MainActivity extends Activity {
             status.setText("My Summoner is rate limiting requests. Wait for Retry-After.");
             return;
         }
+        try{GoogleSheetsTransport.checkQuota();}
+        catch(SheetsRateLimit limited){status.setText(limited.status());return;}
         if(!BULK_TRACKER.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))){
             status.setText("Use Check Sheets to authorize the designated tracker first. Scan page can save rendered drafts privately.");
             return;
@@ -2054,6 +2056,8 @@ public final class MainActivity extends Activity {
             }).show();
     }
     private void startSheetsAuth() {
+        try{GoogleSheetsTransport.checkQuota();}
+        catch(SheetsRateLimit limited){finishCheck(limited.status());return;}
         checkingSheets=true;
         status.setText("Requesting Google file authorization...");
         com.google.android.gms.auth.api.identity.AuthorizationRequest.Builder builder=
@@ -2107,6 +2111,7 @@ public final class MainActivity extends Activity {
                 else if(categories!=null){
                     java.util.Map<String,String> outcomes=new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),new SheetsWriter(transport)).publishCapturedGrouped(provisional,categories);
                     R53SyncFeedback feedback=R53SyncFeedback.captured(outcomes);
+                    if(!feedback.success)GoogleSheetsTransport.checkQuota();
                     problem=!feedback.success;compact=feedback.status;
                     message="Captured sync results (unverified identity):\n"+SyncCoordinator.capturedSummary(outcomes)+"\nConflicting prior rows are not overwritten."+(problem?" Retry unconfirmed drafts from private storage.":"");
                 }
@@ -2128,11 +2133,13 @@ public final class MainActivity extends Activity {
                         detail.append("\n").append(item.getKey().name()).append(": ").append(r.local.name()).append(", ").append(r.remote.name()).append("; records ").append(r.records).append("; new ").append(r.uploaded).append(", existing ").append(r.alreadyPresent);
                     }
                     problem=report.failures()>0;
+                    if(problem)GoogleSheetsTransport.checkQuota();
                     if(problem)detail.append("\nSaved history retained. Retry after resolving errors.");
                     compact="Saved history: "+report.confirmedSnapshots()+" confirmed snapshots; "+report.failures()+" category failures.";
                     message=detail.toString();
                 }
-            }catch(java.io.IOException|RuntimeException e){message="Tracker operation failed or could not be confirmed. Saved history retained. Verify OAuth, per-file grant and Sheets API.";}
+            }catch(SheetsRateLimit limited){message=limited.status();}
+            catch(java.io.IOException|RuntimeException e){message="Tracker operation failed or could not be confirmed. Saved history retained. Verify OAuth, per-file grant and Sheets API.";}
             finally{STORE_WORK.set(false);}
             final String shown=message,brief=compact==null?message:compact;
             final boolean connected=verified,failed=problem;

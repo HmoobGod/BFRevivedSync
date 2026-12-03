@@ -118,6 +118,7 @@ public final class SheetsWriter {
         Set<String> ids=new LinkedHashSet<>();for(ProvisionalCategorySnapshot s:group)ids.add(s.rows().get(0).get(0));
         final Map<String,List<List<String>>> prior;
         try{prior=index(transport.readForSnapshots(ids));}
+        catch(SheetsRateLimit limited){for(ProvisionalCategorySnapshot s:group)outcomes.put(s.draftKey(),"RATE_LIMITED");return false;}
         catch(IOException|RuntimeException e){for(ProvisionalCategorySnapshot s:group)outcomes.put(s.draftKey(),"READ_FAILED");return false;}
         List<ProvisionalCategorySnapshot> missing=new ArrayList<>();List<List<String>> append=new ArrayList<>();
         for(ProvisionalCategorySnapshot s:group){
@@ -127,9 +128,12 @@ public final class SheetsWriter {
         }
         if(missing.isEmpty())return true;
         // On uncertain append, perform the same readback once, never repeat the append.
-        try{transport.appendRaw(append);}catch(IOException|RuntimeException uncertain){/* verify below */}
+        try{transport.appendRaw(append);}
+        catch(SheetsRateLimit limited){for(ProvisionalCategorySnapshot s:missing)outcomes.put(s.draftKey(),"RATE_LIMITED");return false;}
+        catch(IOException|RuntimeException uncertain){/* verify below */}
         final Map<String,List<List<String>>> after;
         try{after=index(transport.readForSnapshots(ids));}
+        catch(SheetsRateLimit limited){for(ProvisionalCategorySnapshot s:missing)outcomes.put(s.draftKey(),"RATE_LIMITED");return false;}
         catch(IOException|RuntimeException e){for(ProvisionalCategorySnapshot s:missing)outcomes.put(s.draftKey(),"UNCONFIRMED");return false;}
         boolean complete=true;
         for(ProvisionalCategorySnapshot s:missing){
@@ -157,9 +161,12 @@ public final class SheetsWriter {
     }
 
     private Outcome appendConfirmed(List<List<String>> expected)throws IOException {
-        try {if(transport.appendRawAndVerifyRange(expected))return Outcome.WRITTEN;} catch(IOException uncertain) {
-            // No blind retry: the server may already have committed the append.
+        try {if(transport.appendRawAndVerifyRange(expected))return Outcome.WRITTEN;}
+        catch(SheetsRateLimit limited){throw limited;}
+        catch(IOException uncertain) {
+            // A lost reply may follow a committed append. Check once if Sheets permits it.
             try {if(contains(transport.readForSnapshots(Collections.singleton(expected.get(0).get(0))),expected))return Outcome.WRITTEN;}
+            catch(SheetsRateLimit limited){limited.addSuppressed(uncertain);throw limited;}
             catch(IOException readFailure){uncertain.addSuppressed(readFailure);}
             throw uncertain;
         }
@@ -191,8 +198,11 @@ public final class SheetsWriter {
             else throw new IOException("Snapshot conflict or incomplete prior append; no write");
         }
         if(missing.isEmpty())return new BatchOutcome(0,already);
-        try{transport.appendRaw(missing);}catch(IOException uncertain){
+        try{transport.appendRaw(missing);}
+        catch(SheetsRateLimit limited){throw limited;}
+        catch(IOException uncertain){
             try{if(allConfirmed(index(transport.readForSnapshots(expected.keySet())),expected))return new BatchOutcome(expected.size()-already,already);}
+            catch(SheetsRateLimit limited){limited.addSuppressed(uncertain);throw limited;}
             catch(IOException readFailure){uncertain.addSuppressed(readFailure);}
             throw uncertain;
         }
