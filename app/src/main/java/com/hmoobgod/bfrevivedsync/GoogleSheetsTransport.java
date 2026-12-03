@@ -35,6 +35,12 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport {
         return rows;
     }
     @Override public List<List<String>> readForSnapshots(Set<String> ids)throws IOException{
+        return PagedSheetRead.scan(gridRows(),ids,(start,end)->readRange("A"+start+":L"+end));
+    }
+    @Override public void visitOwnedRows(PagedSheetRead.Visitor visitor)throws IOException{
+        PagedSheetRead.visit(gridRows(),(start,end)->readRange("A"+start+":L"+end),visitor);
+    }
+    private int gridRows()throws IOException{
         try{
             JSONObject meta=request("GET",spreadsheet+"?fields=sheets%28properties%28title%2CgridProperties%28rowCount%2CcolumnCount%29%29%29",null);
             JSONArray sheets=meta.getJSONArray("sheets");int count=-1;
@@ -46,7 +52,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport {
                 if(grid.getInt("columnCount")<12)throw new IOException("Managed grid too narrow");
                 count=grid.getInt("rowCount");
             }
-            return PagedSheetRead.scan(count,ids,(start,end)->readRange("A"+start+":L"+end));
+            return count;
         }catch(JSONException e){throw new IOException("Invalid Sheets grid metadata",e);}
     }
     private List<List<String>> readRange(String cells)throws IOException{

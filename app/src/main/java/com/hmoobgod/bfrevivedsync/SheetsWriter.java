@@ -10,6 +10,10 @@ public final class SheetsWriter {
         List<List<String>> readOwnedTab() throws IOException;
         void appendRaw(List<List<String>> rows) throws IOException;
         default List<List<String>> readForSnapshots(Set<String> ids)throws IOException{return readOwnedTab();}
+        default void visitOwnedRows(PagedSheetRead.Visitor visitor)throws IOException{
+            List<List<String>> rows=readOwnedTab();
+            PagedSheetRead.visit(rows==null||rows.isEmpty()?1:rows.size(),(a,b)->rows==null?null:rows.subList(Math.min(a-1,rows.size()),Math.min(b,rows.size())),visitor);
+        }
     }
     public enum Outcome { WRITTEN, ALREADY_PRESENT }
     private final Transport transport;
@@ -40,6 +44,24 @@ public final class SheetsWriter {
         }
         for(List<List<String>> part:missing)appendConfirmed(part);
         return missing.isEmpty()?Outcome.ALREADY_PRESENT:Outcome.WRITTEN;
+    }
+    /** Explicitly authorized rendered-list sync: preserve full private scan, append only
+     * changed/new list records when older exact same-label evidence is present. */
+    public synchronized Outcome publishCapturedUnits(ProvisionalUnitSnapshot snapshot)throws IOException {
+        if(!R62DomDelta.eligible(snapshot))return publishProvisional(snapshot);
+        R62DomDelta plan=new R62DomDelta(snapshot);
+        transport.visitOwnedRows(plan::accept);
+        if(plan.originalPresent()){
+            if(plan.deltaPresent())throw new IOException("Full and delta snapshot conflict");
+            return publishProvisional(snapshot);
+        }
+        List<List<String>> delta=plan.finish();
+        if(plan.deltaPresent()){
+            if(!plan.matchesExisting(delta))throw new IOException("Delta history conflict; no write");
+            return Outcome.ALREADY_PRESENT;
+        }
+        if(!plan.hasSavings()||ProvisionalUnitChunks.bytes(delta)>ProvisionalUnitChunks.LIMIT)return publishProvisional(snapshot);
+        return appendConfirmed(delta);
     }
     public synchronized Outcome publishProvisionalCategory(ProvisionalCategorySnapshot snapshot)throws IOException {return publishExact(Objects.requireNonNull(snapshot).rows());}
     /** Bounded grouped publication of independently identified provisional snapshots.

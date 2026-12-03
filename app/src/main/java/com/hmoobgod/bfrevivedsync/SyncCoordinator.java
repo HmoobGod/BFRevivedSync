@@ -88,7 +88,7 @@ public final class SyncCoordinator {
         for(ProvisionalCategorySnapshot s:categories)if(s==null||!seen.add(s.draftKey()))throw new IllegalArgumentException("duplicate or null draft");
         Map<String,String> result=new LinkedHashMap<>();
         result.put("UNITS","NOT_CAPTURED");
-        if(units!=null){try{result.put("UNITS",writer.publishProvisional(units).name());}catch(IOException|RuntimeException e){result.put("UNITS","FAILED");}}
+        if(units!=null){try{result.put("UNITS",writer.publishCapturedUnits(units).name());}catch(IOException|RuntimeException e){result.put("UNITS","FAILED");}}
         result.putAll(writer.publishProvisionalGrouped(categories));
         return Collections.unmodifiableMap(result);
     }

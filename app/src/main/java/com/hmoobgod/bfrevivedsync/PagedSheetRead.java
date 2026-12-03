@@ -14,16 +14,25 @@ public final class PagedSheetRead {
     public interface Reader { List<List<String>> read(int start,int end)throws IOException; }
     private final Set<String> ids;
     private final Reader reader;
+    private final Visitor visitor;
     private final List<List<String>> result=new ArrayList<>();
     private boolean gap;
-    private PagedSheetRead(Set<String> ids,Reader reader){this.ids=ids;this.reader=reader;}
+    public interface Visitor { void accept(List<String> row)throws IOException; }
+    private PagedSheetRead(Set<String> ids,Reader reader,Visitor visitor){this.ids=ids;this.reader=reader;this.visitor=visitor;}
     public static List<List<String>> scan(int gridRows,Set<String> ids,Reader reader)throws IOException{
         if(gridRows<1||gridRows>MAX_ROWS)throw new IOException("Invalid managed grid row count");
         Objects.requireNonNull(ids);Objects.requireNonNull(reader);
-        PagedSheetRead scan=new PagedSheetRead(new HashSet<>(ids),reader);
+        PagedSheetRead scan=new PagedSheetRead(new HashSet<>(ids),reader,null);
         for(int start=1;start<=gridRows;start+=PAGE)scan.range(start,Math.min(gridRows,start+PAGE-1));
         if(scan.result.isEmpty())throw new IOException("Managed header missing");
         return scan.result;
+    }
+    /** Stream validated rows without retaining the whole remote history. */
+    public static void visit(int gridRows,Reader reader,Visitor visitor)throws IOException{
+        if(gridRows<1||gridRows>MAX_ROWS)throw new IOException("Invalid managed grid row count");
+        PagedSheetRead scan=new PagedSheetRead(Collections.emptySet(),Objects.requireNonNull(reader),Objects.requireNonNull(visitor));
+        for(int start=1;start<=gridRows;start+=PAGE)scan.range(start,Math.min(gridRows,start+PAGE-1));
+        if(scan.result.isEmpty())throw new IOException("Managed header missing");
     }
     private void range(int start,int end)throws IOException{
         List<List<String>> rows;
@@ -40,6 +49,7 @@ public final class PagedSheetRead {
             for(String cell:row){if(cell==null)throw new IOException("Invalid null cell");if(!cell.isEmpty())empty=false;}
             if(empty){gap=true;continue;}
             if(gap||row.size()!=SheetsSnapshot.HEADER.size()||row.get(0).isEmpty())throw new IOException("Unexpected managed row shape or gap");
+            if(visitor!=null)visitor.accept(row);
             if(ids.contains(row.get(0)))result.add(row);
         }
         if(rows.size()<end-start+1)gap=true;
