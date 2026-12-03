@@ -18,9 +18,11 @@ import android.widget.Toast;
 
 public final class MainActivity extends Activity {
     private static final String HOME = "https://bfrevive.net/my-summoner/";
+    private static final String BULK_TRACKER = "12sx7-_t9T0k2UdcNzR6ofUT4jUaHvh_mhGjFenxFoEo";
     private WebView web;
     private boolean bulkProbeActive;
     private long bulkProbeEpoch;
+    private R73BulkCapture bulkCapture;
     private R50DomUnitHost domHost;
     private R52ItemHost itemHost;
     private boolean domFlow,domHistorical,domReviewAfter,domPassiveOpened;
@@ -114,7 +116,7 @@ public final class MainActivity extends Activity {
         add(captureBar, "Collection", this::collectionMenu);
         add(captureBar, "Updates", this::checkUpdates);
         add(captureBar, "Bulk probe", this::bulkProbe);
-        add(captureBar, "Legacy sync", ()->{if(!foreground||unitPublishDialog||categoryBusy||checkingSheets||STORE_WORK.get()||checkpointBusy||!summonerPage())return;if(!categoriesLoaded){resumeCategories(false);return;}syncAllLegacy();});
+        add(captureBar, "Scan page", this::syncRenderedPage);
         LinearLayout syncBar=new LinearLayout(this);root.addView(syncBar);
         add(syncBar,"Sync All",this::syncAllCaptured);
         add(syncBar,"Capture category",this::captureCategory);
@@ -122,8 +124,16 @@ public final class MainActivity extends Activity {
         add(syncBar,"Upload batch",this::syncCategories);
         domToolBars=new LinearLayout[]{bar,tools,captureBar,syncBar};
         domCancelButton=new Button(this);domCancelButton.setText("Cancel scan");domCancelButton.setVisibility(android.view.View.GONE);
-        domCancelButton.setOnClickListener(v->cancelDomFlow());root.addView(domCancelButton);
+        domCancelButton.setOnClickListener(v->{if(bulkCapture.active())bulkCapture.fail("Bulk sync cancelled.");else cancelDomFlow();});root.addView(domCancelButton);
         web = new WebView(this);
+        bulkCapture = new R73BulkCapture(web,CHECKPOINT_IO,new R73BulkCapture.Listener(){
+            @Override public void complete(ProvisionalUnitSnapshot snapshot,String summary){reviewBulk(snapshot,summary);}
+            @Override public void stopped(String message){
+                setDomScanLayout(false);
+                categorySignalSuspended=false;
+                if(!destroyed)status.setText(message);
+            }
+        });
         domHost=new R50DomUnitHost(this,web,new R50DomUnitHost.Listener(){
             public void progress(int saved,int expected){if(domCurrent())status.setText("Saving Units: "+saved+"/"+expected);}
             public void finished(java.io.File checkpoint,R50DomUnitSweep.Saved result,String changes){if(domCurrent())reviewDomResult(result,changes);else cancelDomFlow();}
@@ -136,7 +146,7 @@ public final class MainActivity extends Activity {
             public void complete(ProvisionalCategorySnapshot snapshot){if(!itemCurrent()){cancelDomFlow();return;}String url=domUrl;boolean review=domReviewAfter;endDomFlow();categorySignalSuspended=true;if(review)keepCategory(snapshot,navigation,collectionGeneration,url,CaptureMode.RENDERED_CATEGORY_UPLOAD);else keepCategory(snapshot,navigation,collectionGeneration,url,CaptureMode.RENDERED_CATEGORY_SYNC);}
             public void stopped(String code){if(!domFlow)return;endDomFlow();if(!destroyed)status.setText("Item scan stopped: "+code+". Prior saved drafts retained.");}
         });
-        web.setOnTouchListener((view,event)->{if(domFlow){cancelDomFlow();return false;}if(R54OpenedEvidence.allowed(web.getUrl()))passiveCategoryTicket++;if(R52ItemHost.allowedUrl(web.getUrl()))passiveCategoryTicket++;if(unitBrowse.cancelPending()){collectionGeneration++;categorySignalSuspended=false;updateCategoryWindowSignals();}if(unitSweepActive)stopUnitSweep("Unit scan stopped by touch. Saved observations retained.");if(categorySweep!=null)stopCategorySweep("Category scan stopped by touch. Saved observations retained.");return false;});
+        web.setOnTouchListener((view,event)->{if(domFlow){cancelDomFlow();return false;}if(bulkCapture.active())bulkCapture.fail("Bulk sync cancelled by touch.");if(R54OpenedEvidence.allowed(web.getUrl()))passiveCategoryTicket++;if(R52ItemHost.allowedUrl(web.getUrl()))passiveCategoryTicket++;if(unitBrowse.cancelPending()){collectionGeneration++;categorySignalSuspended=false;updateCategoryWindowSignals();}if(unitSweepActive)stopUnitSweep("Unit scan stopped by touch. Saved observations retained.");if(categorySweep!=null)stopCategorySweep("Category scan stopped by touch. Saved observations retained.");return false;});
         web.setOnScrollChangeListener((view,x,y,oldX,oldY)->{if(x!=oldX||y!=oldY)schedulePassiveUnitWindow();});
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
@@ -160,7 +170,7 @@ public final class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, String url) { return route(Uri.parse(url)); }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
                 cancelDomFlow();
-                stopBulkProbe();unitBrowse.cancelPending();cancelCategorySweep();cancelUnitSweep();stopUnitWindowSignals(false);stopCategoryWindowSignals(false);categorySignalSuspended=false;
+                stopBulkProbe();bulkCapture.pageStarted(url);unitBrowse.cancelPending();cancelCategorySweep();cancelUnitSweep();stopUnitWindowSignals(false);stopCategoryWindowSignals(false);categorySignalSuspended=false;
                 navigation++; loaded=false; collectionGeneration++;openedVisit.observe(url,navigation,categoryEpoch);
                 if(collectionPath(url)==null&&!R54OpenedEvidence.squad(url))detachCategories();
                 checkCollectionRoute(url);
@@ -170,26 +180,34 @@ public final class MainActivity extends Activity {
                 if (!clearing && trusted(Uri.parse(url))) {
                     loaded=true;
                     CookieManager.getInstance().flush();
-                    status.setText("Revived page loaded. Confirm login visually; account status unverified.");
+                    if(bulkCapture.active()){
+                        bulkCapture.pageFinished(url);
+                        return;
+                    }
+                    if(bulkCapture.rateLimited())status.setText("My Summoner is rate limiting requests. Wait for Retry-After.");
+                    else status.setText("Revived page loaded. Confirm login visually; account status unverified.");
                     if(url.equals(web.getUrl())){scheduleCollectionCapture();schedulePassiveUnitWindow();updateUnitWindowSignals();updateCategoryWindowSignals();schedulePassiveCategoryCapture();}
                 }
             }
             @Override public void doUpdateVisitedHistory(WebView view,String url,boolean reload){
-                cancelDomFlow();openedVisit.observe(url,navigation,categoryEpoch);
+                cancelDomFlow();bulkCapture.history(url);openedVisit.observe(url,navigation,categoryEpoch);
                 if(unitBrowse.cancelPending())collectionGeneration++;if(unitSweepActive)cancelUnitSweep();cancelCategorySweep();
                 if(url.equals(web.getUrl())&&collectionPath(url)==null&&!R54OpenedEvidence.squad(url))detachCategories();
                 if(url.equals(web.getUrl())){
                     categorySignalSuspended=false;
                     if(collection!=null)checkCollectionRoute(url);
-                    if(loaded){scheduleCollectionCapture();schedulePassiveUnitWindow();updateUnitWindowSignals();updateCategoryWindowSignals();schedulePassiveCategoryCapture();}
+                    if(loaded&&!bulkCapture.active()&&!bulkCapture.rateLimited()){scheduleCollectionCapture();schedulePassiveUnitWindow();updateUnitWindowSignals();updateCategoryWindowSignals();schedulePassiveCategoryCapture();}
                 }
             }
             @Override public void onReceivedHttpError(WebView view,WebResourceRequest request,android.webkit.WebResourceResponse response){
+                String path=request.getUrl().getEncodedPath();
+                if(trusted(request.getUrl())&&path!=null&&path.startsWith("/companion/api/"))
+                    bulkCapture.httpError(response.getStatusCode(),response.getResponseHeaders());
                 if(bulkProbeActive&&trusted(request.getUrl())&&(response.getStatusCode()==429||response.getStatusCode()==401||response.getStatusCode()==403)){stopBulkProbe();status.setText("Bulk probe stopped by HTTP error. No automatic retry; respect server retry guidance.");}
                 if(domFlow&&trusted(request.getUrl())&&response.getStatusCode()==429){cancelDomFlow();status.setText("Rate limited. Scan stopped; no automatic retry. Private observations retained.");}
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (request.isForMainFrame()) { cancelDomFlow();unitBrowse.cancelPending();cancelCategorySweep();cancelUnitSweep();loaded=false; navigation++; collectionGeneration++; if(collection!=null)collection.fail(collectionPath(request.getUrl().toString())); status.setText("Page failed to load. Retry My Summoner or Browser."); }
+                if (request.isForMainFrame()) { bulkCapture.fail("Items did not load. Use Scan page or retry when connected.");cancelDomFlow();unitBrowse.cancelPending();cancelCategorySweep();cancelUnitSweep();loaded=false; navigation++; collectionGeneration++; if(collection!=null)collection.fail(collectionPath(request.getUrl().toString())); status.setText("Page failed to load. Retry My Summoner or Browser."); }
             }
         });
         restoreCompanion();
@@ -219,7 +237,7 @@ public final class MainActivity extends Activity {
         return true;
     }
     private void bulkProbe(){
-        if(!foreground||!summonerPage()||domFlow||checkingSheets||categoryBusy||checkpointBusy||STORE_WORK.get())return;
+        if(!foreground||!summonerPage()||domFlow||bulkCapture.active()||bulkCapture.rateLimited()||checkingSheets||categoryBusy||checkpointBusy||STORE_WORK.get())return;
         if(bulkProbeActive){
             final long epoch=++bulkProbeEpoch;bulkProbeActive=false;
             web.evaluateJavascript("(function(){return window.__bfR71BulkProbe?window.__bfR71BulkProbe.finish():null;})()",raw->{
@@ -251,6 +269,7 @@ public final class MainActivity extends Activity {
     private boolean route(Uri uri) {
         if (clearing) return true;
         if (trusted(uri)) return false;
+        bulkCapture.fail("Bulk sync stopped before external navigation.");
         stopBulkProbe();previousDetailPath=null; discardCollection(); detachCategories();
         if ("https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null && uri.getUserInfo() == null) {
             status.setText("External sign-in opens in browser. Browser session may not transfer to this app.");
@@ -259,7 +278,7 @@ public final class MainActivity extends Activity {
         return true;
     }
     private void openExternal(Uri uri) {
-        stopBulkProbe();discardCollection(); detachCategories();
+        bulkCapture.fail("Bulk sync stopped before external navigation.");stopBulkProbe();discardCollection(); detachCategories();
         try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
         catch (android.content.ActivityNotFoundException e) {
             Toast.makeText(this, "No browser available", Toast.LENGTH_SHORT).show();
@@ -271,7 +290,7 @@ public final class MainActivity extends Activity {
             .setMessage("Removes this app's local website cookies, storage and saved provisional collection; does not log out your browser or game.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Clear", (d,w) -> {
-                stopBulkProbe();clearing = true; loaded=false; navigation++;if(domHost!=null)domHost.clearCheckpoints(); previousDetailPath=null; discardCollection(); deleteCategoryDrafts(); deleteCheckpoint();
+                bulkCapture.stop();stopBulkProbe();clearing = true; loaded=false; navigation++;if(domHost!=null)domHost.clearCheckpoints(); previousDetailPath=null; discardCollection(); deleteCategoryDrafts(); deleteCheckpoint();
                 web.stopLoading();
                 web.loadUrl("about:blank");
                 web.clearHistory();
@@ -676,7 +695,7 @@ public final class MainActivity extends Activity {
         if(categoryBusy||checkpointBusy||unitPublishDialog||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         final long ticket=navigation;final String url=web.getUrl();
         new AlertDialog.Builder(this).setTitle("Resume or initialize categories?")
-            .setMessage("Confirm this is the same intended Revived account as any saved unit and category drafts. Saved observations, including recovered unit history, keep their original timestamps and are not verified account inventory. During this foreground session, supported unambiguous inventory views you open normally are saved automatically, including settled same-page tab and list changes. Each recognized category/tab and the Units list can scroll automatically once while visible; touch stops scrolling. The same-account confirmation also allows restoring or starting the provisional Units collection when its visible manifest is recognized. Normally opened squad formations and unit details are also saved once per eligible foreground visit when their rendered layout is recognized. No automatic tab changes or detail requests. On Items, Account, squad detail or unit detail, Sync All saves the opened view privately; use Upload batch once you are ready. On Units, Sync All retains the existing review and upload workflow. Nothing is uploaded without your approval. Delete saved drafts before switching accounts.")
+            .setMessage("Confirm this is the same intended Revived account as any saved unit and category drafts. Saved observations, including recovered unit history, keep their original timestamps and are not verified account inventory. During this foreground session, supported unambiguous inventory views you open normally are saved automatically, including settled same-page tab and list changes. Each recognized category/tab and the Units list can scroll automatically once while visible; touch stops scrolling. The same-account confirmation also allows restoring or starting the provisional Units collection when its visible manifest is recognized. Normally opened squad formations and unit details are also saved once per eligible foreground visit when their rendered layout is recognized. No automatic tab changes or detail requests. Scan page on Items, Account, squad detail or unit detail saves the opened view privately. Use Upload batch when ready. On Units, Scan page opens the roster review and upload workflow. Nothing is uploaded without your approval. Delete saved drafts before switching accounts.")
             .setNegativeButton("Cancel",null).setPositiveButton("Confirm",(d,w)->{
                 if(destroyed||checkingSheets||categoryBusy||checkpointBusy||unitPublishDialog||!foreground||ticket!=navigation||!summonerPage()||!url.equals(web.getUrl()))return;
                 categoryBusy=true;final long epoch=++categoryEpoch,unitEpoch=unitWriteEpoch;final boolean recoverUnits=collection==null&&lastDurableUnits==null;
@@ -697,7 +716,7 @@ public final class MainActivity extends Activity {
                         categoryDrafts.clear();categoryDrafts.putAll(result);categoriesLoaded=true;automaticCategories=true;categorySignalSuspended=false;categoryBrowseScanEnabled=true;categoryBrowseVisits.clear();unitBrowse.enable();
                         if(recoverUnits&&unitEpoch==unitWriteEpoch&&collection==null&&!checkpointBusy){lastDurableUnits=history;historicalUnitNote=recoveryNote;}
                         updateCategoryWindowSignals();status.setText("Private category drafts restored: "+categoryDrafts.size()+(history==null?"":"; saved unit history: "+history.labels+" observations")+(historicalUnitNote.isEmpty()?"":"; "+historicalUnitNote));
-                        if(captureAfter)captureCategory();else if(syncOpenedAfter)syncOpenedAndReview();else if(syncAfter)syncAllCaptured();else if(syncSavedAfter)syncSavedAll();else schedulePassiveCategoryCapture();
+                        if(captureAfter)captureCategory();else if(syncOpenedAfter)syncOpenedAndReview();else if(syncAfter)syncRenderedPage();else if(syncSavedAfter)syncSavedAll();else schedulePassiveCategoryCapture();
                     });
                 });
             }).show();
@@ -1312,7 +1331,7 @@ public final class MainActivity extends Activity {
         if(!R52ItemHost.allowedUrl(url)&&!accountRoute()&&!R54OpenedEvidence.allowed(url)){status.setText("Open an Items tab, Account, squad or unit detail first. Units retains its existing Sync All workflow.");return;}
         if(getPreferences(MODE_PRIVATE).getString("approved_tracker","").isEmpty()){status.setText("Use Check Sheets first; Sync All can still save privately.");return;}
         if(!categoriesLoaded){resumeCategories(false,false,true);return;}
-        syncAllCaptured();
+        syncRenderedPage();
         if(domFlow&&java.util.Objects.equals(domUrl,url))domReviewAfter=true;
     }
     /** Offer only the actual durable matching observation, never older unrelated drafts. */
@@ -1332,7 +1351,60 @@ public final class MainActivity extends Activity {
             }));
     }
     private void syncAllCaptured(){
-        if(domFlow||!foreground||unitPublishDialog||categoryBusy||checkingSheets||STORE_WORK.get()||checkpointBusy||!summonerPage())return;
+        if(domFlow||!foreground||unitPublishDialog||categoryBusy||checkingSheets||STORE_WORK.get()||
+            checkpointBusy||bulkCapture.active()||!summonerPage())return;
+        if(bulkCapture.rateLimited()){
+            status.setText("My Summoner is rate limiting requests. Wait for Retry-After.");
+            return;
+        }
+        if(!BULK_TRACKER.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))){
+            status.setText("Use Check Sheets to authorize the designated tracker first. Scan page can save rendered drafts privately.");
+            return;
+        }
+        final String source;
+        try{source=collectionScript("r73_bulk_capture.js");}
+        catch(java.io.IOException e){syncRenderedPage();return;}
+        final long ticket=navigation;
+        final String url=web.getUrl();
+        web.evaluateJavascript("!!document.querySelector('a[href=\"/my-summoner/items\"]')", signedIn -> {
+            if(destroyed||!foreground||ticket!=navigation||!url.equals(web.getUrl())||bulkCapture.active()||
+                domFlow||unitPublishDialog||categoryBusy||checkingSheets||STORE_WORK.get()||checkpointBusy||
+                bulkCapture.rateLimited()||!summonerPage())return;
+            if(!"true".equals(signedIn)){
+                status.setText("Sign in to My Summoner before starting Sync All.");
+                return;
+            }
+            stopBulkProbe();
+            passiveCategoryTicket++;passiveWindowTicket++;
+            stopCategoryWindowSignals(true);stopUnitWindowSignals(true);
+            if(!bulkCapture.start(source)){syncRenderedPage();return;}
+            setDomScanLayout(true);
+            status.setText("Reading the normal Items page for bulk sync...");
+        });
+    }
+    private void reviewBulk(ProvisionalUnitSnapshot snapshot,String summary){
+        setDomScanLayout(false);
+        if(destroyed||!foreground||!summonerPage()||!R73BulkCapture.ITEMS.equals(web.getUrl())||
+            bulkCapture.rateLimited()||checkingSheets||STORE_WORK.get())return;
+        final long ticket=navigation;
+        final String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
+        if(!BULK_TRACKER.equals(target)){status.setText("The tracker approval changed. Use Check Sheets.");return;}
+        status.setText("Bulk profile ready for review.");
+        showUnitConsent(new AlertDialog.Builder(this).setTitle("Review bulk Sync All").setMessage(
+            summary+"\n\nConfirm you are signed into the intended Revived account. Sync adds the fields shown in the profile "+
+            "to BF Sync Observations v1 in the approved tracker. Missing fields stay unknown. Use Scan page for displayed details the profile did not supply.")
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Sync available",(dialog,button)->{
+                if(destroyed||!foreground||ticket!=navigation||!R73BulkCapture.ITEMS.equals(web.getUrl())||
+                    bulkCapture.rateLimited()||checkingSheets||STORE_WORK.get()||
+                    !target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker","")))return;
+                pendingTracker=target;pendingUploadAccount=null;pendingProvisional=snapshot;pendingCategories=null;
+                startSheetsAuth();
+            }));
+    }
+    private void syncRenderedPage(){
+        if(domFlow||!foreground||unitPublishDialog||categoryBusy||checkingSheets||STORE_WORK.get()||checkpointBusy||
+            bulkCapture.active()||bulkCapture.rateLimited()||!summonerPage())return;
         unitSweepNote="";passiveCategoryTicket++;
         if(!categoriesLoaded){resumeCategories(false,true);return;}
         if(R50DomUnitHost.allowedUrl(web.getUrl())){offerDomSync();return;}
@@ -1666,7 +1738,7 @@ public final class MainActivity extends Activity {
         });
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(web!=null){scheduleCollectionCapture();schedulePassiveUnitWindow();updateUnitWindowSignals();updateCategoryWindowSignals();}}
-    @Override protected void onPause(){cancelDomFlow();batchCaptureConfirmed=false;stopBulkProbe();unitBrowse.disable();cancelCategorySweep();cancelUnitSweep();categoryBrowseScanEnabled=false;categoryBrowseVisits.clear();categorySignalSuspended=false;stopUnitWindowSignals(true);stopCategoryWindowSignals(true);passiveCategoryTicket++;foreground=false;collectionGeneration++;super.onPause();}
+    @Override protected void onPause(){cancelDomFlow();batchCaptureConfirmed=false;bulkCapture.fail("Bulk sync stopped when the app left the foreground.");stopBulkProbe();unitBrowse.disable();cancelCategorySweep();cancelUnitSweep();categoryBrowseScanEnabled=false;categoryBrowseVisits.clear();categorySignalSuspended=false;stopUnitWindowSignals(true);stopCategoryWindowSignals(true);passiveCategoryTicket++;foreground=false;collectionGeneration++;super.onPause();}
     private void inspectPage() {
         if(!summonerPage()) { status.setText("Open a loaded My Summoner page first."); return; }
         final long ticket=navigation;
@@ -2023,8 +2095,10 @@ public final class MainActivity extends Activity {
                 }
                 else if(provisional!=null){
                     SheetsWriter.Outcome outcome=new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),new SheetsWriter(transport)).publishProvisionalUnits(provisional);
-                    problem=false;compact="Units: "+(outcome==SheetsWriter.Outcome.WRITTEN?"written":"already present")+". See Saved categories > Last upload result.";
-                    message="Provisional subset confirmed by readback. Details: "+provisional.details+"; "+(outcome==SheetsWriter.Outcome.WRITTEN?"new snapshot written":"identical snapshot already present")+". Account and copy identity remain unverified.";
+                    boolean bulk=R73BulkData.SOURCE.equals(provisional.rows().get(0).get(10));
+                    String resultLabel=outcome==SheetsWriter.Outcome.WRITTEN?"written":"already present";
+                    problem=false;compact=(bulk?"Bulk profile: ":"Units: ")+resultLabel+". See Saved categories > Last upload result.";
+                    message=(bulk?"Bulk profile confirmed by readback. Owned copies observed: ":"Provisional details confirmed by readback: ")+provisional.details+". Snapshot "+resultLabel+".";
                 }
                 else if(uploadAccount==null){verified=true;problem=false;message="Tracker sync header verified. Use Sync captured units for provisional collection uploads.";}
                 else{
@@ -2054,7 +2128,7 @@ public final class MainActivity extends Activity {
     }
     private void finishCheck(String message){pendingTracker=null;pendingUploadAccount=null;pendingProvisional=null;pendingCategories=null;checkingSheets=false;if(!destroyed)status.setText(message);}
     @Override protected void onDestroy() {
-        stopBulkProbe();cancelDomFlow();if(domHost!=null)domHost.close();stopCategoryWindowSignals(true);discardCollection(); destroyed=true; pendingTracker=null; pendingUploadAccount=null; pendingProvisional=null; pendingCategories=null; categoryDrafts.clear(); checkingSheets=false; previousDetailPath=null; navigation++;
+        bulkCapture.stop();stopBulkProbe();cancelDomFlow();if(domHost!=null)domHost.close();stopCategoryWindowSignals(true);discardCollection(); destroyed=true; pendingTracker=null; pendingUploadAccount=null; pendingProvisional=null; pendingCategories=null; categoryDrafts.clear(); checkingSheets=false; previousDetailPath=null; navigation++;
         if (web != null) { web.stopLoading(); web.destroy(); }
         super.onDestroy();
     }
