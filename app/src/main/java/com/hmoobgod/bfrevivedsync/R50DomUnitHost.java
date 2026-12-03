@@ -18,7 +18,7 @@ import java.util.concurrent.*;
 public final class R50DomUnitHost implements AutoCloseable {
     public interface Listener {
         void progress(int saved,int expected);
-        void finished(File checkpoint,R50DomUnitSweep.Saved result);
+        void finished(File checkpoint,R50DomUnitSweep.Saved result,String changes);
         void stopped(String code,File partialCheckpoint);
     }
     private final WebView view;private final Context context;private final Listener listener;
@@ -69,8 +69,9 @@ public final class R50DomUnitHost implements AutoCloseable {
         disk.execute(()->{try{R50DomUnitSweep.Saved saved=s.accept(p,f);
             // Reopen the completed, immutable checkpoint before returning evidence.
             final R50DomUnitSweep.Saved result;try{result=saved.listComplete?R50DomUnitSweep.decode(new AtomicFile(file).readFully()):saved;}catch(IOException|RuntimeException e){throw new R50DomUnitSweep.Rejection("FINAL_CHECKPOINT_READBACK_FAILED");}
+            final String changes=result.listComplete?comparePrevious(file,result):"";
             main.post(()->{if(!current(g)){if(active&&g==generation)stop("ROUTE_CHANGED");return;}accepted=f;recoveries=0;listener.progress(result.copies.size(),result.expected);if(!current(g)){if(active&&g==generation)stop("ROUTE_CHANGED");return;}
-            if(result.listComplete){active=false;++generation;listener.finished(file,result);}
+            if(result.listComplete){active=false;++generation;listener.finished(file,result,changes);}
             else if(f.bottom)stop("INCOMPLETE_AT_BOTTOM");else command(g,"advance",f.top,f.extent,obj->settle(g));});}
             catch(R50DomUnitSweep.Rejection e){main.post(()->{if(!current(g)){if(active&&g==generation)stop("ROUTE_CHANGED");return;}if("WINDOW_OVERLAP_MISSING".equals(e.code)&&recoverOverlap(g,f))return;stop(e.code);});}
             catch(IOException|RuntimeException e){main.post(()->{if(active&&g==generation)stop("CHECKPOINT_PROCESSING_FAILED");});}});
@@ -106,10 +107,24 @@ public final class R50DomUnitHost implements AutoCloseable {
                     if(candidate.listComplete){found=f;saved=candidate;break;}
                 }
                 final File file=found;final R50DomUnitSweep.Saved result=saved;
+                final String changes=result==null?"":comparePrevious(file,result);
                 main.post(()->{if(!current(g)){if(active&&g==generation)stop("ROUTE_CHANGED");return;}
-                    if(result==null){stop("NO_COMPLETE_SCAN");return;}active=false;++generation;listener.finished(file,result);});
+                    if(result==null){stop("NO_COMPLETE_SCAN");return;}active=false;++generation;listener.finished(file,result,changes);});
             }catch(IOException|RuntimeException e){main.post(()->{if(active&&g==generation)stop("SAVED_SCAN_UNAVAILABLE");});}
         });
+    }
+    /** Disk thread only. Corrupt, oversized or ambiguous history never blocks a fresh upload. */
+    private String comparePrevious(File current,R50DomUnitSweep.Saved result){
+        try{
+            File[] files=current.getParentFile().listFiles(f->f.isFile()&&f.getName().matches("[0-9a-f-]{36}\\.bin")&&!f.equals(current));
+            if(files==null||files.length>127)throw new IOException("history bounds");
+            List<R50DomUnitSweep.Saved> candidates=new ArrayList<>();long bytes=0;
+            for(File f:files){long size=f.length();bytes+=size;if(size<60||size>8*1024*1024||bytes>32*1024*1024)throw new IOException("history bounds");
+                R50DomUnitSweep.Saved s=R50DomUnitSweep.decode(new AtomicFile(f).readFully());
+                if(!f.getName().equals(s.capture+".bin"))throw new IOException("history identity");if(s.listComplete)candidates.add(s);
+            }
+            return R60RosterDelta.compare(result,candidates);
+        }catch(IOException|RuntimeException e){return "Changes unavailable: local history could not be safely compared.";}
     }
     private void stop(String code){if(!active)return;active=false;++generation;listener.stopped(code,target);}
     @Override public void close(){ui();cancel();closed=true;disk.shutdown();}

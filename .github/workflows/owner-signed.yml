@@ -155,6 +155,8 @@ jobs:
           bash tests/sign_owner_local_test.sh
           bash tests/termux_update_test.sh
           node --test tests/r58_sphere_capture_test.cjs
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R60RosterDeltaTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.R60RosterDeltaTest
       - name: Use hosted SDK
         shell: bash
         run: |

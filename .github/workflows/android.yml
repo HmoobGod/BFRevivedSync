@@ -164,6 +164,8 @@ jobs:
           bash tests/sign_owner_local_test.sh
           bash tests/termux_update_test.sh
           node --test tests/r58_sphere_capture_test.cjs
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R60RosterDeltaTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.R60RosterDeltaTest
       - name: Use hosted runner Android SDK
         shell: bash
         run: |
@@ -186,7 +188,7 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r58-sphere-wearers
+          name: bf-sync-r60-roster-changes
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
@@ -213,12 +215,12 @@ jobs:
 
       - name: Exact source backup
         run: |
-          git archive --format=zip --output="$RUNNER_TEMP/bf-sync-r58-source.zip" HEAD
-          git rev-parse HEAD > "$RUNNER_TEMP/bf-sync-r58-source-commit.txt"
+          git archive --format=zip --output="$RUNNER_TEMP/bf-sync-r60-source.zip" HEAD
+          git rev-parse HEAD > "$RUNNER_TEMP/bf-sync-r60-source-commit.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r58-source
+          name: bf-sync-r60-source
           path: |
-            ${{ runner.temp }}/bf-sync-r58-source.zip
-            ${{ runner.temp }}/bf-sync-r58-source-commit.txt
+            ${{ runner.temp }}/bf-sync-r60-source.zip
+            ${{ runner.temp }}/bf-sync-r60-source-commit.txt
           if-no-files-found: error

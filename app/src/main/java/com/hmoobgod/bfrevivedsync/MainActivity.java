@@ -122,7 +122,7 @@ public final class MainActivity extends Activity {
         web = new WebView(this);
         domHost=new R50DomUnitHost(this,web,new R50DomUnitHost.Listener(){
             public void progress(int saved,int expected){if(domCurrent())status.setText("Saving Units: "+saved+"/"+expected);}
-            public void finished(java.io.File checkpoint,R50DomUnitSweep.Saved result){if(domCurrent())reviewDomResult(result);else cancelDomFlow();}
+            public void finished(java.io.File checkpoint,R50DomUnitSweep.Saved result,String changes){if(domCurrent())reviewDomResult(result,changes);else cancelDomFlow();}
             public void stopped(String code,java.io.File partialCheckpoint){
                 if(!domFlow)return;endDomFlow();if(!destroyed)status.setText("Units scan stopped: "+code+". Private observations retained; use Sync All to retry or review a completed scan.");
             }
@@ -1285,7 +1285,7 @@ public final class MainActivity extends Activity {
         else{status.setSingleLine(false);status.setMaxLines(Integer.MAX_VALUE);status.setEllipsize(null);}
 
     }
-    private void reviewDomResult(R50DomUnitSweep.Saved result){
+    private void reviewDomResult(R50DomUnitSweep.Saved result,String changes){
         if(!domCurrent()||!result.listComplete){cancelDomFlow();return;}
         final ProvisionalUnitSnapshot snapshot;
         try{snapshot=ProvisionalUnitSnapshot.createDomList(result);}
@@ -1293,7 +1293,7 @@ public final class MainActivity extends Activity {
         final String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
         final java.util.List<ProvisionalCategorySnapshot> drafts=new java.util.ArrayList<>(categoryDrafts.values());
         long latest=0;for(R50DomUnitSweep.Copy c:result.copies)latest=Math.max(latest,c.at);
-        String message=(domHistorical?"Historical saved scan":"Fresh rendered scan")+": "+result.copies.size()+"/"+result.expected+" unique rendered copy IDs; original observation time "+new java.util.Date(latest)+".\n\nUnit list coverage matched, not verified account identity or server-authoritative inventory. Unit details are not included. Saved category observations are historical/provisional; confirm same intended account.\n"+categoryDraftSummary(drafts)+"\n\nOnly BF Sync Observations v1 receives append-only rows. No deletions or manual tab changes.";
+        String message=(domHistorical?"Historical saved scan":"Fresh rendered scan")+": "+result.copies.size()+"/"+result.expected+" unique rendered copy IDs; original observation time "+new java.util.Date(latest)+".\n\nUnit list coverage matched, not verified account identity or server-authoritative inventory. Unit details are not included. "+changes+"\n\nSaved category observations are historical/provisional; confirm same intended account.\n"+categoryDraftSummary(drafts)+"\n\nOnly BF Sync Observations v1 receives append-only rows. No deletions or manual tab changes.";
         if(target.isEmpty()){endDomFlow();status.setText("Saved "+result.copies.size()+" unit copies privately. Use Check Sheets, then Sync All > Review saved.");return;}
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Review Units sync").setMessage(message)
             .setNegativeButton("Keep private",null)
