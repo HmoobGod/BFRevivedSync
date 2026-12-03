@@ -23,13 +23,21 @@ public final class R74BulkDeltaTest {
         final List<List<String>> rows = new ArrayList<>(Collections.singletonList(SheetsSnapshot.HEADER));
         int appends;
         boolean loseReceipt;
+        boolean nativeReadback;
+        int scans;
 
         @Override public List<List<String>> readOwnedTab() { return new ArrayList<>(rows); }
 
         @Override public List<List<String>> readForSnapshots(Set<String> ids) {
+            scans++;
             List<List<String>> result = new ArrayList<>(Collections.singletonList(SheetsSnapshot.HEADER));
             for (List<String> row : rows) if (ids.contains(row.get(0))) result.add(row);
             return result;
+        }
+
+        @Override public boolean appendRawAndVerifyRange(List<List<String>> added) throws IOException {
+            appendRaw(added);
+            return nativeReadback && rows.subList(rows.size()-added.size(),rows.size()).equals(added);
         }
 
         @Override public void appendRaw(List<List<String>> added) throws IOException {
@@ -82,6 +90,14 @@ public final class R74BulkDeltaTest {
             record("ACCOUNT","current","friend_id","543");
             throw new AssertionError("private field accepted");
         } catch (IOException expected) { check(true,"native account field allowlist"); }
-        System.out.println(checks + " incremental bulk checks passed");
+        check("A19116:L19315".equals(SheetsWriter.readbackCells("'BF Sync Observations v1'!A19116:L19315",200)),"valid managed append range");
+        check(SheetsWriter.readbackCells("'Owned roster'!A19116:L19315",200)==null,"reject a different sheet");
+        check(SheetsWriter.readbackCells("'BF Sync Observations v1'!A1:L200",200)==null,"reject header overwrite");
+        check(SheetsWriter.readbackCells("'BF Sync Observations v1'!A19116:L19315",199)==null,"reject receipt count mismatch");
+        sheet.nativeReadback = true;
+        int scans = sheet.scans;
+        check(writer.publishBulk(snapshot(106,A,"150",false,"2")) == SheetsWriter.Outcome.WRITTEN,"narrow readback accepted");
+        check(sheet.scans == scans+1,"changed append avoids a full-grid readback");
+        System.out.println(checks + " incremental bulk and readback checks passed");
     }
 }

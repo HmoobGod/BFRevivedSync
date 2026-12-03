@@ -1401,9 +1401,15 @@ public final class MainActivity extends Activity {
         final String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
         if(!BULK_TRACKER.equals(target)){status.setText("The tracker approval changed. Use Check Sheets.");return;}
         status.setText("Bulk profile ready for review.");
-        showUnitConsent(new AlertDialog.Builder(this).setTitle("Review bulk Sync All").setMessage(
-            summary+"\n\nConfirm you are signed into the intended Revived account. Sync adds the fields shown in the profile "+
-            "to BF Sync Observations v1 in the approved tracker. Missing fields stay unknown. Use Scan page for displayed details the profile did not supply.")
+        android.widget.ScrollView scroll=new android.widget.ScrollView(this);
+        TextView body=new TextView(this);
+        int padding=(int)(20*getResources().getDisplayMetrics().density);
+        body.setPadding(padding,padding,padding,0);
+        body.setText(summary+"\nConfirm you are signed into the intended Revived account. "+
+            "Sync adds the available fields to BF Sync Observations v1 in the approved tracker. "+
+            "Use Scan page for displayed details the profile did not supply.");
+        scroll.addView(body);
+        showUnitConsent(new AlertDialog.Builder(this).setTitle("Review bulk Sync All").setView(scroll)
             .setNegativeButton("Cancel",null)
             .setPositiveButton("Sync available",(dialog,button)->{
                 if(destroyed||!foreground||ticket!=navigation||!R73BulkCapture.ITEMS.equals(web.getUrl())||

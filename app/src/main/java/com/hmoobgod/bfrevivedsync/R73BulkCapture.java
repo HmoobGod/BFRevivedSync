@@ -180,8 +180,14 @@ final class R73BulkCapture {
             final String summary = expected + " unique owned copies matched the profile’s box count. " +
                 detailed + " copies included Imp, SP or ordered sphere evidence.\n" +
                 count(records,"ITEMS") + " item records, " + count(records,"SPHERES") + " sphere records, " +
-                count(records,"SQUADS") + " squad records, and " + account.size() + " account fields." +
-                ("UNVERIFIED".equals(scope)?" Incremental matching is unavailable for this capture.":"");
+                count(records,"SQUADS") + " squad records, and " + account.size() + " account fields.\n\n" +
+                "Owned copies with data\n" +
+                coverage(records,"Typing","type") + coverage(records,"BB / SBB","bb_level","sbb_level") +
+                coverage(records,"Imps","imp_hp","imp_atk","imp_def","imp_rec") +
+                coverage(records,"SP spent / selection IDs","sp_spent","sp_skill_ids") +
+                coverage(records,"Sphere assignments","sphere_by_slot","spheres") +
+                coverage(records,"Elgif / Omni boost / evolution ID","elgif_id","omni_boost","evolution_id") +
+                ("UNVERIFIED".equals(scope)?"\nIncremental matching is unavailable for this capture.":"");
             web.post(() -> {
                 if (!active || current != generation || !ITEMS.equals(web.getUrl())) return;
                 stop();
@@ -192,6 +198,19 @@ final class R73BulkCapture {
                 if (active && current == generation) fail("Bulk profile could not be validated. Use Scan page.");
             });
         }
+    }
+
+    private static String coverage(List<R73BulkData.Record> records,String label,String... fields) {
+        StringBuilder result=new StringBuilder(label).append(" — ");
+        for (int i=0;i<fields.length;i++) {
+            if(i>0)result.append(" / ");
+            int count=0;
+            for (R73BulkData.Record record:records) {
+                if ("UNITS".equals(record.category)&&record.fields.containsKey(fields[i]))count++;
+            }
+            result.append(count);
+        }
+        return result.append('\n').toString();
     }
 
     private static int count(List<R73BulkData.Record> records, String category) {
