@@ -197,8 +197,9 @@ public final class MainActivity extends Activity {
     }
     // Diagnostic only. No account values, raw responses, persistent state or Sheets writes.
     private void stopBulkProbe(){
+        bulkProbeEpoch++;
         if(!bulkProbeActive)return;
-        bulkProbeActive=false;bulkProbeEpoch++;
+        bulkProbeActive=false;
         if(web!=null&&!destroyed)web.evaluateJavascript("(function(){if(window.__bfR71BulkProbe)window.__bfR71BulkProbe.stop();})()",null);
     }
     private static final java.util.Set<String> BULK_KEYS=new java.util.HashSet<>(java.util.Arrays.asList(
@@ -212,7 +213,7 @@ public final class MainActivity extends Activity {
             String k=keys.next();if(!BULK_KEYS.contains(k))return false;
             Object v=o.opt(k);
             if(v instanceof org.json.JSONObject){if(!safeBulkSummary((org.json.JSONObject)v,depth+1))return false;}
-            else if(v instanceof Number){double d=((Number)v).doubleValue();if(!Double.isFinite(d)||d<0||d>1000000||d!=Math.floor(d))return false;}
+            else if(v instanceof Number){double d=((Number)v).doubleValue();if(Double.isNaN(d)||Double.isInfinite(d)||d<0||d>1000000||d!=Math.floor(d))return false;}
             else return false;
         }
         return true;
@@ -228,7 +229,7 @@ public final class MainActivity extends Activity {
                     org.json.JSONObject o=new org.json.JSONObject(raw);
                     if(!safeBulkSummary(o,0))throw new IllegalArgumentException();
                     android.widget.ScrollView scroll=new android.widget.ScrollView(this);TextView body=new TextView(this);
-                    body.setText("Candidate response schema only. No ownership or completeness assertion. Compare row count with rendered Units. A zero observation may mean cached data or an unsupported path/parser.\\n\\n"+o.toString(2));scroll.addView(body);
+                    body.setText("Candidate response schema only. No ownership or completeness assertion. Compare row count with rendered Units. A zero observation may mean cached data or an unsupported path/parser.\n\n"+o.toString(2));scroll.addView(body);
                     new AlertDialog.Builder(this).setTitle("Bulk probe — local counts").setView(scroll).setPositiveButton("Close",null).show();
                 }catch(org.json.JSONException|RuntimeException e){status.setText("No safe bulk evidence available. Existing DOM sync unchanged.");}
             });return;
