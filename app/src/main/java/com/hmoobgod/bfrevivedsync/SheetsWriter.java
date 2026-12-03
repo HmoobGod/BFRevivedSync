@@ -1,6 +1,8 @@
 package com.hmoobgod.bfrevivedsync;
 import java.io.*;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Single writer for one explicitly authorized tracker. Transport owns Google OAuth.
  * Never creates, clears, deletes or updates existing cells. RAW append only.
@@ -9,6 +11,11 @@ public final class SheetsWriter {
     public interface Transport {
         List<List<String>> readOwnedTab() throws IOException;
         void appendRaw(List<List<String>> rows) throws IOException;
+        /** Return true only after an independent read of the confirmed append range. */
+        default boolean appendRawAndVerifyRange(List<List<String>> rows)throws IOException {
+            appendRaw(rows);
+            return false;
+        }
         default List<List<String>> readForSnapshots(Set<String> ids)throws IOException{return readOwnedTab();}
         default void visitOwnedRows(PagedSheetRead.Visitor visitor)throws IOException{
             List<List<String>> rows=readOwnedTab();
@@ -63,6 +70,16 @@ public final class SheetsWriter {
         if(!plan.hasSavings()||ProvisionalUnitChunks.bytes(delta)>ProvisionalUnitChunks.LIMIT)return publishProvisional(snapshot);
         return appendConfirmed(delta);
     }
+    /** Append only new or changed fields in the same bulk account scope. */
+    synchronized Outcome publishBulk(ProvisionalUnitSnapshot snapshot)throws IOException {
+        if (!R73BulkData.SOURCE.equals(snapshot.rows().get(0).get(10))) throw new IOException("bulk source");
+        if (!R74BulkDelta.eligible(snapshot)) return publishProvisional(snapshot);
+        R74BulkDelta delta = new R74BulkDelta(snapshot);
+        transport.visitOwnedRows(delta::observe);
+        ProvisionalUnitSnapshot changed = delta.finish();
+        return changed == null ? Outcome.ALREADY_PRESENT : publishProvisional(changed);
+    }
+
     public synchronized Outcome publishProvisionalCategory(ProvisionalCategorySnapshot snapshot)throws IOException {return publishExact(Objects.requireNonNull(snapshot).rows());}
     /** Bounded grouped publication of independently identified provisional snapshots.
      * No snapshot is split, no blind retry, no verified-store access. A transport
@@ -101,6 +118,7 @@ public final class SheetsWriter {
         Set<String> ids=new LinkedHashSet<>();for(ProvisionalCategorySnapshot s:group)ids.add(s.rows().get(0).get(0));
         final Map<String,List<List<String>>> prior;
         try{prior=index(transport.readForSnapshots(ids));}
+        catch(SheetsRateLimit limited){for(ProvisionalCategorySnapshot s:group)outcomes.put(s.draftKey(),"RATE_LIMITED");return false;}
         catch(IOException|RuntimeException e){for(ProvisionalCategorySnapshot s:group)outcomes.put(s.draftKey(),"READ_FAILED");return false;}
         List<ProvisionalCategorySnapshot> missing=new ArrayList<>();List<List<String>> append=new ArrayList<>();
         for(ProvisionalCategorySnapshot s:group){
@@ -110,9 +128,12 @@ public final class SheetsWriter {
         }
         if(missing.isEmpty())return true;
         // On uncertain append, perform the same readback once, never repeat the append.
-        try{transport.appendRaw(append);}catch(IOException|RuntimeException uncertain){/* verify below */}
+        try{transport.appendRaw(append);}
+        catch(SheetsRateLimit limited){for(ProvisionalCategorySnapshot s:missing)outcomes.put(s.draftKey(),"RATE_LIMITED");return false;}
+        catch(IOException|RuntimeException uncertain){/* verify below */}
         final Map<String,List<List<String>>> after;
         try{after=index(transport.readForSnapshots(ids));}
+        catch(SheetsRateLimit limited){for(ProvisionalCategorySnapshot s:missing)outcomes.put(s.draftKey(),"RATE_LIMITED");return false;}
         catch(IOException|RuntimeException e){for(ProvisionalCategorySnapshot s:missing)outcomes.put(s.draftKey(),"UNCONFIRMED");return false;}
         boolean complete=true;
         for(ProvisionalCategorySnapshot s:missing){
@@ -126,10 +147,26 @@ public final class SheetsWriter {
         if(contains(transport.readForSnapshots(Collections.singleton(expected.get(0).get(0))),expected))return Outcome.ALREADY_PRESENT;
         return appendConfirmed(expected);
     }
+    static String readbackCells(String updatedRange,int count) {
+        String quoted="'"+SheetsSnapshot.TAB+"'!";
+        String bare=SheetsSnapshot.TAB+"!";
+        final String cells;
+        if(updatedRange.startsWith(quoted))cells=updatedRange.substring(quoted.length());
+        else if(updatedRange.startsWith(bare))cells=updatedRange.substring(bare.length());
+        else return null;
+        Matcher match=Pattern.compile("A([1-9][0-9]{0,6}):L([1-9][0-9]{0,6})").matcher(cells);
+        if(!match.matches()||count<=0)return null;
+        int start=Integer.parseInt(match.group(1)),end=Integer.parseInt(match.group(2));
+        return start>=2&&end<=PagedSheetRead.MAX_ROWS&&end-start+1==count?cells:null;
+    }
+
     private Outcome appendConfirmed(List<List<String>> expected)throws IOException {
-        try {transport.appendRaw(expected);} catch(IOException uncertain) {
-            // No blind retry: the server may already have committed the append.
+        try {if(transport.appendRawAndVerifyRange(expected))return Outcome.WRITTEN;}
+        catch(SheetsRateLimit limited){throw limited;}
+        catch(IOException uncertain) {
+            // A lost reply may follow a committed append. Check once if Sheets permits it.
             try {if(contains(transport.readForSnapshots(Collections.singleton(expected.get(0).get(0))),expected))return Outcome.WRITTEN;}
+            catch(SheetsRateLimit limited){limited.addSuppressed(uncertain);throw limited;}
             catch(IOException readFailure){uncertain.addSuppressed(readFailure);}
             throw uncertain;
         }
@@ -161,8 +198,11 @@ public final class SheetsWriter {
             else throw new IOException("Snapshot conflict or incomplete prior append; no write");
         }
         if(missing.isEmpty())return new BatchOutcome(0,already);
-        try{transport.appendRaw(missing);}catch(IOException uncertain){
+        try{transport.appendRaw(missing);}
+        catch(SheetsRateLimit limited){throw limited;}
+        catch(IOException uncertain){
             try{if(allConfirmed(index(transport.readForSnapshots(expected.keySet())),expected))return new BatchOutcome(expected.size()-already,already);}
+            catch(SheetsRateLimit limited){limited.addSuppressed(uncertain);throw limited;}
             catch(IOException readFailure){uncertain.addSuppressed(readFailure);}
             throw uncertain;
         }
