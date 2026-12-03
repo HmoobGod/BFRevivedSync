@@ -668,7 +668,7 @@ public final class MainActivity extends Activity {
         if(!foreground||domFlow||categoryBusy||checkpointBusy||checkingSheets||STORE_WORK.get())return;
         String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
         final String link;
-        try{link=TrackerTarget.managedRosterUrl(target);}catch(IllegalArgumentException e){status.setText("Approve the designated tracker with Check Sheets first.");return;}
+        try{link=TrackerTarget.managedRosterUrl(target)+(BULK_TRACKER.equals(target)?"&range=O1":"");}catch(IllegalArgumentException e){status.setText("Approve the designated tracker with Check Sheets first.");return;}
         try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(link)));}
         catch(android.content.ActivityNotFoundException e){status.setText("No browser available to open the tracker.");}
     }
@@ -684,7 +684,7 @@ public final class MainActivity extends Activity {
         if(!foreground||domFlow||categoryBusy||checkpointBusy||checkingSheets||STORE_WORK.get())return;
         String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
         final String link;
-        try{link=TrackerTarget.managedEquipmentUrl(target);}catch(IllegalArgumentException e){status.setText("Approve the designated tracker with Check Sheets first.");return;}
+        try{link=TrackerTarget.managedEquipmentUrl(target)+(BULK_TRACKER.equals(target)?"&range=R1":"");}catch(IllegalArgumentException e){status.setText("Approve the designated tracker with Check Sheets first.");return;}
         try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(link)));}
         catch(android.content.ActivityNotFoundException e){status.setText("No browser available to open the tracker.");}
     }
