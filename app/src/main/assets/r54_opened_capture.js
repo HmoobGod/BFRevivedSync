@@ -60,6 +60,19 @@
     row.sp_enhancements_picked=picked[1];row.sp_unspent=picked[2]||'0';
    }
   }
+  // R68: the site's own disclaimer identifies this plate as effects of picked
+  // enhancements which change squad jobs. It is NOT a complete list of picks.
+  if(row.sp_enhancements_picked&&Number(row.sp_enhancements_picked)>0&&Number(row.sp.split('/')[0])>0&&skills>=0&&after.lastIndexOf('Skills')===skills){
+   const start=after.indexOf('SP enhancements'),end=after.indexOf('What it does in a squad');
+   if(start>skills&&end>start&&after.lastIndexOf('SP enhancements')===start&&after.lastIndexOf('What it does in a squad')===end){
+    const effects=after.slice(start+1,end);
+    const grammar=/^.+ \((?:[1-9][0-9]{0,2} SP|self only; SP option [0-9]{1,16} \([1-9][0-9]{0,2} SP\)); added to (?:BB|SBB|UBB|BB\/SBB)\)$/;
+    if(effects.length>=1&&effects.length<=16&&new Set(effects).size===effects.length&&effects.every(e=>safe(e)&&grammar.test(e))){
+     row.sp_effect_scope='DISPLAYED_SQUAD_EFFECTS_ONLY';
+     effects.forEach((e,i)=>row['sp_effect_'+String(i+1).padStart(2,'0')]=e);
+    }
+   }
+  }
   const power=beforeSkills.indexOf('Power'),finder=beforeSkills.indexOf('See it in the unit finder');
   const maxLine='The score rates this unit fully levelled with its whole kit (bursts and skills at max), the same number as the unit finder. It is a guide, not a battle number. This copy is at max level with its BB and SBB at max.';
   if(power>=0&&finder>power&&beforeSkills.lastIndexOf('Power')===power&&beforeSkills.lastIndexOf('See it in the unit finder')===finder&&beforeSkills.slice(power+1,finder).filter(v=>v===maxLine).length===1&&row.bb_level==='10'&&row.sbb_level==='10')row.level_status='MAX_DISPLAYED';

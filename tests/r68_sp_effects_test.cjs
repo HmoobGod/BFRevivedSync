@@ -1,0 +1,12 @@
+'use strict';
+const assert=require('node:assert/strict'),{test}=require('node:test');
+const {parseUnitText}=require('../app/src/main/assets/r54_opened_capture.js');
+const head='OMNI\nFixture\nAnima\nHP 100\nATK 20\nDEF 30\nREC 40\nSP spent 120 of 120\nBox stats: base, level and imps.\nSP spent\n120 of 120\n5 enhancements picked. No SP left to spend.\nEnhancement names are not shown here yet. Picks that change its squad jobs show under Skills, on the SP plate.\nSkills\nExample skill\n';
+const effects=['Raises max HP of all allies by 35% (15 SP; added to BB)','Stealth on the unit itself (self only; SP option 123456 (20 SP); added to BB)','Example effect (50 SP; added to UBB)'];
+const plate=a=>'SP enhancements\n'+a.join('\n')+'\nWhat it does in a squad\nOther description';
+function row(t){const a=parseUnitText(t,'123');assert.equal(a.ok,true);return a.rows[0];}
+test('selected displayed effects retained literally, not all choices',()=>{const r=row(head+plate(effects));assert.equal(r.sp_effect_scope,'DISPLAYED_SQUAD_EFFECTS_ONLY');for(let i=0;i<effects.length;i++)assert.equal(r['sp_effect_0'+(i+1)],effects[i]);assert.equal(r.selected_sp,undefined);});
+test('effect count and cost do not assert complete picks',()=>{const r=row(head.replace('5 enhancements','1 enhancement')+plate(effects));assert.equal(r.sp_effect_03,effects[2]);});
+test('absent, duplicate, malformed, oversized and recommendations ignored',()=>{for(const suffix of ['',plate([effects[0],effects[0]]),plate(['Generic advice']),plate(['x'.repeat(257)+' (15 SP; added to BB)']),plate(Array.from({length:17},(_,i)=>'Effect '+i+' (15 SP; added to BB)')),plate(effects)+'\nSP enhancements',plate(effects)+'\nWhat it does in a squad',plate(['See https://example.com (15 SP; added to BB)']),plate(['Generic effect (0 SP; added to BB)'])])assert.equal(row(head+suffix).sp_effect_scope,undefined);});
+test('requires explicit current selected-pick disclaimer, positive picks and spend',()=>{for(const h of [head.replace('5 enhancements','0 enhancements'),head.replaceAll('120 of 120','0 of 120'),head.replace('Enhancement names are not shown here yet.','Available enhancements.'),head.replace('Skills\n','Skills\nSkills\n')])assert.equal(row(h+plate(effects)).sp_effect_scope,undefined);});
+test('no effect inference outside actual Skills plate',()=>{assert.equal(row(head.replace('Skills\nExample skill\n','')+plate(effects)+'\nSkills').sp_effect_scope,undefined);});
