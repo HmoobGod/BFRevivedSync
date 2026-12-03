@@ -151,6 +151,9 @@ jobs:
           node --test tests/r54_opened_capture_test.cjs tests/r64_owned_detail_test.cjs
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R64OwnedDetailFieldsTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R64OwnedDetailFieldsTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R65SavedRosterTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.R65SavedRosterTest
+          python3 tests/r65_activity_wiring_test.py
           python3 tests/r54_activity_wiring_test.py
           javac --release 8 -sourcepath app/src/main/java -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R55TrackerViewTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R55TrackerViewTest
@@ -195,7 +198,7 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r64-owned-detail-evidence
+          name: bf-sync-r65-saved-all
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
@@ -226,7 +229,7 @@ jobs:
           git rev-parse HEAD > "$RUNNER_TEMP/bf-sync-r64-source-commit.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r64-source
+          name: bf-sync-r65-source
           path: |
             ${{ runner.temp }}/bf-sync-r64-source.zip
             ${{ runner.temp }}/bf-sync-r64-source-commit.txt

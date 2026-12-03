@@ -565,7 +565,7 @@ public final class MainActivity extends Activity {
     private void categoryMenu(){
         if(categoryBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         new AlertDialog.Builder(this).setTitle("Private provisional category drafts")
-            .setItems(new String[]{"Resume / initialize drafts","Review saved drafts","Sync non-unit categories","Sync captured units only","Open public item catalog","Companion reference","Latest quantity evidence","Delete saved category drafts","Last upload result","Open synced roster","Sync opened + upload","Open synced equipment","Unit ability reference"},(d,i)->{
+            .setItems(new String[]{"Resume / initialize drafts","Review saved drafts","Sync non-unit categories","Sync captured units only","Open public item catalog","Companion reference","Latest quantity evidence","Delete saved category drafts","Last upload result","Open synced roster","Sync opened + upload","Open synced equipment","Unit ability reference","Sync saved roster + categories"},(d,i)->{
                 if(i==0)resumeCategories(false);
                 else if(i==1){
                     if(!categoriesLoaded){resumeCategories(false);return;}
@@ -586,6 +586,7 @@ public final class MainActivity extends Activity {
                 else if(i==10){syncOpenedAndReview();}
                 else if(i==11){openManagedEquipment();}
                 else if(i==12){openAbilityReference();}
+                else if(i==13){syncSavedAll();}
                 else if(i==8){
                     new AlertDialog.Builder(this).setTitle("Last upload result").setMessage(lastUploadDetails.isEmpty()?"No upload result in this session.":lastUploadDetails).setPositiveButton("Close",null).show();
                 }
@@ -619,7 +620,8 @@ public final class MainActivity extends Activity {
     }
     private void resumeCategories(boolean captureAfter){resumeCategories(captureAfter,false);}
     private void resumeCategories(boolean captureAfter,boolean syncAfter){resumeCategories(captureAfter,syncAfter,false);}
-    private void resumeCategories(boolean captureAfter,boolean syncAfter,boolean syncOpenedAfter){
+    private void resumeCategories(boolean captureAfter,boolean syncAfter,boolean syncOpenedAfter){resumeCategories(captureAfter,syncAfter,syncOpenedAfter,false);}
+    private void resumeCategories(boolean captureAfter,boolean syncAfter,boolean syncOpenedAfter,boolean syncSavedAfter){
         if(categoryBusy||checkpointBusy||unitPublishDialog||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         final long ticket=navigation;final String url=web.getUrl();
         new AlertDialog.Builder(this).setTitle("Resume or initialize categories?")
@@ -644,7 +646,7 @@ public final class MainActivity extends Activity {
                         categoryDrafts.clear();categoryDrafts.putAll(result);categoriesLoaded=true;automaticCategories=true;categorySignalSuspended=false;categoryBrowseScanEnabled=true;categoryBrowseVisits.clear();unitBrowse.enable();
                         if(recoverUnits&&unitEpoch==unitWriteEpoch&&collection==null&&!checkpointBusy){lastDurableUnits=history;historicalUnitNote=recoveryNote;}
                         updateCategoryWindowSignals();status.setText("Private category drafts restored: "+categoryDrafts.size()+(history==null?"":"; saved unit history: "+history.labels+" observations")+(historicalUnitNote.isEmpty()?"":"; "+historicalUnitNote));
-                        if(captureAfter)captureCategory();else if(syncOpenedAfter)syncOpenedAndReview();else if(syncAfter)syncAllCaptured();else schedulePassiveCategoryCapture();
+                        if(captureAfter)captureCategory();else if(syncOpenedAfter)syncOpenedAndReview();else if(syncAfter)syncAllCaptured();else if(syncSavedAfter)syncSavedAll();else schedulePassiveCategoryCapture();
                     });
                 });
             }).show();
@@ -1092,6 +1094,44 @@ public final class MainActivity extends Activity {
         if(drafts.size()<=16)for(ProvisionalCategorySnapshot s:drafts)out.append(s.draftKey()).append(": ").append(s.records).append(" observed rows\n");
         out.append(QuantityEvidence.summary(drafts)).append("\n");
         return out.toString();
+    }
+    /** Publish an already durable rendered roster together with saved categories from any
+     * eligible foreground page. No site request, navigation, rescan or new OAuth scope. */
+    private void syncSavedAll(){
+        if(domFlow||!foreground||unitPublishDialog||categoryBusy||checkpointBusy||checkingSheets||STORE_WORK.get()||unitSweepActive||categorySweep!=null||!summonerPage())return;
+        if(!categoriesLoaded){resumeCategories(false,false,false,true);return;}
+        final String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
+        if(target.isEmpty()){status.setText("Use Check Sheets first.");return;}
+        unitBrowse.cancelPending();passiveCategoryTicket++;passiveWindowTicket++;
+        final long ticket=navigation,gen=++collectionGeneration,epoch=categoryEpoch;final String url=web.getUrl();
+        final java.util.List<ProvisionalCategorySnapshot> drafts=new java.util.ArrayList<>(categoryDrafts.values());
+        categoryBusy=true;categorySignalSuspended=true;stopUnitWindowSignals(true);stopCategoryWindowSignals(true);
+        final java.io.File dir=new java.io.File(getNoBackupFilesDir(),"dom-unit-sweeps");
+        status.setText("Validating private saved roster...");
+        CHECKPOINT_IO.execute(()->{
+            R50DomUnitSweep.Saved roster=null;ProvisionalUnitSnapshot units=null;
+            try{
+                roster=R65SavedRoster.load(dir,f->new android.util.AtomicFile(f).openRead());
+                if(roster!=null)units=ProvisionalUnitSnapshot.createDomList(roster);
+            }catch(java.io.IOException|RuntimeException ignored){}
+            final R50DomUnitSweep.Saved saved=roster;final ProvisionalUnitSnapshot snapshot=units;
+            runOnUiThread(()->{
+                if(destroyed)return;
+                categoryBusy=false;
+                if(!validCategoryView(ticket,gen,url)||epoch!=categoryEpoch||checkpointBusy||unitPublishDialog||!target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))||!drafts.equals(new java.util.ArrayList<>(categoryDrafts.values())))return;
+                if(snapshot==null||saved==null){
+                    categorySignalSuspended=false;updateUnitWindowSignals();updateCategoryWindowSignals();
+                    status.setText("No unambiguous complete saved roster. Scan Units or use Upload batch for categories only.");return;
+                }
+                long latest=0;for(R50DomUnitSweep.Copy c:saved.copies)latest=Math.max(latest,c.at);
+                String message="Confirm all saved observations are from the same intended account. Identity is not verified. No fresh game scan.\n\nUNITS: "+saved.copies.size()+"/"+saved.expected+" rendered copies; last original observation "+new java.util.Date(latest)+". Historical saved roster; owned upgrades are not inferred.\n\n"+categoryDraftSummary(drafts)+"\nOnly the approved tracker observation tab receives append-only rows. Existing incremental roster checks and original timestamps apply. No deletion or manual tab changes.";
+                showUnitConsent(new AlertDialog.Builder(this).setTitle("Sync saved roster + categories?")
+                    .setMessage(message).setNegativeButton("Cancel",null).setPositiveButton("Sync available",(d,w)->{
+                        if(!validCategoryView(ticket,gen,url)||checkpointBusy||epoch!=categoryEpoch||!target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))||!drafts.equals(new java.util.ArrayList<>(categoryDrafts.values()))){status.setText("Saved batch changed; review again. Nothing sent.");return;}
+                        pendingTracker=target;pendingUploadAccount=null;pendingProvisional=snapshot;pendingCategories=drafts;startSheetsAuth();
+                    }));
+            });
+        });
     }
     private void syncCategories(){
         if(domFlow||!foreground||unitPublishDialog||categoryBusy||checkpointBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
