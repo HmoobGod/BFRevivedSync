@@ -152,6 +152,8 @@ jobs:
           python3 tests/r57_activity_wiring_test.py
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R58SphereEvidenceTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R58SphereEvidenceTest
+          bash tests/sign_owner_local_test.sh
+          bash tests/termux_update_test.sh
           node --test tests/r58_sphere_capture_test.cjs
       - name: Use hosted SDK
         shell: bash

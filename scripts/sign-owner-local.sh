@@ -15,6 +15,16 @@ apk="$artifact/BF-Revived-Sync-UNSIGNED.apk"
 [[ $(tr -d '\r' < "$artifact/SOURCE_COMMIT.txt") == "$commit" ]] || fail 'Source commit mismatch.'
 [[ $(tr -d '\r' < "$artifact/SHA256SUMS.txt") == "$expected  BF-Revived-Sync-UNSIGNED.apk" ]] || fail 'APK receipt mismatch.'
 [[ $(sha256sum "$apk" | awk '{print $1}') == "$expected" ]] || fail 'APK hash mismatch.'
+toolchain=${BF_SIGN_TOOLCHAIN:-sdk}
+case "$toolchain" in
+ termux)
+  command -v apksigner >/dev/null && command -v aapt >/dev/null && command -v zipalign >/dev/null || fail 'Install Termux packages: pkg install apksigner aapt zipalign'
+  aapt=$(command -v aapt); align=$(command -v zipalign)
+  signer(){ apksigner "$@"; }
+  signer_help=$(signer sign --help 2>&1) || fail 'Android SDK apksigner sign command unavailable.'
+  [[ $signer_help == *--ks-key-alias* && $signer_help == *--v2-signing-enabled* ]] || fail 'Modern Android SDK apksigner required; do not use legacy JAR-only signing.'
+  ;;
+ sdk)
 sdk=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}
 if [[ -z $sdk && -n ${LOCALAPPDATA:-} ]]; then
   sdk="$LOCALAPPDATA/Android/Sdk"
@@ -28,10 +38,20 @@ aapt="$bt/aapt"; align="$bt/zipalign"
 [[ -x $aapt && -x $align ]] || fail 'Missing aapt or zipalign.'
 command -v java >/dev/null || fail 'Install JDK 17.'
 signer(){ java -jar "$bt/lib/apksigner.jar" "$@"; }
+  ;;
+ *) fail 'Unsupported signing toolchain.';;
+esac
 package(){ "$aapt" dump badging "$1" | tr -d '\r' | awk '/^package:/{print; n++} END{if(n!=1)exit 1}'; }
 original=$(package "$apk") || fail 'Cannot inspect unsigned package.'
 [[ $original == "package: name='com.hmoobgod.bfrevivedsync' "* ]] || fail 'Not the canonical package.'
-[[ $original == "$(tr -d '\r' < "$artifact/PACKAGE.txt")" ]] || fail 'Package receipt mismatch.'
+receipt=$(tr -d '\r' < "$artifact/PACKAGE.txt")
+# Termux aapt may include a different set of trailing build metadata fields.
+identity(){ printf '%s\n' "$1" | sed -nE "s/^(package: name='[^']+' versionCode='[0-9]+' versionName='[^']+').*$/\1/p"; }
+if [[ $toolchain == termux ]]; then
+ [[ -n $(identity "$original") && $(identity "$original") == "$(identity "$receipt")" ]] || fail 'Package/version receipt mismatch.'
+else
+ [[ $original == "$receipt" ]] || fail 'Package receipt mismatch.'
+fi
 if signer verify "$apk" >/dev/null 2>&1; then fail 'Expected unsigned signing input, not an already signed APK.'; fi
 # Exclusive directory creation prevents overwriting any existing release.
 mkdir -- "$output" || fail 'Output directory must not exist.'
@@ -40,9 +60,14 @@ cleanup(){ if [[ $complete == 0 ]]; then rm -f -- "$output/aligned.apk" "$output
 trap cleanup EXIT
 "$align" -f 4 "$apk" "$output/aligned.apk"
 # Password entered directly at Android apksigner's interactive prompt.
-signer sign --ks "$key" --ks-key-alias bf-revived-sync --out "$output/BF-Revived-Sync-SIGNED.apk" "$output/aligned.apk"
+sign_args=()
+[[ $toolchain != termux ]] || sign_args+=(--v2-signing-enabled true)
+signer sign "${sign_args[@]}" --ks "$key" --ks-key-alias bf-revived-sync --out "$output/BF-Revived-Sync-SIGNED.apk" "$output/aligned.apk"
 signed="$output/BF-Revived-Sync-SIGNED.apk"
 report=$(signer verify --verbose --print-certs "$signed" | tr -d '\r') || fail 'Signature verification failed.'
+if [[ $toolchain == termux ]]; then
+ printf '%s\n' "$report" | grep -Fqx 'Verified using v2 scheme (APK Signature Scheme v2): true' || fail 'APK Signature Scheme v2 verification required.'
+fi
 [[ $(printf '%s\n' "$report" | grep -c '^Signer #[0-9][0-9]* certificate SHA-256 digest: ' || true) == 1 ]] || fail 'Expected exactly one certificate fingerprint.'
 actual=$(printf '%s\n' "$report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
 [[ $actual == "$pin" ]] || fail 'Signing certificate pin mismatch.'

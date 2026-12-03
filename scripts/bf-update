@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Reviewed local artifact only. No downloads, key creation, uploads or silent installation.
+set +x
+set -euo pipefail
+umask 077
+fail(){ printf 'STOP: %s\n' "$1" >&2; exit 1; }
+[[ $# == 4 ]] || fail 'Usage: bf-update UNSIGNED_ZIP REVIEWED_COMMIT REVIEWED_ZIP_SHA256 REVIEWED_APK_SHA256'
+zip=$1; commit=$2; archive_hash=$3; apk_hash=$4
+[[ $commit =~ ^[0-9a-f]{40}$ && $archive_hash =~ ^[0-9a-f]{64}$ && $apk_hash =~ ^[0-9a-f]{64}$ ]] || fail 'Exact independently reviewed source and hashes required.'
+[[ -f $zip && ! -L $zip ]] || fail 'Reviewed unsigned ZIP required.'
+[[ $(wc -c < "$zip") -le 67108864 ]] || fail 'Artifact archive too large.'
+keydir="$HOME/.bf-revived-sync-signing"
+[[ -f $keydir/owner.p12 && -f $keydir/certificate.sha256 && ! -L $keydir && ! -L $keydir/owner.p12 && ! -L $keydir/certificate.sha256 ]] || fail 'Transfer the original key and public certificate pin privately; never generate a replacement.'
+[[ $(cat "$keydir/certificate.sha256") == c33d2816016ba06749a7538ff639793115f2dd521f3e5015853c703c3ce0c5f7 ]] || fail 'Original permanent signing certificate required.'
+root="$HOME/.bf-revived-sync-updates"
+[[ ! -L $root ]] || fail 'Unsafe output directory.'
+mkdir -p -- "$root"
+output="$root/$commit"
+[[ ! -e $output && ! -L $output ]] || fail 'This signed output already exists; do not overwrite.'
+work=$(mktemp -d "$root/.input.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+# Verify the exact private copy that will be opened.
+cp -- "$zip" "$work/input.zip"
+[[ $(sha256sum "$work/input.zip" | awk '{print $1}') == "$archive_hash" ]] || fail 'Artifact archive SHA256 mismatch.'
+# Python checks exact archive names, duplicate members, size and types before extraction.
+python - "$work/input.zip" "$work" <<'PY'
+import pathlib, stat, sys, zipfile
+expected={'BF-Revived-Sync-UNSIGNED.apk','SOURCE_COMMIT.txt','SHA256SUMS.txt','PACKAGE.txt'}
+with zipfile.ZipFile(sys.argv[1]) as z:
+    info=z.infolist()
+    if len(info)!=len(expected) or {x.filename for x in info}!=expected:
+        raise SystemExit('STOP: Unexpected artifact members')
+    for x in info:
+        limit=64*1024*1024 if x.filename.endswith('.apk') else 4096
+        mode=(x.external_attr>>16)&0xffff
+        if x.is_dir() or stat.S_ISLNK(mode) or not 0<x.file_size<=limit or x.flag_bits&1:
+            raise SystemExit('STOP: Unsafe artifact member')
+    for x in info:
+        (pathlib.Path(sys.argv[2])/x.filename).write_bytes(z.read(x))
+PY
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+BF_SIGN_TOOLCHAIN=termux bash "$here/sign-owner-local.sh" "$work" "$commit" "$apk_hash" "$output"
+printf 'Verified signed APK: %s\n' "$output/BF-Revived-Sync-SIGNED.apk"
+printf 'Open with: termux-open --view --content-type application/vnd.android.package-archive %q\n' "$output/BF-Revived-Sync-SIGNED.apk"
