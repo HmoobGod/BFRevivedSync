@@ -66,11 +66,21 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport {
             }return result;
         }catch(JSONException e){throw new IOException("Invalid Sheets response",e);}
     }
-    @Override public void appendRaw(List<List<String>> rows)throws IOException {
+    @Override public void appendRaw(List<List<String>> rows)throws IOException { append(rows); }
+
+    @Override public boolean appendRawAndVerifyRange(List<List<String>> rows)throws IOException {
+        JSONObject updates=append(rows).optJSONObject("updates");
+        if(updates==null||updates.optInt("updatedRows",-1)!=rows.size())return false;
+        String cells=SheetsWriter.readbackCells(updates.optString("updatedRange"),rows.size());
+        if(cells==null)return false;
+        return rows.equals(readRange(cells));
+    }
+
+    private JSONObject append(List<List<String>> rows)throws IOException {
         try{
             JSONArray values=new JSONArray();for(List<String> row:rows){if(row.size()!=SheetsSnapshot.HEADER.size())throw new IOException("Invalid export row");JSONArray cells=new JSONArray();for(String s:row)cells.put(s);values.put(cells);}
             JSONObject body=new JSONObject();body.put("majorDimension","ROWS");body.put("values",values);
-            request("POST",base+":append?valueInputOption=RAW&insertDataOption=INSERT_ROWS",body.toString().getBytes(StandardCharsets.UTF_8));
+            return request("POST",base+":append?valueInputOption=RAW&insertDataOption=INSERT_ROWS",body.toString().getBytes(StandardCharsets.UTF_8));
         }catch(JSONException e){throw new IOException("Invalid export payload",e);}
     }
     private JSONObject request(String method,String url,byte[] body)throws IOException,JSONException {
