@@ -19,6 +19,8 @@ import android.widget.Toast;
 public final class MainActivity extends Activity {
     private static final String HOME = "https://bfrevive.net/my-summoner/";
     private WebView web;
+    private boolean bulkProbeActive;
+    private long bulkProbeEpoch;
     private R50DomUnitHost domHost;
     private R52ItemHost itemHost;
     private boolean domFlow,domHistorical,domReviewAfter,domPassiveOpened;
@@ -111,6 +113,7 @@ public final class MainActivity extends Activity {
         add(captureBar, "Capture units", this::captureUnits);
         add(captureBar, "Collection", this::collectionMenu);
         add(captureBar, "Updates", this::checkUpdates);
+        add(captureBar, "Bulk probe", this::bulkProbe);
         add(captureBar, "Legacy sync", ()->{if(!foreground||unitPublishDialog||categoryBusy||checkingSheets||STORE_WORK.get()||checkpointBusy||!summonerPage())return;if(!categoriesLoaded){resumeCategories(false);return;}syncAllLegacy();});
         LinearLayout syncBar=new LinearLayout(this);root.addView(syncBar);
         add(syncBar,"Sync All",this::syncAllCaptured);
@@ -156,7 +159,7 @@ public final class MainActivity extends Activity {
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, String url) { return route(Uri.parse(url)); }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
-                cancelDomFlow();
+                stopBulkProbe();cancelDomFlow();
                 unitBrowse.cancelPending();cancelCategorySweep();cancelUnitSweep();stopUnitWindowSignals(false);stopCategoryWindowSignals(false);categorySignalSuspended=false;
                 navigation++; loaded=false; collectionGeneration++;openedVisit.observe(url,navigation,categoryEpoch);
                 if(collectionPath(url)==null&&!R54OpenedEvidence.squad(url))detachCategories();
@@ -182,6 +185,7 @@ public final class MainActivity extends Activity {
                 }
             }
             @Override public void onReceivedHttpError(WebView view,WebResourceRequest request,android.webkit.WebResourceResponse response){
+                if(bulkProbeActive&&trusted(request.getUrl())&&(response.getStatusCode()==429||response.getStatusCode()==401||response.getStatusCode()==403)){stopBulkProbe();status.setText("Bulk probe stopped by HTTP error. No automatic retry; respect server retry guidance.");}
                 if(domFlow&&trusted(request.getUrl())&&response.getStatusCode()==429){cancelDomFlow();status.setText("Rate limited. Scan stopped; no automatic retry. Private observations retained.");}
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
@@ -190,6 +194,53 @@ public final class MainActivity extends Activity {
         });
         restoreCompanion();
         web.loadUrl(HOME);
+    }
+    // Diagnostic only. No account values, raw responses, persistent state or Sheets writes.
+    private void stopBulkProbe(){
+        bulkProbeEpoch++;
+        if(!bulkProbeActive)return;
+        bulkProbeActive=false;
+        if(web!=null&&!destroyed)web.evaluateJavascript("(function(){if(window.__bfR71BulkProbe)window.__bfR71BulkProbe.stop();})()",null);
+    }
+    private static final java.util.Set<String> BULK_KEYS=new java.util.HashSet<>(java.util.Arrays.asList(
+        "profileSeen","boxSeen","stopped","profile","box","recognized","envelope","rows","columns","names","units","items","squads","tooLarge","unique","invalid","duplicates","fields",
+        "user_unit_id","unit_id","level","type","typing","rarity","locked","bb","sbb","bb_level","sbb_level","imps","sp","sphere_by_slot","spheres","elgif","elgif_id","omni","omni_boost","evolution",
+        "missing","nulls","arrays","objects","numbers","strings","booleans","other","emptyArrays","emptyObjects","zero","emptyStrings","slotNulls","slotZero"));
+    private static boolean safeBulkSummary(org.json.JSONObject o,int depth){
+        if(depth>4||o.length()>64)return false;
+        java.util.Iterator<String> keys=o.keys();
+        while(keys.hasNext()){
+            String k=keys.next();if(!BULK_KEYS.contains(k))return false;
+            Object v=o.opt(k);
+            if(v instanceof org.json.JSONObject){if(!safeBulkSummary((org.json.JSONObject)v,depth+1))return false;}
+            else if(v instanceof Number){double d=((Number)v).doubleValue();if(Double.isNaN(d)||Double.isInfinite(d)||d<0||d>1000000||d!=Math.floor(d))return false;}
+            else return false;
+        }
+        return true;
+    }
+    private void bulkProbe(){
+        if(!foreground||!summonerPage()||domFlow||checkingSheets||categoryBusy||checkpointBusy||STORE_WORK.get())return;
+        if(bulkProbeActive){
+            final long epoch=++bulkProbeEpoch;bulkProbeActive=false;
+            web.evaluateJavascript("(function(){return window.__bfR71BulkProbe?window.__bfR71BulkProbe.finish():null;})()",raw->{
+                if(destroyed||!foreground||epoch!=bulkProbeEpoch||!summonerPage())return;
+                try{
+                    if(raw==null||raw.length()>32768)throw new IllegalArgumentException();
+                    org.json.JSONObject o=new org.json.JSONObject(raw);
+                    if(!safeBulkSummary(o,0))throw new IllegalArgumentException();
+                    android.widget.ScrollView scroll=new android.widget.ScrollView(this);TextView body=new TextView(this);
+                    body.setText("Candidate response schema only. No ownership or completeness assertion. Compare row count with rendered Units. A zero observation may mean cached data or an unsupported path/parser.\n\n"+o.toString(2));scroll.addView(body);
+                    new AlertDialog.Builder(this).setTitle("Bulk probe — local counts").setView(scroll).setPositiveButton("Close",null).show();
+                }catch(org.json.JSONException|RuntimeException e){status.setText("No safe bulk evidence available. Existing DOM sync unchanged.");}
+            });return;
+        }
+        final String script;try{script=collectionScript("r71_bulk_probe.js");}catch(java.io.IOException e){status.setText("Bulk probe asset unavailable.");return;}
+        final long epoch=++bulkProbeEpoch;bulkProbeActive=true;
+        web.evaluateJavascript(script,raw->{
+            if(destroyed||!foreground||epoch!=bulkProbeEpoch||!bulkProbeActive)return;
+            if(!"1".equals(raw)){stopBulkProbe();status.setText("Bulk probe unavailable.");return;}
+            status.setText("Bulk probe active for up to 3 minutes. Open Items or Units normally; tap Bulk probe again for local counts.");
+        });
     }
     private void add(LinearLayout bar, String text, Runnable action) {
         Button b = new Button(this);
@@ -200,7 +251,7 @@ public final class MainActivity extends Activity {
     private boolean route(Uri uri) {
         if (clearing) return true;
         if (trusted(uri)) return false;
-        previousDetailPath=null; discardCollection(); detachCategories();
+        stopBulkProbe();previousDetailPath=null; discardCollection(); detachCategories();
         if ("https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null && uri.getUserInfo() == null) {
             status.setText("External sign-in opens in browser. Browser session may not transfer to this app.");
             openExternal(uri);
@@ -208,7 +259,7 @@ public final class MainActivity extends Activity {
         return true;
     }
     private void openExternal(Uri uri) {
-        discardCollection(); detachCategories();
+        stopBulkProbe();discardCollection(); detachCategories();
         try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
         catch (android.content.ActivityNotFoundException e) {
             Toast.makeText(this, "No browser available", Toast.LENGTH_SHORT).show();
@@ -220,7 +271,7 @@ public final class MainActivity extends Activity {
             .setMessage("Removes this app's local website cookies, storage and saved provisional collection; does not log out your browser or game.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Clear", (d,w) -> {
-                clearing = true; loaded=false; navigation++;if(domHost!=null)domHost.clearCheckpoints(); previousDetailPath=null; discardCollection(); deleteCategoryDrafts(); deleteCheckpoint();
+                stopBulkProbe();clearing = true; loaded=false; navigation++;if(domHost!=null)domHost.clearCheckpoints(); previousDetailPath=null; discardCollection(); deleteCategoryDrafts(); deleteCheckpoint();
                 web.stopLoading();
                 web.loadUrl("about:blank");
                 web.clearHistory();
@@ -1615,7 +1666,7 @@ public final class MainActivity extends Activity {
         });
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(web!=null){scheduleCollectionCapture();schedulePassiveUnitWindow();updateUnitWindowSignals();updateCategoryWindowSignals();}}
-    @Override protected void onPause(){cancelDomFlow();batchCaptureConfirmed=false;unitBrowse.disable();cancelCategorySweep();cancelUnitSweep();categoryBrowseScanEnabled=false;categoryBrowseVisits.clear();categorySignalSuspended=false;stopUnitWindowSignals(true);stopCategoryWindowSignals(true);passiveCategoryTicket++;foreground=false;collectionGeneration++;super.onPause();}
+    @Override protected void onPause(){stopBulkProbe();cancelDomFlow();batchCaptureConfirmed=false;unitBrowse.disable();cancelCategorySweep();cancelUnitSweep();categoryBrowseScanEnabled=false;categoryBrowseVisits.clear();categorySignalSuspended=false;stopUnitWindowSignals(true);stopCategoryWindowSignals(true);passiveCategoryTicket++;foreground=false;collectionGeneration++;super.onPause();}
     private void inspectPage() {
         if(!summonerPage()) { status.setText("Open a loaded My Summoner page first."); return; }
         final long ticket=navigation;
@@ -2003,7 +2054,7 @@ public final class MainActivity extends Activity {
     }
     private void finishCheck(String message){pendingTracker=null;pendingUploadAccount=null;pendingProvisional=null;pendingCategories=null;checkingSheets=false;if(!destroyed)status.setText(message);}
     @Override protected void onDestroy() {
-        cancelDomFlow();if(domHost!=null)domHost.close();stopCategoryWindowSignals(true);discardCollection(); destroyed=true; pendingTracker=null; pendingUploadAccount=null; pendingProvisional=null; pendingCategories=null; categoryDrafts.clear(); checkingSheets=false; previousDetailPath=null; navigation++;
+        stopBulkProbe();cancelDomFlow();if(domHost!=null)domHost.close();stopCategoryWindowSignals(true);discardCollection(); destroyed=true; pendingTracker=null; pendingUploadAccount=null; pendingProvisional=null; pendingCategories=null; categoryDrafts.clear(); checkingSheets=false; previousDetailPath=null; navigation++;
         if (web != null) { web.stopLoading(); web.destroy(); }
         super.onDestroy();
     }
