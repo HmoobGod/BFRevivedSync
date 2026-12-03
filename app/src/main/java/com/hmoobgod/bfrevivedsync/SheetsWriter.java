@@ -1,6 +1,8 @@
 package com.hmoobgod.bfrevivedsync;
 import java.io.*;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Single writer for one explicitly authorized tracker. Transport owns Google OAuth.
  * Never creates, clears, deletes or updates existing cells. RAW append only.
@@ -9,6 +11,11 @@ public final class SheetsWriter {
     public interface Transport {
         List<List<String>> readOwnedTab() throws IOException;
         void appendRaw(List<List<String>> rows) throws IOException;
+        /** Return true only after an independent read of the confirmed append range. */
+        default boolean appendRawAndVerifyRange(List<List<String>> rows)throws IOException {
+            appendRaw(rows);
+            return false;
+        }
         default List<List<String>> readForSnapshots(Set<String> ids)throws IOException{return readOwnedTab();}
         default void visitOwnedRows(PagedSheetRead.Visitor visitor)throws IOException{
             List<List<String>> rows=readOwnedTab();
@@ -63,6 +70,16 @@ public final class SheetsWriter {
         if(!plan.hasSavings()||ProvisionalUnitChunks.bytes(delta)>ProvisionalUnitChunks.LIMIT)return publishProvisional(snapshot);
         return appendConfirmed(delta);
     }
+    /** Append only new or changed fields in the same bulk account scope. */
+    synchronized Outcome publishBulk(ProvisionalUnitSnapshot snapshot)throws IOException {
+        if (!R73BulkData.SOURCE.equals(snapshot.rows().get(0).get(10))) throw new IOException("bulk source");
+        if (!R74BulkDelta.eligible(snapshot)) return publishProvisional(snapshot);
+        R74BulkDelta delta = new R74BulkDelta(snapshot);
+        transport.visitOwnedRows(delta::observe);
+        ProvisionalUnitSnapshot changed = delta.finish();
+        return changed == null ? Outcome.ALREADY_PRESENT : publishProvisional(changed);
+    }
+
     public synchronized Outcome publishProvisionalCategory(ProvisionalCategorySnapshot snapshot)throws IOException {return publishExact(Objects.requireNonNull(snapshot).rows());}
     /** Bounded grouped publication of independently identified provisional snapshots.
      * No snapshot is split, no blind retry, no verified-store access. A transport
@@ -126,8 +143,21 @@ public final class SheetsWriter {
         if(contains(transport.readForSnapshots(Collections.singleton(expected.get(0).get(0))),expected))return Outcome.ALREADY_PRESENT;
         return appendConfirmed(expected);
     }
+    static String readbackCells(String updatedRange,int count) {
+        String quoted="'"+SheetsSnapshot.TAB+"'!";
+        String bare=SheetsSnapshot.TAB+"!";
+        final String cells;
+        if(updatedRange.startsWith(quoted))cells=updatedRange.substring(quoted.length());
+        else if(updatedRange.startsWith(bare))cells=updatedRange.substring(bare.length());
+        else return null;
+        Matcher match=Pattern.compile("A([1-9][0-9]{0,6}):L([1-9][0-9]{0,6})").matcher(cells);
+        if(!match.matches()||count<=0)return null;
+        int start=Integer.parseInt(match.group(1)),end=Integer.parseInt(match.group(2));
+        return start>=2&&end<=PagedSheetRead.MAX_ROWS&&end-start+1==count?cells:null;
+    }
+
     private Outcome appendConfirmed(List<List<String>> expected)throws IOException {
-        try {transport.appendRaw(expected);} catch(IOException uncertain) {
+        try {if(transport.appendRawAndVerifyRange(expected))return Outcome.WRITTEN;} catch(IOException uncertain) {
             // No blind retry: the server may already have committed the append.
             try {if(contains(transport.readForSnapshots(Collections.singleton(expected.get(0).get(0))),expected))return Outcome.WRITTEN;}
             catch(IOException readFailure){uncertain.addSuppressed(readFailure);}
