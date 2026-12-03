@@ -148,7 +148,9 @@ jobs:
           python3 tests/r53_activity_wiring_test.py
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R54OpenedEvidenceTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R54OpenedEvidenceTest
-          node --test tests/r54_opened_capture_test.cjs
+          node --test tests/r54_opened_capture_test.cjs tests/r64_owned_detail_test.cjs
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R64OwnedDetailFieldsTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.R64OwnedDetailFieldsTest
           python3 tests/r54_activity_wiring_test.py
           javac --release 8 -sourcepath app/src/main/java -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R55TrackerViewTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R55TrackerViewTest
@@ -193,7 +195,7 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r63-ability-reference
+          name: bf-sync-r64-owned-detail-evidence
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
@@ -220,12 +222,12 @@ jobs:
 
       - name: Exact source backup
         run: |
-          git archive --format=zip --output="$RUNNER_TEMP/bf-sync-r63-source.zip" HEAD
-          git rev-parse HEAD > "$RUNNER_TEMP/bf-sync-r63-source-commit.txt"
+          git archive --format=zip --output="$RUNNER_TEMP/bf-sync-r64-source.zip" HEAD
+          git rev-parse HEAD > "$RUNNER_TEMP/bf-sync-r64-source-commit.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r63-source
+          name: bf-sync-r64-source
           path: |
-            ${{ runner.temp }}/bf-sync-r63-source.zip
-            ${{ runner.temp }}/bf-sync-r63-source-commit.txt
+            ${{ runner.temp }}/bf-sync-r64-source.zip
+            ${{ runner.temp }}/bf-sync-r64-source-commit.txt
           if-no-files-found: error

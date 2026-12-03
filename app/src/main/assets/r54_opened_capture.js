@@ -31,16 +31,40 @@
    return {ok:true,category:'SQUADS',tab:title,rows};
   }
   const unit=l.pathname.match(/^\/my-summoner\/units\/([0-9]{1,32})$/);if(!unit||l.search)return {ok:false,code:'WRONG_ROUTE'};
-  const d=root.BFRSyncDOM.readUnitDetail(doc,unit[1]),p=lines(d.rawText);let idx=p[0]==='OMNI'?1:0;
+  const d=root.BFRSyncDOM.readUnitDetail(doc,unit[1]);return parseUnitText(d.rawText,unit[1],equipment);
+ }catch(e){return {ok:false,code:'OPENED_READ_FAILED'};}}
+ function parseUnitText(raw,copyId,equipment){try{
+  if(typeof raw!=='string'||raw.length<80||raw.length>262144||!/^\d{1,32}$/.test(copyId))return {ok:false,code:'DETAIL_TEXT_SCOPE'};
+  const p=lines(raw);let idx=p[0]==='OMNI'?1:0;
   if(!safe(p[idx])||!['Lord','Anima','Breaker','Guardian','Oracle','Rex'].includes(p[idx+1]))return {ok:false,code:'DETAIL_HEADER_UNKNOWN'};
-  const row={name:p[idx],detail_copy_id:unit[1],typing:p[idx+1]};if(p[0]==='OMNI')row.detail_rarity='Omni';
+  const row={name:p[idx],detail_copy_id:copyId,typing:p[idx+1]};if(p[0]==='OMNI')row.detail_rarity='Omni';
   const box=p.findIndex(s=>s.startsWith('Box stats:'));if(box<0)return {ok:false,code:'DETAIL_BOX_NOT_READY'};const stats=p.slice(idx+2,box);
   const specs=[['level',/^Level ([0-9]+) of (?:[0-9]+|\?)$/],['hp',/^HP ([0-9,]+)$/],['atk',/^ATK ([0-9,]+)$/],['def',/^DEF ([0-9,]+)$/],['rec',/^REC ([0-9,]+)$/],['cost',/^Cost ([0-9]+)$/],['bb_level',/^BB level ([0-9]+)$/],['sbb_level',/^SBB level ([0-9]+)$/],['sp',/^SP spent ([0-9]+) of ([0-9]+)$/]];
   for(const [key,re] of specs){const matches=stats.map(s=>s.match(re)).filter(Boolean).map(m=>m.slice(1).map(n=>n.replace(/,/g,'')).join('/'));const u=[...new Set(matches)];if(u.length===1)row[key]=u[0];}
   for(const k of ['hp','atk','def','rec']){const label=k.toUpperCase();const hits=stats.map((v,i)=>v===label&&new RegExp('^'+label+' [0-9,]+$').test(stats[i+1]||'')?(stats[i+2]||'').match(/^\+([0-9,]+) imp$/):null).filter(Boolean);if(hits.length===1)row[k+'_imp']=hits[0][1].replace(/,/g,'');}
   if(!['hp','atk','def','rec'].every(k=>k in row))return {ok:false,code:'DETAIL_CORE_MISSING'};
+  // R64: capture explicit owned-state labels, not generic or recommended enhancements.
+  const sbbHead=stats.reduce((acc,v,i)=>v==='SBB Lv.'?[...acc,i]:acc,[]);
+  if(sbbHead.length===1&&stats[sbbHead[0]+1]==='not yet'){
+   if(stats.some(v=>/^SBB level [0-9]+$/.test(v)))delete row.sbb_level;
+   else row.sbb_unlock_status='NOT_UNLOCKED_DISPLAYED';
+  }
+  const after=p.slice(box+1),skills=after.indexOf('Skills');
+  const beforeSkills=skills>=0?after.slice(0,skills):[];
+  const spHeads=beforeSkills.reduce((acc,v,i)=>v==='SP spent'?[...acc,i]:acc,[]);
+  if(row.detail_rarity==='Omni'&&row.sp&&spHeads.length===1){
+   const i=spHeads[0],totals=(beforeSkills[i+1]||'').match(/^([0-9]{1,4}) of ([0-9]{1,4})$/);
+   const picked=(beforeSkills[i+2]||'').match(/^([0-9]{1,3}) enhancements? picked\. (?:No SP left to spend\.|([0-9]{1,4}) SP unspent\.)$/);
+   const disclaimer='Enhancement names are not shown here yet. Picks that change its squad jobs show under Skills, on the SP plate.';
+   if(totals&&picked&&totals[1]+'/'+totals[2]===row.sp&&Number(totals[1])<=Number(totals[2])&&beforeSkills[i+3]===disclaimer){
+    row.sp_enhancements_picked=picked[1];row.sp_unspent=picked[2]||'0';
+   }
+  }
+  const power=beforeSkills.indexOf('Power'),finder=beforeSkills.indexOf('See it in the unit finder');
+  const maxLine='The score rates this unit fully levelled with its whole kit (bursts and skills at max), the same number as the unit finder. It is a guide, not a battle number. This copy is at max level with its BB and SBB at max.';
+  if(power>=0&&finder>power&&beforeSkills.lastIndexOf('Power')===power&&beforeSkills.lastIndexOf('See it in the unit finder')===finder&&beforeSkills.slice(power+1,finder).filter(v=>v===maxLine).length===1&&row.bb_level==='10'&&row.sbb_level==='10')row.level_status='MAX_DISPLAYED';
   if(equipment&&safe(equipment.equipped_sphere_names)&&equipment.equipped_sphere_names.length<=243)row.equipped_sphere_names=equipment.equipped_sphere_names;
-  return {ok:true,category:'UNIT_DETAILS',tab:'Unit copy '+unit[1],rows:[row]};
+  return {ok:true,category:'UNIT_DETAILS',tab:'Unit copy '+copyId,rows:[row]};
  }catch(e){return {ok:false,code:'OPENED_READ_FAILED'};}}
- root.BFROpenedCapture={read};if(typeof module==='object'&&module.exports)module.exports={read};
+ root.BFROpenedCapture={read};if(typeof module==='object'&&module.exports)module.exports={read,parseUnitText};
 })(typeof globalThis!=='undefined'?globalThis:this);
