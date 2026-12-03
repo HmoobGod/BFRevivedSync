@@ -76,6 +76,7 @@ public final class MainActivity extends Activity {
     private static final java.util.concurrent.atomic.AtomicBoolean STORE_WORK=new java.util.concurrent.atomic.AtomicBoolean();
     private static final int AUTH_REQUEST=604, COMPANION_REQUEST=605;
     private CompanionReference companionReference;
+    private R63AbilityIndex abilityReference;
     private boolean companionBusy;
     private boolean companionCacheError;
     private static final String DRIVE_FILE="https://www.googleapis.com/auth/drive.file";
@@ -496,7 +497,7 @@ public final class MainActivity extends Activity {
         if(destroyed||companionBusy||checkingSheets||STORE_WORK.get())return;
         String state=companionReference==null?"No private reference loaded.":companionReference.size()+" private catalog entries loaded.";
         if(companionCacheError)state+=" Saved reference unreadable or not verified. Choose APK again or clear it.";
-        new AlertDialog.Builder(this).setTitle("Companion reference").setMessage(state+"\nSelect your own BF Companion 5.6.110 APK in the Android file picker. The exact SHA256 is checked; only catalog metadata is read, never installed or executed. Reference is saved in private no-backup storage and restored locally on restart. It is never sent to Sheets.")
+        new AlertDialog.Builder(this).setTitle("Companion reference").setMessage(state+"\nSelect your own BF Companion 5.6.110 APK in the Android file picker. The exact SHA256 is checked; only catalog metadata and reference ability descriptions are read, never installed or executed. Reference is saved in private no-backup storage and restored locally on restart. It is never sent to Sheets.")
             .setNegativeButton("Close",null).setNeutralButton("Clear reference",(d,w)->clearCompanion())
             .setPositiveButton("Choose APK",(d,w)->{
                 if(companionBusy||checkingSheets||STORE_WORK.get())return;
@@ -510,18 +511,21 @@ public final class MainActivity extends Activity {
         final android.content.Context ctx=getApplicationContext();
         CHECKPOINT_IO.execute(()->{
             CompanionReference loadedRef=null;
+            final R63AbilityIndex[] loadedAbility={null};
             try(java.io.InputStream in=ctx.getContentResolver().openInputStream(uri)){
                 if(in==null)throw new java.io.IOException("No input");
-                loadedRef=CompanionReference.load(in,ctx.getCacheDir(),(v,u,i)->{
+                loadedRef=CompanionReference.loadWithAbilities(in,ctx.getCacheDir(),(v,u,i,details)->{
                     CompanionReference ref=CompanionJson.decode(v,u,i);
+                    R63AbilityIndex abilities=R63AbilityJson.decode(details,ref);
                     new CompanionCacheFile(ctx).write(CompanionCache.pack(v,u,i));
+                    new CompanionCacheFile(ctx,true).write(details);loadedAbility[0]=abilities;
                     return ref;
                 });
             }catch(java.io.IOException|RuntimeException ignored){}
             final CompanionReference result=loadedRef;
             runOnUiThread(()->{if(destroyed)return;companionBusy=false;
                 if(result==null){companionCacheError=true;status.setText("Companion import or private save not verified; existing in-memory reference retained.");return;}
-                companionCacheError=false;companionReference=result;status.setText("Private Companion reference saved and loaded: "+result.size()+" entries. No tracker changes.");
+                companionCacheError=false;companionReference=result;abilityReference=loadedAbility[0];status.setText("Private Companion reference saved: "+result.size()+" entries and "+abilityReference.size()+" unit ability records. No tracker changes.");
             });
         });
     }
@@ -533,16 +537,19 @@ public final class MainActivity extends Activity {
             try{byte[] bytes=disk.read();if(bytes!=null)restored=CompanionCache.restore(bytes,CompanionJson::decode);}
             catch(java.io.IOException|RuntimeException e){error=true;}
             final CompanionReference ref=restored;final boolean failed=error;
-            runOnUiThread(()->{if(destroyed)return;companionReference=ref;companionCacheError=failed;companionBusy=false;});
+            R63AbilityIndex ability=null;boolean abilityError=false;
+            if(ref!=null)try{byte[] bytes=new CompanionCacheFile(getApplicationContext(),true).read();if(bytes!=null)ability=R63AbilityJson.decode(bytes,ref);}catch(java.io.IOException|RuntimeException e){abilityError=true;}
+            final R63AbilityIndex restoredAbility=ability;final boolean failedAbility=abilityError;
+            runOnUiThread(()->{if(destroyed)return;companionReference=ref;abilityReference=restoredAbility;companionCacheError=failed||failedAbility;companionBusy=false;});
         });
     }
     private void clearCompanion(){
         if(destroyed||companionBusy||checkingSheets||STORE_WORK.get())return;
         companionBusy=true;final CompanionCacheFile disk=new CompanionCacheFile(getApplicationContext());
         CHECKPOINT_IO.execute(()->{
-            boolean ok=false;try{disk.delete();ok=true;}catch(java.io.IOException|RuntimeException ignored){}
+            boolean ok=false;try{new CompanionCacheFile(getApplicationContext(),true).delete();disk.delete();ok=true;}catch(java.io.IOException|RuntimeException ignored){}
             final boolean deleted=ok;runOnUiThread(()->{if(destroyed)return;companionBusy=false;companionCacheError=!deleted;
-                if(deleted)companionReference=null;
+                if(deleted){companionReference=null;abilityReference=null;}
                 status.setText(deleted?"Private Companion reference cleared. Inventory drafts unchanged.":"Private reference deletion not verified.");
             });
         });
@@ -558,7 +565,7 @@ public final class MainActivity extends Activity {
     private void categoryMenu(){
         if(categoryBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         new AlertDialog.Builder(this).setTitle("Private provisional category drafts")
-            .setItems(new String[]{"Resume / initialize drafts","Review saved drafts","Sync non-unit categories","Sync captured units only","Open public item catalog","Companion reference","Latest quantity evidence","Delete saved category drafts","Last upload result","Open synced roster","Sync opened + upload","Open synced equipment"},(d,i)->{
+            .setItems(new String[]{"Resume / initialize drafts","Review saved drafts","Sync non-unit categories","Sync captured units only","Open public item catalog","Companion reference","Latest quantity evidence","Delete saved category drafts","Last upload result","Open synced roster","Sync opened + upload","Open synced equipment","Unit ability reference"},(d,i)->{
                 if(i==0)resumeCategories(false);
                 else if(i==1){
                     if(!categoriesLoaded){resumeCategories(false);return;}
@@ -578,6 +585,7 @@ public final class MainActivity extends Activity {
                 else if(i==9){openManagedRoster();}
                 else if(i==10){syncOpenedAndReview();}
                 else if(i==11){openManagedEquipment();}
+                else if(i==12){openAbilityReference();}
                 else if(i==8){
                     new AlertDialog.Builder(this).setTitle("Last upload result").setMessage(lastUploadDetails.isEmpty()?"No upload result in this session.":lastUploadDetails).setPositiveButton("Close",null).show();
                 }
@@ -592,6 +600,14 @@ public final class MainActivity extends Activity {
         try{link=TrackerTarget.managedRosterUrl(target);}catch(IllegalArgumentException e){status.setText("Approve the designated tracker with Check Sheets first.");return;}
         try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(link)));}
         catch(android.content.ActivityNotFoundException e){status.setText("No browser available to open the tracker.");}
+    }
+    private void openAbilityReference(){
+        if(companionBusy||abilityReference==null){status.setText("Import your original pinned Companion APK from Companion reference to enable local ability lookup.");return;}
+        final R63AbilityIndex ref=abilityReference;android.widget.EditText query=new android.widget.EditText(this);query.setSingleLine(true);query.setHint("Unit name");
+        new AlertDialog.Builder(this).setTitle("Search private unit abilities").setView(query).setNegativeButton("Cancel",null).setPositiveButton("Search",(d,w)->{
+            if(destroyed||ref!=abilityReference)return;android.widget.ScrollView scroll=new android.widget.ScrollView(this);TextView body=new TextView(this);body.setText(ref.lookup(query.getText().toString()));scroll.addView(body);
+            new AlertDialog.Builder(this).setTitle("Reference abilities — not owned upgrades").setView(scroll).setPositiveButton("Close",null).show();
+        }).show();
     }
     private void openManagedEquipment(){
         if(!foreground||domFlow||categoryBusy||checkpointBusy||checkingSheets||STORE_WORK.get())return;
@@ -1303,6 +1319,7 @@ public final class MainActivity extends Activity {
         final java.util.List<ProvisionalCategorySnapshot> drafts=new java.util.ArrayList<>(categoryDrafts.values());
         long latest=0;for(R50DomUnitSweep.Copy c:result.copies)latest=Math.max(latest,c.at);
         String message=(domHistorical?"Historical saved scan":"Fresh rendered scan")+": "+result.copies.size()+"/"+result.expected+" unique rendered copy IDs; original observation time "+new java.util.Date(latest)+".\n\nUnit list coverage matched, not verified account identity or server-authoritative inventory. Unit details are not included. "+changes+"\n\nSaved category observations are historical/provisional; confirm same intended account.\n"+categoryDraftSummary(drafts)+"\n\nOnly BF Sync Observations v1 receives append-only rows. Unchanged list labels may be skipped when older matching records are verified in Sheets; the complete scan stays private. Their Sheets observation times are not refreshed. No deletions or manual tab changes.";
+        if(abilityReference!=null)message+=abilityReference.review(result.copies);
         if(target.isEmpty()){endDomFlow();status.setText("Saved "+result.copies.size()+" unit copies privately. Use Check Sheets, then Sync All > Review saved.");return;}
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Review Units sync").setMessage(message)
             .setNegativeButton("Keep private",null)

@@ -32,14 +32,25 @@ public final class CompanionReference {
         if(!safe(name))return null;List<Entry> entries=byName.get("UNITS").getOrDefault(name,Collections.emptyList());
         return entries.size()==1?entries.get(0).id:null;
     }
+    String unitIdForTemplate(String name,String rarity,String element){
+        if(!safe(name)||rarity==null||element==null)return null;
+        String id=null;for(Entry e:byName.get("UNITS").getOrDefault(name,Collections.emptyList()))if(rarity.equals(e.rarity)&&element.equalsIgnoreCase(e.kind)){if(id!=null)return null;id=e.id;}return id;
+    }
     public String unitNameForId(String id){Entry e=byId.get("UNITS").get(id);return e==null?null:e.name;}
     public int size(){return count;}
     public int size(String cat){return byId.get(cat).size();}
     static String hex(byte[] bytes){StringBuilder s=new StringBuilder();for(byte b:bytes)s.append(String.format(Locale.ROOT,"%02x",b&255));return s.toString();}
+    interface AbilityDecoder { CompanionReference decode(byte[] v,byte[] u,byte[] i,byte[] details)throws IOException; }
+    static CompanionReference loadWithAbilities(InputStream input,File cacheDir,AbilityDecoder decoder)throws IOException{
+        return loadPinned(input,cacheDir,null,SIZE,PIN,decoder);
+    }
     public static CompanionReference load(InputStream input,File cacheDir,Decoder decoder)throws IOException{
         return loadPinned(input,cacheDir,decoder,SIZE,PIN);
     }
     static CompanionReference loadPinned(InputStream input,File cacheDir,Decoder decoder,long size,String pin)throws IOException{
+        return loadPinned(input,cacheDir,decoder,size,pin,null);
+    }
+    private static CompanionReference loadPinned(InputStream input,File cacheDir,Decoder decoder,long size,String pin,AbilityDecoder ability)throws IOException{
         File temp=File.createTempFile("companion-reference-",".apk",cacheDir);
         try{
             MessageDigest digest=MessageDigest.getInstance("SHA-256");long total=0;
@@ -49,17 +60,19 @@ public final class CompanionReference {
             }
             if(total!=size||!pin.equals(hex(digest.digest())))throw new IOException("APK hash mismatch");
             try(ZipFile zip=new ZipFile(temp)){
+                if(ability!=null)return ability.decode(member(zip,"version"),member(zip,"units"),member(zip,"items"),member(zip,"details"));
                 return decoder.decode(member(zip,"version"),member(zip,"units"),member(zip,"items"));
             }
         }catch(NoSuchAlgorithmException e){throw new IOException("SHA256 unavailable",e);}
         finally{if(!temp.delete())temp.deleteOnExit();}
     }
     private static byte[] member(ZipFile zip,String name)throws IOException{
+        int limit="details".equals(name)?3_723_076:2_000_000;
         String path="assets/www/data/"+name+".json";ZipEntry found=null;Enumeration<? extends ZipEntry> entries=zip.entries();
         while(entries.hasMoreElements()){ZipEntry e=entries.nextElement();if(path.equals(e.getName())){if(found!=null)throw new IOException("duplicate member");found=e;}}
-        if(found==null||found.isDirectory()||found.getSize()<1||found.getSize()>2_000_000)throw new IOException("catalog member bounds");
+        if(found==null||found.isDirectory()||found.getSize()<1||found.getSize()>limit)throw new IOException("catalog member bounds");
         try(InputStream in=zip.getInputStream(found);ByteArrayOutputStream out=new ByteArrayOutputStream()){
-            byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){if(n==0||out.size()+n>2_000_000)throw new IOException("catalog member limit");out.write(b,0,n);}
+            byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){if(n==0||out.size()+n>limit)throw new IOException("catalog member limit");out.write(b,0,n);}
             byte[] data=out.toByteArray();CRC32 crc=new CRC32();crc.update(data);if(data.length!=found.getSize()||crc.getValue()!=found.getCrc())throw new IOException("catalog member CRC");return data;
         }
     }

@@ -160,6 +160,8 @@ jobs:
           java -cp "$out" com.hmoobgod.bfrevivedsync.R60RosterDeltaTest
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R62DomDeltaTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R62DomDeltaTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R63AbilityIndexTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.R63AbilityIndexTest
       - name: Use hosted SDK
         shell: bash
         run: |
