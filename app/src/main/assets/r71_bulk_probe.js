@@ -23,12 +23,24 @@
     }
   }
   function summarize(body,kind) {
-    if(!obj(body))return {recognized:0};
-    const nested=kind==='profile'&&obj(body.profile), data=nested?body.profile:body;
-    const out={recognized:0,envelope:nested?1:0};
+    // The deployed client consumes {ok: true, data: ...} for successful reads.
+    if(!obj(body)||body.ok!==true||!obj(body.data))return {recognized:0};
+    const data=body.data, out={recognized:0,envelope:1};
+    const used=(kind==='box'?data.unit_box:data.player?.unit_box)?.used;
+    if(Number.isSafeInteger(used)&&used>=0&&used<=20000)out.expected=used;
     if(kind==='box'){
-      for(const k of ['columns','names','rows','units'])if(Array.isArray(data[k]))out[k]=data[k].length;
-      if(Array.isArray(data.rows)||Array.isArray(data.units))out.recognized=1;
+      for(const k of ['columns','names','rows'])if(Array.isArray(data[k]))out[k]=data[k].length;
+      if(!Array.isArray(data.columns)||!Array.isArray(data.rows))return out;
+      if(data.rows.length>20000){out.tooLarge=1;return out;}
+      if(data.columns.length>128||data.columns.filter(k=>k==='user_unit_id').length!==1)return out;
+      const copyColumn=data.columns.indexOf('user_unit_id');
+      out.recognized=1;out.invalid=0;out.duplicates=0;
+      const ids=new Set();
+      for(const row of data.rows){
+        const value=Array.isArray(row)&&row.length===data.columns.length?id(row[copyColumn]):null;
+        if(value===null)out.invalid++;else if(ids.has(value))out.duplicates++;else ids.add(value);
+      }
+      out.unique=ids.size;
       return out;
     }
     for(const k of ['items','squads'])if(owns(data,k)){
@@ -65,7 +77,7 @@
       const url=new root.URL(response.url);
       if(url.origin!==origin||url.username||url.password||response.redirected||!url.pathname.startsWith('/companion/api/'))return promise;
       if(response.status===429||response.status===401||response.status===403){halt(response.status);return promise;}
-      // Candidate paths only. Never issue a request or clone the response.
+      // Exact deployed paths. Never issue a request or clone the response.
       const kind=url.pathname==='/companion/api/profile'?'profile':url.pathname==='/companion/api/box'?'box':null;
       if(!kind||url.search||url.hash||response.status!==200)return promise;
       promise.then(body=>{

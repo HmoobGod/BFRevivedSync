@@ -159,8 +159,8 @@ public final class MainActivity extends Activity {
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, String url) { return route(Uri.parse(url)); }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
-                stopBulkProbe();cancelDomFlow();
-                unitBrowse.cancelPending();cancelCategorySweep();cancelUnitSweep();stopUnitWindowSignals(false);stopCategoryWindowSignals(false);categorySignalSuspended=false;
+                cancelDomFlow();
+                stopBulkProbe();unitBrowse.cancelPending();cancelCategorySweep();cancelUnitSweep();stopUnitWindowSignals(false);stopCategoryWindowSignals(false);categorySignalSuspended=false;
                 navigation++; loaded=false; collectionGeneration++;openedVisit.observe(url,navigation,categoryEpoch);
                 if(collectionPath(url)==null&&!R54OpenedEvidence.squad(url))detachCategories();
                 checkCollectionRoute(url);
@@ -203,7 +203,7 @@ public final class MainActivity extends Activity {
         if(web!=null&&!destroyed)web.evaluateJavascript("(function(){if(window.__bfR71BulkProbe)window.__bfR71BulkProbe.stop();})()",null);
     }
     private static final java.util.Set<String> BULK_KEYS=new java.util.HashSet<>(java.util.Arrays.asList(
-        "profileSeen","boxSeen","stopped","profile","box","recognized","envelope","rows","columns","names","units","items","squads","tooLarge","unique","invalid","duplicates","fields",
+        "profileSeen","boxSeen","stopped","profile","box","recognized","envelope","rows","columns","names","units","items","squads","tooLarge","unique","invalid","duplicates","fields","expected",
         "user_unit_id","unit_id","level","type","typing","rarity","locked","bb","sbb","bb_level","sbb_level","imps","sp","sphere_by_slot","spheres","elgif","elgif_id","omni","omni_boost","evolution",
         "missing","nulls","arrays","objects","numbers","strings","booleans","other","emptyArrays","emptyObjects","zero","emptyStrings","slotNulls","slotZero"));
     private static boolean safeBulkSummary(org.json.JSONObject o,int depth){
@@ -1666,7 +1666,7 @@ public final class MainActivity extends Activity {
         });
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(web!=null){scheduleCollectionCapture();schedulePassiveUnitWindow();updateUnitWindowSignals();updateCategoryWindowSignals();}}
-    @Override protected void onPause(){stopBulkProbe();cancelDomFlow();batchCaptureConfirmed=false;unitBrowse.disable();cancelCategorySweep();cancelUnitSweep();categoryBrowseScanEnabled=false;categoryBrowseVisits.clear();categorySignalSuspended=false;stopUnitWindowSignals(true);stopCategoryWindowSignals(true);passiveCategoryTicket++;foreground=false;collectionGeneration++;super.onPause();}
+    @Override protected void onPause(){cancelDomFlow();batchCaptureConfirmed=false;stopBulkProbe();unitBrowse.disable();cancelCategorySweep();cancelUnitSweep();categoryBrowseScanEnabled=false;categoryBrowseVisits.clear();categorySignalSuspended=false;stopUnitWindowSignals(true);stopCategoryWindowSignals(true);passiveCategoryTicket++;foreground=false;collectionGeneration++;super.onPause();}
     private void inspectPage() {
         if(!summonerPage()) { status.setText("Open a loaded My Summoner page first."); return; }
         final long ticket=navigation;
