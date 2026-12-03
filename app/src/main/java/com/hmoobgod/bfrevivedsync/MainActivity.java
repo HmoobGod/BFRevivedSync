@@ -1163,12 +1163,13 @@ public final class MainActivity extends Activity {
                     categorySignalSuspended=false;updateUnitWindowSignals();updateCategoryWindowSignals();
                     status.setText("No unambiguous complete saved roster. Scan Units or use Upload batch for categories only.");return;
                 }
+                final R67RosterMembership.Batch batch=R67RosterMembership.prepare(saved,drafts);
                 long latest=0;for(R50DomUnitSweep.Copy c:saved.copies)latest=Math.max(latest,c.at);
-                String message="Confirm all saved observations are from the same intended account. Identity is not verified. No fresh game scan.\n\nUNITS: "+saved.copies.size()+"/"+saved.expected+" rendered copies; last original observation "+new java.util.Date(latest)+". Historical saved roster; owned upgrades are not inferred.\n\n"+categoryDraftSummary(drafts)+"\nOnly the approved tracker observation tab receives append-only rows. Existing incremental roster checks and original timestamps apply. No deletion or manual tab changes.";
+                String message="Confirm all saved observations are from the same intended account. Identity is not verified. No fresh game scan.\n\nUNITS: "+saved.copies.size()+"/"+saved.expected+" rendered copies; last original observation "+new java.util.Date(latest)+". Historical saved roster; owned upgrades are not inferred.\n\n"+categoryDraftSummary(drafts)+batch.summary()+"\nOnly the approved tracker observation tab receives append-only rows. Existing incremental roster checks and original timestamps apply. No deletion or manual tab changes.";
                 showUnitConsent(new AlertDialog.Builder(this).setTitle("Sync saved roster + categories?")
                     .setMessage(message).setNegativeButton("Cancel",null).setPositiveButton("Sync available",(d,w)->{
                         if(!validCategoryView(ticket,gen,url)||checkpointBusy||epoch!=categoryEpoch||!target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))||!drafts.equals(new java.util.ArrayList<>(categoryDrafts.values()))){status.setText("Saved batch changed; review again. Nothing sent.");return;}
-                        pendingTracker=target;pendingUploadAccount=null;pendingProvisional=snapshot;pendingCategories=drafts;startSheetsAuth();
+                        pendingTracker=target;pendingUploadAccount=null;pendingProvisional=snapshot;pendingCategories=batch.drafts;startSheetsAuth();
                     }));
             });
         });
@@ -1403,8 +1404,9 @@ public final class MainActivity extends Activity {
         catch(java.io.IOException|RuntimeException e){endDomFlow();status.setText("Saved scan failed validation. Nothing sent.");return;}
         final String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
         final java.util.List<ProvisionalCategorySnapshot> drafts=new java.util.ArrayList<>(categoryDrafts.values());
+        final R67RosterMembership.Batch batch=R67RosterMembership.prepare(result,drafts);
         long latest=0;for(R50DomUnitSweep.Copy c:result.copies)latest=Math.max(latest,c.at);
-        String message=(domHistorical?"Historical saved scan":"Fresh rendered scan")+": "+result.copies.size()+"/"+result.expected+" unique rendered copy IDs; original observation time "+new java.util.Date(latest)+".\n\nUnit list coverage matched, not verified account identity or server-authoritative inventory. Unit details are not included. "+changes+"\n\nSaved category observations are historical/provisional; confirm same intended account.\n"+categoryDraftSummary(drafts)+"\n\nOnly BF Sync Observations v1 receives append-only rows. Unchanged list labels may be skipped when older matching records are verified in Sheets; the complete scan stays private. Their Sheets observation times are not refreshed. No deletions or manual tab changes.";
+        String message=(domHistorical?"Historical saved scan":"Fresh rendered scan")+": "+result.copies.size()+"/"+result.expected+" unique rendered copy IDs; original observation time "+new java.util.Date(latest)+".\n\nUnit list coverage matched, not verified account identity or server-authoritative inventory. Unit details are not included. "+changes+"\n\nSaved category observations are historical/provisional; confirm same intended account.\n"+categoryDraftSummary(drafts)+batch.summary()+"\n\nOnly BF Sync Observations v1 receives append-only rows. Unchanged list labels may be skipped when older matching records are verified in Sheets; the complete scan stays private. Their Sheets observation times are not refreshed. No deletions or manual tab changes.";
         if(abilityReference!=null)message+=abilityReference.review(result.copies);
         if(target.isEmpty()){endDomFlow();status.setText("Saved "+result.copies.size()+" unit copies privately. Use Check Sheets, then Sync All > Review saved.");return;}
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Review Units sync").setMessage(message)
@@ -1412,7 +1414,7 @@ public final class MainActivity extends Activity {
             .setPositiveButton("Sync available",(d,w)->{
                 if(!domCurrent()||!target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))||!drafts.equals(new java.util.ArrayList<>(categoryDrafts.values()))){cancelDomFlow();return;}
                 endDomFlow();
-                pendingTracker=target;pendingUploadAccount=null;pendingProvisional=snapshot;pendingCategories=drafts;startSheetsAuth();
+                pendingTracker=target;pendingUploadAccount=null;pendingProvisional=snapshot;pendingCategories=batch.drafts;startSheetsAuth();
             }).create();
         domDialog=dialog;dialog.setOnDismissListener(d->{if(domDialog==dialog){domDialog=null;endDomFlow();}});dialog.show();
     }

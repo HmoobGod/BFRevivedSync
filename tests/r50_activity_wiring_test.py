@@ -19,7 +19,7 @@ checks=[
 ("no persistent bridge","addJavascriptInterface(" not in h and "addJavascriptInterface(" not in s),
 ("validated complete result","ProvisionalUnitSnapshot.createDomList(result)" in s and "!result.listComplete" in s),
 ("approved tracker recheck","!target.equals(getPreferences(MODE_PRIVATE).getString(\"approved_tracker\",\"\"))" in s),
-("existing authorization","pendingProvisional=snapshot;pendingCategories=drafts;startSheetsAuth();" in s),
+("existing authorization","pendingProvisional=snapshot;pendingCategories=batch.drafts;startSheetsAuth();" in s),
 ("retry saved immutable snapshot","domHost.reviewLatest(true)" in s and "candidate.listComplete" in h),
 ("legacy preserved","syncAllLegacy()" in s and "scanCollectionList(false,true,true)" in s),
 ("clear checkpoint scope","domHost.clearCheckpoints()" in s),
