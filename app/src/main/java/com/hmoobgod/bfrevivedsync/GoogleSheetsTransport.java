@@ -11,6 +11,10 @@ import org.json.*;
  * Obtain access tokens from supported Google authorization, never a password or pasted token.
  * Call off the UI thread; caller must prevent concurrent writers to the same sheet. */
 public final class GoogleSheetsTransport implements SheetsWriter.Transport {
+    private static final SheetsRateLimit.Window QUOTA = new SheetsRateLimit.Window(
+        android.os.SystemClock::elapsedRealtime, System::currentTimeMillis);
+    private static final R79BulkUpload.Pacer PACER = new R79BulkUpload.Pacer(android.os.SystemClock::elapsedRealtime,Thread::sleep);
+    static void checkQuota() throws SheetsRateLimit { QUOTA.check(); }
     public interface AuthorizedToken { String accessToken() throws IOException; }
     private final String base, spreadsheet;
     private final AuthorizedToken auth;
@@ -66,22 +70,37 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport {
             }return result;
         }catch(JSONException e){throw new IOException("Invalid Sheets response",e);}
     }
-    @Override public void appendRaw(List<List<String>> rows)throws IOException {
+    @Override public void appendRaw(List<List<String>> rows)throws IOException { append(rows); }
+
+    @Override public boolean appendRawAndVerifyRange(List<List<String>> rows)throws IOException {
+        JSONObject updates=append(rows).optJSONObject("updates");
+        if(updates==null||updates.optInt("updatedRows",-1)!=rows.size())return false;
+        String cells=SheetsWriter.readbackCells(updates.optString("updatedRange"),rows.size());
+        if(cells==null)return false;
+        return rows.equals(readRange(cells));
+    }
+
+    private JSONObject append(List<List<String>> rows)throws IOException {
         try{
             JSONArray values=new JSONArray();for(List<String> row:rows){if(row.size()!=SheetsSnapshot.HEADER.size())throw new IOException("Invalid export row");JSONArray cells=new JSONArray();for(String s:row)cells.put(s);values.put(cells);}
             JSONObject body=new JSONObject();body.put("majorDimension","ROWS");body.put("values",values);
-            request("POST",base+":append?valueInputOption=RAW&insertDataOption=INSERT_ROWS",body.toString().getBytes(StandardCharsets.UTF_8));
+            return request("POST",base+":append?valueInputOption=RAW&insertDataOption=INSERT_ROWS",body.toString().getBytes(StandardCharsets.UTF_8));
         }catch(JSONException e){throw new IOException("Invalid export payload",e);}
     }
     private JSONObject request(String method,String url,byte[] body)throws IOException,JSONException {
+        checkQuota();
+        PACER.await();
+        checkQuota();
         if(body!=null&&body.length>EvidenceStore.LIMIT)throw new IOException("Sheets payload too large");
         String token=auth.accessToken();if(token==null||token.isEmpty()||token.indexOf('\r')>=0||token.indexOf('\n')>=0)throw new IOException("Google authorization required");
         HttpsURLConnection c=(HttpsURLConnection)new URL(url).openConnection();
         try{
-            c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(30000);c.setRequestMethod(method);
+            c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(120000);c.setRequestMethod(method);
             c.setRequestProperty("Authorization","Bearer "+token);c.setRequestProperty("Accept","application/json");
             if(body!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json; charset=utf-8");c.setFixedLengthStreamingMode(body.length);try(OutputStream out=c.getOutputStream()){out.write(body);}}
-            int code=c.getResponseCode();if(code<200||code>=300)throw new IOException("Sheets request failed (HTTP "+code+")");
+            int code=c.getResponseCode();
+            if(code==429)throw QUOTA.record(c.getHeaderField("Retry-After"));
+            if(code<200||code>=300)throw new IOException("Sheets request failed (HTTP "+code+")");
             try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
                 byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>EvidenceStore.LIMIT)throw new PagedSheetRead.TooLarge();out.write(buf,0,n);}return new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));
             }
