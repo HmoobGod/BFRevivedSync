@@ -42,6 +42,9 @@ public final class PagedSheetRead {
         try{rows=reader.read(start,end);}catch(TooLarge e){
             if(start==end)throw e;
             int mid=start+(end-start)/2;range(start,mid);range(mid+1,end);return;
+        }catch(java.net.SocketTimeoutException e){
+            if(end-start+1<=PAGE)throw e;
+            int mid=start+(end-start)/2;range(start,mid);range(mid+1,end);return;
         }
         if(rows==null||rows.size()>end-start+1)throw new IOException("Invalid range response");
         for(int i=0;i<rows.size();i++){

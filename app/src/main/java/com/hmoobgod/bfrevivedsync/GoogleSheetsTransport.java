@@ -92,8 +92,8 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                 }
             }catch(SheetsRateLimit limited){throw limited;}
             catch(IOException stale){/* authoritative scan below */}
+            before=revision();
         }
-        before=revision();
         R80BulkIndex index=new R80BulkIndex(scope);
         indexMode="full history scan";
         PagedSheetRead.visit(gridRows(),R80BulkIndex.PAGE,(start,end)->readRange("A"+start+":L"+end),index::observe);
@@ -121,6 +121,8 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     @Override public void finishBulkIndex(R80BulkIndex index)throws IOException{
         // Cache is an optimization only. Once publication was independently
         // confirmed, a failed optional cache refresh must not claim write failure.
+        if(index.version()<=0)return;
+        if(index.writes()==0){rememberIndex(index);return;}
         try{
             long after=revision();
             if(R80BulkIndex.accountsFor(index.version(),after,index.writes())&&

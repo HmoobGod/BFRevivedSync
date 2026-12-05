@@ -38,6 +38,7 @@ public final class MainActivity extends Activity {
     // Consent is foreground-only, never persisted, and never substitutes for upload review.
     private boolean batchCaptureConfirmed;
     private String lastUploadDetails="";
+    private long bulkCaptureStartMs,bulkCaptureDurationMs,bulkAuthorizationStartMs;
     private TextView status;
     private boolean clearing;
     private long navigation;
@@ -312,6 +313,8 @@ public final class MainActivity extends Activity {
             .setMessage("Removes this app's local website cookies, storage and saved provisional collection; does not log out your browser or game.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Clear", (d,w) -> {
+                GoogleSheetsTransport.clearBulkIndex();
+                getPreferences(MODE_PRIVATE).edit().remove("bulk_last_progress").apply();
                 bulkCapture.stop();stopBulkProbe();clearing = true; loaded=false; navigation++;if(domHost!=null)domHost.clearCheckpoints(); previousDetailPath=null; discardCollection(); deleteCategoryDrafts(); deleteCheckpoint();
                 web.stopLoading();
                 web.loadUrl("about:blank");
@@ -1415,6 +1418,7 @@ public final class MainActivity extends Activity {
             stopBulkProbe();
             passiveCategoryTicket++;passiveWindowTicket++;
             stopCategoryWindowSignals(true);stopUnitWindowSignals(true);
+            bulkCaptureStartMs=android.os.SystemClock.elapsedRealtime();
             if(!bulkCapture.start(source)){
                 categorySignalSuspended=false;
                 updateUnitWindowSignals();
@@ -1444,6 +1448,7 @@ public final class MainActivity extends Activity {
         final long ticket=navigation;
         final String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
         if(!BULK_TRACKER.equals(target)){status.setText("The tracker approval changed. Use Check Sheets.");return;}
+        bulkCaptureDurationMs=Math.max(0,android.os.SystemClock.elapsedRealtime()-bulkCaptureStartMs);
         status.setText("Bulk profile ready for review.");
         android.widget.ScrollView scroll=new android.widget.ScrollView(this);
         TextView body=new TextView(this);
@@ -1460,6 +1465,7 @@ public final class MainActivity extends Activity {
                     bulkCapture.rateLimited()||checkingSheets||STORE_WORK.get()||
                     !target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker","")))return;
                 pendingTracker=target;pendingUploadAccount=null;pendingProvisional=snapshot;pendingCategories=null;
+                bulkAuthorizationStartMs=android.os.SystemClock.elapsedRealtime();
                 startSheetsAuth();
             }));
     }
@@ -2140,6 +2146,7 @@ public final class MainActivity extends Activity {
         final String uploadAccount=pendingUploadAccount;
         final ProvisionalUnitSnapshot provisional=pendingProvisional;
         final java.util.List<ProvisionalCategorySnapshot> categories=pendingCategories;
+        final long captureMs=bulkCaptureDurationMs,authorizationMs=Math.max(0,android.os.SystemClock.elapsedRealtime()-bulkAuthorizationStartMs);
         if((provisional!=null||uploadAccount!=null||categories!=null)&&!target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))){finishCheck("Approved tracker changed. Nothing sent.");return;}
         if(uploadAccount!=null&&(provisional!=null||categories!=null)){finishCheck("Conflicting upload mode. Nothing sent.");return;}
         if(!STORE_WORK.compareAndSet(false,true)){finishCheck("Another operation is in progress.");return;}
@@ -2188,7 +2195,7 @@ public final class MainActivity extends Activity {
             }catch(SheetsRateLimit limited){message=limited.status()+(bulkOperation?" "+bulkProgress.summary()+" Tap Sync All again after the pause to reconcile existing rows.":"");}
             catch(java.io.IOException|RuntimeException e){message=bulkOperation?R79BulkUpload.failure(e)+" "+bulkProgress.summary()+" Committed rows retained. Tap Sync All to reconcile before any new append.":"Tracker operation failed or could not be confirmed. Saved history retained. Verify OAuth, per-file grant and Sheets API.";}
             finally{STORE_WORK.set(false);}
-            if(bulkOperation&&transport!=null)message+="\n"+bulkProgress.timing()+"\n"+transport.metrics();
+            if(bulkOperation&&transport!=null)message+="\nCapture "+captureMs+" ms; authorization "+authorizationMs+" ms (review excluded).\n"+bulkProgress.timing()+"\n"+transport.metrics();
             final String shown=message,brief=compact==null?message:compact;
             final boolean connected=verified,failed=problem;
             runOnUiThread(()->{
