@@ -40,7 +40,10 @@ public final class MainActivity extends Activity {
     private boolean batchCaptureConfirmed;
     private String lastUploadDetails="";
     private long bulkCaptureStartMs,bulkCaptureDurationMs,bulkAuthorizationStartMs;
-    private TextView status;
+    private TextView status, dashboardState, dashboardCounts, dashboardLast;
+    private LinearLayout dashboardHeader;
+    private boolean currentProfileObserved;
+    private String currentBulkSummary="";
     private boolean clearing;
     private long navigation;
     private boolean loaded;
@@ -99,34 +102,34 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        dashboardHeader=new LinearLayout(this);
+        dashboardHeader.setOrientation(LinearLayout.VERTICAL);
+        dashboardHeader.setPadding(dp(12),dp(6),dp(12),dp(2));
+        TextView title=new TextView(this);title.setText("BF Revived Sync");
+        title.setTextSize(20);title.setTypeface(null,android.graphics.Typeface.BOLD);
+        dashboardHeader.addView(title);
+        dashboardState=new TextView(this);dashboardState.setTextSize(12);
+        dashboardCounts=new TextView(this);dashboardCounts.setTextSize(14);
+        dashboardLast=new TextView(this);dashboardLast.setTextSize(12);
+        dashboardHeader.addView(dashboardState);dashboardHeader.addView(dashboardCounts);dashboardHeader.addView(dashboardLast);
+        root.addView(dashboardHeader);
         status = new TextView(this);
-        status.setText("Sync setup. Live inventory capture is awaiting verification.");
+        status.setPadding(dp(12),dp(4),dp(12),dp(4));
+        status.setTextSize(13);status.setMaxLines(3);status.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        status.setText("Open My Summoner to sign in, then Sync All.");
+        status.setOnClickListener(v->showDashboardText("Current status",status.getText().toString()));
         root.addView(status);
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        root.addView(bar);
-        add(bar, "My Summoner", () -> { if (!clearing) web.loadUrl(HOME); });
-        add(bar, "Browser", () -> openExternal(Uri.parse(HOME)));
-        add(bar, "Clear session", this::confirmClear);
-        LinearLayout tools = new LinearLayout(this);
-        tools.setOrientation(LinearLayout.HORIZONTAL);
-        root.addView(tools);
-        add(tools, "Inspect page", this::inspectPage);
-        add(tools, "Check Sheets", this::chooseTracker);
-        add(tools, "Upload saved", this::chooseSavedAccount);
-        LinearLayout captureBar = new LinearLayout(this);
-        root.addView(captureBar);
-        add(captureBar, "Capture units", this::captureUnits);
-        add(captureBar, "Collection", this::collectionMenu);
-        add(captureBar, "Updates", this::checkUpdates);
-        add(captureBar, "Bulk probe", this::bulkProbe);
-        add(captureBar, SCAN_PAGE_LABEL, this::syncRenderedPage);
         LinearLayout syncBar=new LinearLayout(this);root.addView(syncBar);
         add(syncBar,SYNC_ALL_LABEL,this::syncAllCaptured);
-        add(syncBar,"Capture category",this::captureCategory);
-        add(syncBar,"Saved categories",this::categoryMenu);
-        add(syncBar,"Upload batch",this::syncCategories);
-        domToolBars=new LinearLayout[]{bar,tools,captureBar,syncBar};
+        ((Button)syncBar.getChildAt(0)).setTextSize(18);
+        syncBar.getChildAt(0).setMinimumHeight(dp(50));
+        LinearLayout bar=new LinearLayout(this);root.addView(bar);
+        add(bar,"My Summoner",()->{if(!clearing)web.loadUrl(HOME);});
+        add(bar,"Collection",this::dashboardCollection);
+        add(bar,"History",this::dashboardHistory);
+        add(bar,"Settings",this::dashboardSettings);
+        domToolBars=new LinearLayout[]{syncBar,bar};
+        refreshDashboard();
         domCancelButton=new Button(this);domCancelButton.setText("Cancel scan");domCancelButton.setVisibility(android.view.View.GONE);
         domCancelButton.setOnClickListener(v->{if(bulkCapture.active())bulkCapture.fail("Bulk sync cancelled.");else cancelDomFlow();});root.addView(domCancelButton);
         web = new WebView(this);
@@ -267,7 +270,11 @@ public final class MainActivity extends Activity {
     private void add(LinearLayout bar, String text, Runnable action) {
         Button b = new Button(this);
         b.setText(text);
-        b.setOnClickListener(v -> {
+        b.setAllCaps(false);b.setTextSize(12);b.setPadding(dp(2),0,dp(2),0);
+        b.setOnClickListener(v -> dispatchAction(text,action));
+        bar.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+    }
+    private void dispatchAction(String text,Runnable action){
             if(SYNC_ALL_LABEL.equals(text)){action.run();return;}
             if(domFlow){cancelDomFlow();return;}
             if(unitBrowse.cancelPending()){collectionGeneration++;categorySignalSuspended=false;updateCategoryWindowSignals();}
@@ -287,12 +294,61 @@ public final class MainActivity extends Activity {
                 return;
             }
             action.run();
-        });
-        bar.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+    }
+    private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
+    private void showDashboardText(String title,String value){
+        android.widget.ScrollView scroll=new android.widget.ScrollView(this);
+        TextView body=new TextView(this);body.setPadding(dp(20),dp(12),dp(20),dp(12));body.setText(value);scroll.addView(body);
+        new AlertDialog.Builder(this).setTitle(title).setView(scroll).setPositiveButton("Close",null).show();
+    }
+    private void dashboardMenu(String title,String[] names,Runnable... actions){
+        if(checkingSheets||STORE_WORK.get()||bulkCapture.active()||domFlow){status.setText("Sync or scan in progress.");return;}
+        new AlertDialog.Builder(this).setTitle(title).setItems(names,(d,i)->dispatchAction(names[i],actions[i])).setNegativeButton("Close",null).show();
+    }
+    private void dashboardCollection(){
+        dashboardMenu("Collection",new String[]{"Open synced roster","Open synced equipment","Last bulk coverage","Guided collection","Unit ability reference","Public item catalog"},
+            this::openManagedRoster,this::openManagedEquipment,this::showBulkCoverage,this::collectionMenu,this::openAbilityReference,this::openPublicCatalog);
+    }
+    private void showBulkCoverage(){
+        showDashboardText("Last bulk coverage",getPreferences(MODE_PRIVATE).getString("bulk_last_coverage","No bulk coverage captured yet."));
+    }
+    private void showLastUpload(){
+        showDashboardText("Last upload result",lastUploadDetails.isEmpty()?getPreferences(MODE_PRIVATE).getString("bulk_last_progress","No upload result in this session."):lastUploadDetails);
+    }
+    private void dashboardHistory(){
+        dashboardMenu("History",new String[]{"Last upload result","Last bulk coverage","Open synced roster","Open synced equipment","Saved categories"},
+            this::showLastUpload,this::showBulkCoverage,this::openManagedRoster,this::openManagedEquipment,this::categoryMenu);
+    }
+    private void dashboardSettings(){
+        dashboardMenu("Settings",new String[]{"Check Sheets","Disable one-click Sync All","Clear session","Advanced","Diagnostics","Recovery","Updates"},
+            this::chooseTracker,()->{getPreferences(MODE_PRIVATE).edit().remove("bulk_one_click").apply();status.setText("One-click disabled. Sync All will ask for review.");refreshDashboard();},
+            this::confirmClear,this::dashboardAdvanced,this::dashboardDiagnostics,this::dashboardRecovery,this::checkUpdates);
+    }
+    private void dashboardAdvanced(){
+        dashboardMenu("Advanced",new String[]{"Browser","Capture units",SCAN_PAGE_LABEL,"Capture category","Saved categories","Guided collection"},
+            ()->openExternal(Uri.parse(HOME)),this::captureUnits,this::syncRenderedPage,this::captureCategory,this::categoryMenu,this::collectionMenu);
+    }
+    private void dashboardDiagnostics(){
+        dashboardMenu("Diagnostics",new String[]{"Inspect page","Bulk probe","Last bulk coverage","Last upload result"},
+            this::inspectPage,this::bulkProbe,this::showBulkCoverage,this::showLastUpload);
+    }
+    private void dashboardRecovery(){
+        dashboardMenu("Recovery",new String[]{"Upload saved","Upload batch","Saved categories"},
+            this::chooseSavedAccount,this::syncCategories,this::categoryMenu);
+    }
+    private void refreshDashboard(){
+        android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);
+        dashboardState.setText((currentProfileObserved?"Profile observed in this session":"Sign-in not yet verified")+
+            (BULK_TRACKER.equals(prefs.getString("approved_tracker",""))?" · Tracker approved":" · Tracker setup needed"));
+        String counts=prefs.getString("r84_confirmed_counts","");
+        dashboardCounts.setText(counts.isEmpty()?"Inventory counts: no confirmed R84 sync":counts);
+        long last=prefs.getLong("r84_confirmed_at",0);
+        dashboardLast.setText(last==0?"Last verified sync: —":"Last verified sync: "+android.text.format.DateFormat.getDateFormat(this).format(new java.util.Date(last))+" "+android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date(last)));
     }
     private boolean route(Uri uri) {
         if (clearing) return true;
         if (trusted(uri)) return false;
+        currentProfileObserved=false;refreshDashboard();
         bulkCapture.fail("Bulk sync stopped before external navigation.");
         stopBulkProbe();previousDetailPath=null; discardCollection(); detachCategories();
         if ("https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null && uri.getUserInfo() == null) {
@@ -302,6 +358,7 @@ public final class MainActivity extends Activity {
         return true;
     }
     private void openExternal(Uri uri) {
+        currentProfileObserved=false;refreshDashboard();
         bulkCapture.fail("Bulk sync stopped before external navigation.");stopBulkProbe();discardCollection(); detachCategories();
         try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
         catch (android.content.ActivityNotFoundException e) {
@@ -315,7 +372,9 @@ public final class MainActivity extends Activity {
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Clear", (d,w) -> {
                 GoogleSheetsTransport.clearBulkIndex();
-                getPreferences(MODE_PRIVATE).edit().remove("bulk_last_progress").remove("bulk_one_click").remove("bulk_last_coverage").apply();
+                currentProfileObserved=false;currentBulkSummary="";lastUploadDetails="";
+                getPreferences(MODE_PRIVATE).edit().remove("bulk_last_progress").remove("bulk_one_click").remove("bulk_last_coverage").remove("r84_confirmed_counts").remove("r84_confirmed_at").apply();
+                refreshDashboard();
                 bulkCapture.stop();stopBulkProbe();clearing = true; loaded=false; navigation++;if(domHost!=null)domHost.clearCheckpoints(); previousDetailPath=null; discardCollection(); deleteCategoryDrafts(); deleteCheckpoint();
                 web.stopLoading();
                 web.loadUrl("about:blank");
@@ -1458,7 +1517,10 @@ public final class MainActivity extends Activity {
         if(!BULK_TRACKER.equals(target)){status.setText("The tracker approval changed. Use Check Sheets.");return;}
         bulkCaptureDurationMs=Math.max(0,android.os.SystemClock.elapsedRealtime()-bulkCaptureStartMs);
         final String scope=snapshot.rows().get(0).get(1);
+        currentProfileObserved=R74BulkDelta.validScope(scope);
+        currentBulkSummary=R84Dashboard.counts(snapshot);
         getPreferences(MODE_PRIVATE).edit().putString("bulk_last_coverage",summary).apply();
+        refreshDashboard();
         if(R82SyncPolicy.permits(getPreferences(MODE_PRIVATE).getString("bulk_one_click",""),target,scope)){
             status.setText("One-click bulk sync: approved account and tracker.");
             pendingTracker=target;pendingUploadAccount=null;pendingProvisional=snapshot;pendingCategories=null;
@@ -1606,10 +1668,11 @@ public final class MainActivity extends Activity {
     }
     private void setDomScanLayout(boolean scanning){
         if(domScanLayout==scanning)return;domScanLayout=scanning;
+        dashboardHeader.setVisibility(scanning?android.view.View.GONE:android.view.View.VISIBLE);
         for(LinearLayout b:domToolBars)b.setVisibility(scanning?android.view.View.GONE:android.view.View.VISIBLE);
         domCancelButton.setVisibility(scanning?android.view.View.VISIBLE:android.view.View.GONE);
         if(scanning){status.setSingleLine(true);status.setEllipsize(android.text.TextUtils.TruncateAt.END);}
-        else{status.setSingleLine(false);status.setMaxLines(Integer.MAX_VALUE);status.setEllipsize(null);}
+        else{status.setSingleLine(false);status.setMaxLines(3);status.setEllipsize(android.text.TextUtils.TruncateAt.END);}
 
     }
     private void reviewDomResult(R50DomUnitSweep.Saved result,String changes){
@@ -2171,6 +2234,7 @@ public final class MainActivity extends Activity {
         final String uploadAccount=pendingUploadAccount;
         final ProvisionalUnitSnapshot provisional=pendingProvisional;
         final java.util.List<ProvisionalCategorySnapshot> categories=pendingCategories;
+        final String capturedCounts=currentBulkSummary;
         final long captureMs=bulkCaptureDurationMs,authorizationMs=Math.max(0,android.os.SystemClock.elapsedRealtime()-bulkAuthorizationStartMs);
         if((provisional!=null||uploadAccount!=null||categories!=null)&&!target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))){finishCheck("Approved tracker changed. Nothing sent.");return;}
         if(uploadAccount!=null&&(provisional!=null||categories!=null)){finishCheck("Conflicting upload mode. Nothing sent.");return;}
@@ -2211,7 +2275,7 @@ public final class MainActivity extends Activity {
                     SheetsWriter.Outcome outcome=bulk?writer.publishBulk(provisional,bulkProgress):
                         new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),writer).publishProvisionalUnits(provisional);
                     String resultLabel=outcome==SheetsWriter.Outcome.WRITTEN?"written":bulk?"no changed fields":"already present";
-                    problem=false;compact=(bulk?"Bulk profile: ":"Units: ")+resultLabel+". See Saved categories > Last upload result.";
+                    problem=false;compact=(bulk?"Bulk profile: ":"Units: ")+resultLabel+". See History > Last upload result.";
                     message=(bulk?"Bulk profile confirmed by readback. Owned copies observed: ":"Provisional details confirmed by readback: ")+provisional.details+". Snapshot "+resultLabel+".";
                 }
                 else if(uploadAccount==null){verified=true;problem=false;message="Tracker sync header verified. Use Sync captured units for provisional collection uploads.";}
@@ -2239,7 +2303,13 @@ public final class MainActivity extends Activity {
                 if(destroyed)return;
                 if(connected)getPreferences(MODE_PRIVATE).edit().putString("approved_tracker",target).apply();
                 if(uploadAccount!=null||provisional!=null||categories!=null)lastUploadDetails=shown;
-                if(bulkOperation)getPreferences(MODE_PRIVATE).edit().putString("bulk_last_progress",shown).apply();
+                if(bulkOperation){
+                    android.content.SharedPreferences.Editor saved=getPreferences(MODE_PRIVATE).edit().putString("bulk_last_progress",shown);
+                    if(!failed&&R74BulkDelta.validScope(provisional.rows().get(0).get(1))&&!capturedCounts.isEmpty())
+                        saved.putString("r84_confirmed_counts",capturedCounts).putLong("r84_confirmed_at",System.currentTimeMillis());
+                    saved.apply();
+                }
+                refreshDashboard();
                 finishCheck(brief);
                 if(failed&&foreground&&(uploadAccount!=null||provisional!=null||categories!=null))new AlertDialog.Builder(this).setTitle("Sync needs attention").setMessage(shown).setPositiveButton("Close",null).show();
             });
