@@ -21,7 +21,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     private final Map<String,long[]> stages=new LinkedHashMap<>();
     private String receiptRecovery="none";
     void receiptJournal(R81RawReadback.Journal value){journal=value;}
-    private void recoverReceipt()throws IOException{
+    void recoverReceipt()throws IOException{
         if(journal!=null&&R81RawReadback.recover(journal,this::readRawRange,this::readAlternateRange))receiptRecovery="verified previous receipt";
     }
     // Single process, one scope/tracker. Detached before use so failed operations
@@ -90,7 +90,6 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         catch(IOException|JSONException|NumberFormatException unavailable){revisionUnavailable=true;return -1;}
     }
     @Override public R80BulkIndex readBulkIndex(String scope)throws IOException{
-        recoverReceipt();
         long before=revision();
         R80BulkIndex cached=takeIndex(scope,before);
         if(cached!=null){
@@ -168,9 +167,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     }
     private List<List<String>> readRawRange(String cells)throws IOException{
         new R81RawReadback.Range(cells);
-        String fields="spreadsheetId,sheets(properties(title),data(startRow,startColumn,rowData(values(userEnteredValue)))";
-        // Close the sheets field group; request only stored values, never effectiveValue.
-        fields+=")";
+        String fields="spreadsheetId,sheets(properties(title),data(startRow,startColumn,rowData(values(userEnteredValue))))";
         try{
             JSONObject result=request("GET",spreadsheet+"?ranges="+encode("'"+SheetsSnapshot.TAB+"'!"+cells)+"&fields="+encode(fields),null,"raw readback",R81RawReadback.RAW_TIMEOUT_MS);
             return R81GridJson.parse(result,trackerId,cells);

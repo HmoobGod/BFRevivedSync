@@ -2161,7 +2161,7 @@ public final class MainActivity extends Activity {
             GoogleSheetsTransport transport=null;
             try{
                 transport=new GoogleSheetsTransport(target,()->token);
-                if(bulkOperation){
+                if(provisional!=null||categories!=null||uploadAccount!=null){
                     final android.content.SharedPreferences receipts=getSharedPreferences("bulk_append_receipts",MODE_PRIVATE);
                     final String receiptKey="receipt_"+target;
                     transport.receiptJournal(new R81RawReadback.Journal(){
@@ -2171,7 +2171,9 @@ public final class MainActivity extends Activity {
                     });
                 }
                 if(!SheetsSnapshot.HEADER.equals(transport.readHeader()))message="Sync tab header mismatch. Nothing sent.";
-                else if(categories!=null){
+                else {
+                transport.recoverReceipt();
+                if(categories!=null){
                     java.util.Map<String,String> outcomes=new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),new SheetsWriter(transport)).publishCapturedGrouped(provisional,categories);
                     R53SyncFeedback feedback=R53SyncFeedback.captured(outcomes);
                     if(!feedback.success)GoogleSheetsTransport.checkQuota();
@@ -2200,6 +2202,7 @@ public final class MainActivity extends Activity {
                     if(problem)detail.append("\nSaved history retained. Retry after resolving errors.");
                     compact="Saved history: "+report.confirmedSnapshots()+" confirmed snapshots; "+report.failures()+" category failures.";
                     message=detail.toString();
+                }
                 }
             }catch(SheetsRateLimit limited){message=limited.status()+(bulkOperation?" "+bulkProgress.summary()+" Tap Sync All again after the pause to reconcile existing rows.":"");}
             catch(java.io.IOException|RuntimeException e){message=bulkOperation?R79BulkUpload.failure(e)+" "+bulkProgress.summary()+" Committed rows retained. Tap Sync All to reconcile before any new append.":"Tracker operation failed or could not be confirmed. Saved history retained. Verify OAuth, per-file grant and Sheets API.";}

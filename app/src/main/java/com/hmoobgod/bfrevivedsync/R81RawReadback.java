@@ -33,7 +33,12 @@ final class R81RawReadback {
             result.add(Collections.unmodifiableList(padded));
         }
         // Google omits trailing empty rows. Do not fabricate a complete range.
-        while(!result.isEmpty()&&result.get(result.size()-1).stream().allMatch(String::isEmpty))result.remove(result.size()-1);
+        while(!result.isEmpty()){
+            boolean empty=true;
+            for(String cell:result.get(result.size()-1))if(!cell.isEmpty()){empty=false;break;}
+            if(!empty)break;
+            result.remove(result.size()-1);
+        }
         return result;
     }
     static List<List<String>> alternate(List<List<String>> rows)throws IOException{
