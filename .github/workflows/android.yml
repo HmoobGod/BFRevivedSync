@@ -176,6 +176,8 @@ jobs:
           java -cp "$out" com.hmoobgod.bfrevivedsync.R81RawReadbackTest
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R82SyncPolicyTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R82SyncPolicyTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R83HeaderOmniTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.R83HeaderOmniTest
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R69SphereCardsTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R69SphereCardsTest
           python3 tests/r54_activity_wiring_test.py
@@ -233,7 +235,7 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r82-one-click
+          name: bf-sync-r83-omni-header
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
@@ -260,12 +262,12 @@ jobs:
 
       - name: Exact source backup
         run: |
-          git archive --format=zip --output="$RUNNER_TEMP/bf-sync-r82-source.zip" HEAD
-          git rev-parse HEAD > "$RUNNER_TEMP/bf-sync-r82-source-commit.txt"
+          git archive --format=zip --output="$RUNNER_TEMP/bf-sync-r83-source.zip" HEAD
+          git rev-parse HEAD > "$RUNNER_TEMP/bf-sync-r83-source-commit.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r82-source
+          name: bf-sync-r83-source
           path: |
-            ${{ runner.temp }}/bf-sync-r82-source.zip
-            ${{ runner.temp }}/bf-sync-r82-source-commit.txt
+            ${{ runner.temp }}/bf-sync-r83-source.zip
+            ${{ runner.temp }}/bf-sync-r83-source-commit.txt
           if-no-files-found: error
