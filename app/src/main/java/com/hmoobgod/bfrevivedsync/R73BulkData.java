@@ -67,6 +67,7 @@ final class R73BulkData {
         switch (category) {
             case "UNITS":
                 if (key.equals("unit_id") || key.equals("elgif_id") || key.equals("evolution_id")) return value.matches(POSITIVE_ID);
+                if ("omni_boost".equals(key)) return value.matches("[0-3]");
                 if (UNIT_NUM.contains(key)) return value.matches(WHOLE);
                 if (key.equals("locked") || key.equals("maxed")) return bool(value);
                 if (key.equals("sphere_by_slot")) return list(value, 8, POSITIVE_ID + "|empty");

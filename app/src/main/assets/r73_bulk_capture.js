@@ -44,8 +44,8 @@
     if (!whole(expected) || expected < 1 || expected > 5000 || profile.units.length !== expected) return {code:'UNIT_COUNT'};
     const units = [], items = [], squads = [], unique = new Set();
     let detailed = 0;
-    // Public server schema candidates only. Count presence, never transfer raw
-    // candidate values or treat server packet names as verified profile fields.
+    // omni_level presence verified on the live profile in R82. The public
+    // OmniPlus schema establishes 0..3; other candidate fields remain count-only.
     const candidates = ['omni_level','fe_sp','fe_used_sp','fe_max_sp','fe_skill_info','extra_passive_skill_id2','add_extra_passive_skill_id'];
     const candidateCounts = Object.fromEntries(candidates.map(key => [key,0]));
     for (const row of profile.units) {
@@ -54,8 +54,18 @@
       if (!copy || !species || unique.has(copy)) return {code:'COPY_ID'};
       unique.add(copy);
       for (const key of candidates) if (own(row,key) && row[key] !== null && row[key] !== undefined) candidateCounts[key]++;
-      const out = fields(row,['level','max_level','rarity','cost','bb_level','sbb_level','exp','sphere_slots','omni_boost'],
+      const out = fields(row,['level','max_level','rarity','cost','bb_level','sbb_level','exp','sphere_slots'],
         ['name','type','element'],['locked','maxed']);
+      // Accept only integer numbers or exact canonical decimal strings.
+      // A conflicting or malformed present alias leaves the field unknown.
+      const boost = value => (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 3) ||
+        (typeof value === 'string' && /^[0-3]$/.test(value)) ? String(value) : null;
+      const hasLevel = own(row,'omni_level'), hasAlias = own(row,'omni_boost');
+      const level = boost(row.omni_level), alias = boost(row.omni_boost);
+      if (hasLevel && hasAlias) {
+        if (level !== null && level === alias) out.omni_boost = level;
+      } else if (hasLevel && level !== null) out.omni_boost = level;
+      else if (hasAlias && alias !== null) out.omni_boost = alias;
       if (id(row.elgif_id)) out.elgif_id = id(row.elgif_id);
       if (id(row.evolution_id)) out.evolution_id = id(row.evolution_id);
       out.unit_id = species;

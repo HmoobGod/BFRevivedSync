@@ -139,6 +139,15 @@ test('server-schema candidates report only allowlisted presence counts, never ra
   assert.equal(output.candidateCounts.fe_sp,1);
   assert.equal(output.candidateCounts.extra_passive_skill_id2,0);
   assert.equal(output.candidateCounts.add_extra_passive_skill_id,1);
-  assert.equal(output.units[0].fields.omni_boost,undefined);
+  assert.equal(output.units[0].fields.omni_boost,'3');
   assert.doesNotMatch(JSON.stringify(output),/private-candidate/);
+});
+
+
+test('R83 maps validated Omni levels, rejects conflicts and never invents zero',async () => {
+  const {root,Response}=setup();
+  const variants=[{omni_level:0},{omni_level:1},{omni_level:'2'},{omni_level:3},{omni_level:3,omni_boost:'3'},{omni_level:3,omni_boost:2},{omni_level:4},{omni_level:-1},{omni_level:1.5},{omni_level:'03'},{omni_level:true},{omni_level:null,omni_boost:3},{},{omni_boost:2}];
+  await new Response(url,profile(variants.map((v,i)=>({user_unit_id:i+1,unit_id:100,...v})))).json();await settled();
+  const output=root.__bfBulkCapture.take();
+  assert.deepEqual(Array.from(output.units,u=>u.fields.omni_boost),['0','1','2','3','3',undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,'2']);
 });

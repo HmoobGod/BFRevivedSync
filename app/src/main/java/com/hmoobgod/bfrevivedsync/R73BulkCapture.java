@@ -187,6 +187,7 @@ final class R73BulkCapture {
                 coverage(records,"SP spent / selection IDs","sp_spent","sp_skill_ids") +
                 coverage(records,"Sphere assignments","sphere_by_slot","spheres") +
                 coverage(records,"Elgif / Omni boost / evolution ID","elgif_id","omni_boost","evolution_id") +
+                omniSummary(records,expected) +
                 candidateSummary(data.optJSONObject("candidateCounts"),expected) +
                 ("UNVERIFIED".equals(scope)?"\nIncremental matching is unavailable for this capture.":"");
             web.post(() -> {
@@ -201,11 +202,21 @@ final class R73BulkCapture {
         }
     }
 
+    private static String omniSummary(List<R73BulkData.Record> records,int expected){
+        int[] levels=new int[4];
+        int known=0;
+        for(R73BulkData.Record record:records){
+            if(!"UNITS".equals(record.category))continue;
+            String value=record.fields.get("omni_boost");
+            if(value!=null){levels[Integer.parseInt(value)]++;known++;}
+        }
+        return "\nValidated Omni boost distribution: 0="+levels[0]+", +1="+levels[1]+", +2="+levels[2]+", +3="+levels[3]+", unknown="+(expected-known)+".\n";
+    }
     private static String candidateSummary(JSONObject counts,int expected)throws JSONException{
         if(counts==null)return "";
         String[] keys={"omni_level","fe_sp","fe_used_sp","fe_max_sp","fe_skill_info","extra_passive_skill_id2","add_extra_passive_skill_id"};
         if(counts.length()!=keys.length)throw new JSONException("candidate count shape");
-        StringBuilder out=new StringBuilder("\nServer-schema candidate presence (diagnostic only, not uploaded):");
+        StringBuilder out=new StringBuilder("\nServer-schema field presence (counts only; Omni boost mapped separately):");
         for(String key:keys){int n=counts.getInt(key);if(n<0||n>expected)throw new JSONException("candidate count");out.append("\n").append(key).append(" — ").append(n);}
         return out.append('\n').toString();
     }
