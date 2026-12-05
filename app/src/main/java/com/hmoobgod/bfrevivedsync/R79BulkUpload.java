@@ -33,17 +33,24 @@ final class R79BulkUpload {
     static final class Progress {
         private final Consumer<String> sink;
         private int parts,confirmed;
+        private final long start=System.nanoTime();
+        private long reconciled;
         private long rows,confirmedRows;
         private String stage="Checking tracker";
         Progress(Consumer<String> sink){this.sink=sink;}
         void reconcile(){stage="Reconciling prior bulk observations";emit();}
         void plan(List<List<List<String>>> plan){
+            reconciled=System.nanoTime();
             parts=plan.size();rows=0;confirmed=0;confirmedRows=0;
             for(List<List<String>> part:plan)rows+=part.size();
             stage="Publishing changed bulk observations";emit();
         }
         void confirm(int count){confirmed++;confirmedRows+=count;emit();}
-        void unchanged(){stage="All observed fields already present";emit();}
+        void unchanged(){reconciled=System.nanoTime();stage="All observed fields already present";emit();}
+        String timing(){
+            long end=System.nanoTime(),split=reconciled==0?end:reconciled;
+            return "History/plan "+((split-start)/1000000)+" ms; publish/finalize "+((end-split)/1000000)+" ms; total "+((end-start)/1000000)+" ms.";
+        }
         String summary(){return stage+(parts==0?".":": "+confirmed+"/"+parts+" chunks, "+confirmedRows+"/"+rows+" planned rows verified.");}
         private void emit(){sink.accept(summary());}
     }
@@ -59,7 +66,9 @@ final class R79BulkUpload {
             Matcher http=HTTP.matcher(m);
             if(http.matches())return "Google Sheets returned HTTP "+http.group(1)+".";
             if(m.equals("Sheets append not confirmed by readback"))return "Google Sheets append could not be verified.";
-            if(m.equals("unit part conflict")||m.equals("legacy snapshot conflict")||m.equals("legacy snapshot and part conflict")||
+            if(m.equals("bulk snapshot ID conflict")||m.equals("bulk append range conflict")||m.equals("bulk append position changed")||
+               m.equals("Tracker changed during history scan")||m.equals("Tracker changed before publication")||
+               m.equals("unit part conflict")||m.equals("legacy snapshot conflict")||m.equals("legacy snapshot and part conflict")||
                m.equals("Snapshot conflict or incomplete prior append; no write")||m.equals("newer or conflicting bulk history"))
                 return "Conflicting or newer tracker observations; no blind overwrite.";
             if(m.equals("Unexpected managed row shape or gap")||m.equals("Managed header mismatch")||m.equals("Unexpected non-text cell in owned tab"))

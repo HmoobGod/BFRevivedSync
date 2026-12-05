@@ -29,9 +29,12 @@ public final class PagedSheetRead {
     }
     /** Stream validated rows without retaining the whole remote history. */
     public static void visit(int gridRows,Reader reader,Visitor visitor)throws IOException{
-        if(gridRows<1||gridRows>MAX_ROWS)throw new IOException("Invalid managed grid row count");
+        visit(gridRows,PAGE,reader,visitor);
+    }
+    static void visit(int gridRows,int page,Reader reader,Visitor visitor)throws IOException{
+        if(gridRows<1||gridRows>MAX_ROWS||page<1||page>20000)throw new IOException("Invalid managed grid row count or page size");
         PagedSheetRead scan=new PagedSheetRead(Collections.emptySet(),Objects.requireNonNull(reader),Objects.requireNonNull(visitor));
-        for(int start=1;start<=gridRows;start+=PAGE)scan.range(start,Math.min(gridRows,start+PAGE-1));
+        for(int start=1;start<=gridRows;start+=page)scan.range(start,Math.min(gridRows,start+page-1));
         if(scan.result.isEmpty())throw new IOException("Managed header missing");
     }
     private void range(int start,int end)throws IOException{

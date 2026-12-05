@@ -93,6 +93,8 @@ public final class SheetsWriter {
         // No cross-snapshot reconciliation for an unverified account scope.
         if (!R74BulkDelta.eligible(snapshot)) return publishProvisional(snapshot,progress);
         progress.reconcile();
+        if(transport instanceof R80BulkIndex.Backend)
+            return R80BulkIndex.publish(snapshot,progress,(R80BulkIndex.Backend)transport);
         R74BulkDelta delta = new R74BulkDelta(snapshot);
         transport.visitOwnedRows(delta::observe);
         ProvisionalUnitSnapshot changed = delta.finish();

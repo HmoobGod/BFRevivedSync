@@ -2151,8 +2151,9 @@ public final class MainActivity extends Activity {
             final R79BulkUpload.Progress bulkProgress=new R79BulkUpload.Progress(update -> runOnUiThread(()->{
                 if(!destroyed){status.setText(update);getPreferences(MODE_PRIVATE).edit().putString("bulk_last_progress",update).apply();}
             }));
+            GoogleSheetsTransport transport=null;
             try{
-                GoogleSheetsTransport transport=new GoogleSheetsTransport(target,()->token);
+                transport=new GoogleSheetsTransport(target,()->token);
                 if(!SheetsSnapshot.HEADER.equals(transport.readHeader()))message="Sync tab header mismatch. Nothing sent.";
                 else if(categories!=null){
                     java.util.Map<String,String> outcomes=new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),new SheetsWriter(transport)).publishCapturedGrouped(provisional,categories);
@@ -2187,6 +2188,7 @@ public final class MainActivity extends Activity {
             }catch(SheetsRateLimit limited){message=limited.status()+(bulkOperation?" "+bulkProgress.summary()+" Tap Sync All again after the pause to reconcile existing rows.":"");}
             catch(java.io.IOException|RuntimeException e){message=bulkOperation?R79BulkUpload.failure(e)+" "+bulkProgress.summary()+" Committed rows retained. Tap Sync All to reconcile before any new append.":"Tracker operation failed or could not be confirmed. Saved history retained. Verify OAuth, per-file grant and Sheets API.";}
             finally{STORE_WORK.set(false);}
+            if(bulkOperation&&transport!=null)message+="\n"+bulkProgress.timing()+"\n"+transport.metrics();
             final String shown=message,brief=compact==null?message:compact;
             final boolean connected=verified,failed=problem;
             runOnUiThread(()->{
