@@ -2161,6 +2161,15 @@ public final class MainActivity extends Activity {
             GoogleSheetsTransport transport=null;
             try{
                 transport=new GoogleSheetsTransport(target,()->token);
+                if(bulkOperation){
+                    final android.content.SharedPreferences receipts=getSharedPreferences("bulk_append_receipts",MODE_PRIVATE);
+                    final String receiptKey="receipt_"+target;
+                    transport.receiptJournal(new R81RawReadback.Journal(){
+                        public String load(){return receipts.getString(receiptKey,null);}
+                        public void save(String value)throws java.io.IOException{if(!receipts.edit().putString(receiptKey,value).commit())throw new java.io.IOException("Pending receipt storage failed");}
+                        public void clear()throws java.io.IOException{if(!receipts.edit().remove(receiptKey).commit())throw new java.io.IOException("Pending receipt storage failed");}
+                    });
+                }
                 if(!SheetsSnapshot.HEADER.equals(transport.readHeader()))message="Sync tab header mismatch. Nothing sent.";
                 else if(categories!=null){
                     java.util.Map<String,String> outcomes=new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),new SheetsWriter(transport)).publishCapturedGrouped(provisional,categories);

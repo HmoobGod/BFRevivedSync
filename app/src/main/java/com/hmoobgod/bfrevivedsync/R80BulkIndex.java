@@ -18,6 +18,7 @@ final class R80BulkIndex {
     interface AppendIO {
         String append(List<List<String>> rows)throws IOException;
         List<List<String>> read(String cells)throws IOException;
+        default List<List<String>> readRetry(String cells)throws IOException{return read(cells);}
     }
     private static final class Prior {
         long at; String value; boolean conflict,invalid;
@@ -127,7 +128,7 @@ final class R80BulkIndex {
         IOException failure=null;
         for(int attempt=0;attempt<2;attempt++){
             try{
-                List<List<String>> got=io.read(cells);
+                List<List<String>> got=attempt==0?io.read(cells):io.readRetry(cells);
                 if(rows.equals(got))return;
                 if(got!=null&&!got.isEmpty())throw new IOException("bulk append range conflict");
                 failure=new IOException("Sheets append not confirmed by readback");

@@ -65,6 +65,9 @@ final class R79BulkUpload {
             if(m==null)continue;
             Matcher http=HTTP.matcher(m);
             if(http.matches())return "Google Sheets returned HTTP "+http.group(1)+".";
+            if(m.equals("Pending append receipt not confirmed"))return "Previous append receipt is not independently confirmed; no new writes sent.";
+            if(m.equals("Pending receipt storage failed"))return "Local append receipt storage could not be confirmed.";
+            if(m.startsWith("Invalid raw ")||m.equals("Unexpected nonliteral raw cell"))return "Raw verification did not match the expected literal cell structure.";
             if(m.equals("Sheets append not confirmed by readback"))return "Google Sheets append could not be verified.";
             if(m.equals("bulk snapshot ID conflict")||m.equals("bulk append range conflict")||m.equals("bulk append position changed")||
                m.equals("Tracker changed during history scan")||m.equals("Tracker changed before publication")||
