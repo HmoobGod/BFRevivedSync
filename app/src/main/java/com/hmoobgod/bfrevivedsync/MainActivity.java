@@ -314,7 +314,7 @@ public final class MainActivity extends Activity {
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Clear", (d,w) -> {
                 GoogleSheetsTransport.clearBulkIndex();
-                getPreferences(MODE_PRIVATE).edit().remove("bulk_last_progress").apply();
+                getPreferences(MODE_PRIVATE).edit().remove("bulk_last_progress").remove("bulk_one_click").apply();
                 bulkCapture.stop();stopBulkProbe();clearing = true; loaded=false; navigation++;if(domHost!=null)domHost.clearCheckpoints(); previousDetailPath=null; discardCollection(); deleteCategoryDrafts(); deleteCheckpoint();
                 web.stopLoading();
                 web.loadUrl("about:blank");
@@ -660,7 +660,7 @@ public final class MainActivity extends Activity {
     private void categoryMenu(){
         if(categoryBusy||checkingSheets||STORE_WORK.get()||!summonerPage())return;
         new AlertDialog.Builder(this).setTitle("Private provisional category drafts")
-            .setItems(new String[]{"Resume / initialize drafts","Review saved drafts","Sync non-unit categories","Sync captured units only","Open public item catalog","Companion reference","Latest quantity evidence","Delete saved category drafts","Last upload result","Open synced roster","Sync opened + upload","Open synced equipment","Unit ability reference","Sync saved roster + categories"},(d,i)->{
+            .setItems(new String[]{"Resume / initialize drafts","Review saved drafts","Sync non-unit categories","Sync captured units only","Open public item catalog","Companion reference","Latest quantity evidence","Delete saved category drafts","Last upload result","Open synced roster","Sync opened + upload","Open synced equipment","Unit ability reference","Sync saved roster + categories","Disable one-click Sync All"},(d,i)->{
                 if(i==0)resumeCategories(false);
                 else if(i==1){
                     if(!categoriesLoaded){resumeCategories(false);return;}
@@ -682,6 +682,10 @@ public final class MainActivity extends Activity {
                 else if(i==11){openManagedEquipment();}
                 else if(i==12){openAbilityReference();}
                 else if(i==13){syncSavedAll();}
+                else if(i==14){
+                    getPreferences(MODE_PRIVATE).edit().remove("bulk_one_click").apply();
+                    status.setText("One-click disabled. Sync All will ask for review.");
+                }
                 else if(i==8){
                     new AlertDialog.Builder(this).setTitle("Last upload result").setMessage(lastUploadDetails.isEmpty()?getPreferences(MODE_PRIVATE).getString("bulk_last_progress","No upload result in this session."):lastUploadDetails).setPositiveButton("Close",null).show();
                 }
@@ -1449,6 +1453,13 @@ public final class MainActivity extends Activity {
         final String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
         if(!BULK_TRACKER.equals(target)){status.setText("The tracker approval changed. Use Check Sheets.");return;}
         bulkCaptureDurationMs=Math.max(0,android.os.SystemClock.elapsedRealtime()-bulkCaptureStartMs);
+        final String scope=snapshot.rows().get(0).get(1);
+        if(R82SyncPolicy.permits(getPreferences(MODE_PRIVATE).getString("bulk_one_click",""),target,scope)){
+            status.setText("One-click bulk sync: approved account and tracker.");
+            pendingTracker=target;pendingUploadAccount=null;pendingProvisional=snapshot;pendingCategories=null;
+            bulkAuthorizationStartMs=android.os.SystemClock.elapsedRealtime();
+            startSheetsAuth();return;
+        }
         status.setText("Bulk profile ready for review.");
         android.widget.ScrollView scroll=new android.widget.ScrollView(this);
         TextView body=new TextView(this);
@@ -1457,13 +1468,22 @@ public final class MainActivity extends Activity {
         body.setText(summary+"\nConfirm you are signed into the intended Revived account. "+
             "Upload bulk sends the reviewed fields directly to BF Sync Observations v1 in the approved tracker. "+
             "Use Scan page for displayed details the profile did not supply.");
-        scroll.addView(body);
+        LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
+        content.addView(body);
+        CheckBox oneClick=new CheckBox(this);
+        oneClick.setText("Remember this account and tracker for future Sync All taps (no background uploads).");
+        oneClick.setEnabled(!R82SyncPolicy.consent(target,scope).isEmpty());
+        content.addView(oneClick);
+        scroll.addView(content);
         showUnitConsent(new AlertDialog.Builder(this).setTitle("Review bulk Sync All").setView(scroll)
             .setNegativeButton("Cancel",null)
             .setPositiveButton("Upload bulk",(dialog,button)->{
                 if(destroyed||!foreground||ticket!=navigation||!R73BulkCapture.ITEMS.equals(web.getUrl())||
                     bulkCapture.rateLimited()||checkingSheets||STORE_WORK.get()||
                     !target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker","")))return;
+                if(oneClick.isChecked()&&!R82SyncPolicy.consent(target,scope).isEmpty())
+                    getPreferences(MODE_PRIVATE).edit().putString("bulk_one_click",R82SyncPolicy.consent(target,scope)).apply();
+                else getPreferences(MODE_PRIVATE).edit().remove("bulk_one_click").apply();
                 pendingTracker=target;pendingUploadAccount=null;pendingProvisional=snapshot;pendingCategories=null;
                 bulkAuthorizationStartMs=android.os.SystemClock.elapsedRealtime();
                 startSheetsAuth();

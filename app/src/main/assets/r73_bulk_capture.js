@@ -44,11 +44,16 @@
     if (!whole(expected) || expected < 1 || expected > 5000 || profile.units.length !== expected) return {code:'UNIT_COUNT'};
     const units = [], items = [], squads = [], unique = new Set();
     let detailed = 0;
+    // Public server schema candidates only. Count presence, never transfer raw
+    // candidate values or treat server packet names as verified profile fields.
+    const candidates = ['omni_level','fe_sp','fe_used_sp','fe_max_sp','fe_skill_info','extra_passive_skill_id2','add_extra_passive_skill_id'];
+    const candidateCounts = Object.fromEntries(candidates.map(key => [key,0]));
     for (const row of profile.units) {
       if (!obj(row)) return {code:'COPY_SHAPE'};
       const copy = id(row.user_unit_id), species = id(row.unit_id);
       if (!copy || !species || unique.has(copy)) return {code:'COPY_ID'};
       unique.add(copy);
+      for (const key of candidates) if (own(row,key) && row[key] !== null && row[key] !== undefined) candidateCounts[key]++;
       const out = fields(row,['level','max_level','rarity','cost','bb_level','sbb_level','exp','sphere_slots','omni_boost'],
         ['name','type','element'],['locked','maxed']);
       if (id(row.elgif_id)) out.elgif_id = id(row.elgif_id);
@@ -122,7 +127,7 @@
           .map(([key,count]) => key + ':' + count).join(',');
       }
     }
-    return {code:'READY', expected, detailed, units, items, squads, account};
+    return {code:'READY', expected, detailed, units, items, squads, account, candidateCounts};
   }
 
   async function accountScope(body) {

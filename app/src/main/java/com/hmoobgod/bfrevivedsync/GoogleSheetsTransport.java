@@ -31,14 +31,14 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     private boolean revisionUnavailable;
     private int gets,posts;
     private long getNanos,postNanos,maxNanos;
-    private String indexMode="not used";
+    private String indexMode="not used",cacheAdmission="not checked",cacheLookup="not checked";
     static synchronized void clearBulkIndex(){cachedIndex=null;cachedTracker=null;}
     private synchronized R80BulkIndex takeIndex(String scope,long version){
         synchronized(GoogleSheetsTransport.class){
             R80BulkIndex index=cachedIndex;
-            boolean match=index!=null&&spreadsheet.equals(cachedTracker)&&scope.equals(index.scope)&&version>0&&index.version()==version;
+            cacheLookup=R82SyncPolicy.lookup(index!=null,spreadsheet.equals(cachedTracker),index!=null&&scope.equals(index.scope),index==null?-1:index.version(),version);
             clearBulkIndex();
-            return match?index:null;
+            return "candidate".equals(cacheLookup)?index:null;
         }
     }
     private void rememberIndex(R80BulkIndex index){
@@ -46,6 +46,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     }
     String metrics(){
         StringBuilder summary=new StringBuilder("History: "+indexMode+". Requests: "+gets+" GET / "+posts+" POST. GET "+(getNanos/1000000)+" ms; POST "+(postNanos/1000000)+" ms; slowest "+(maxNanos/1000000)+" ms. Receipt recovery: "+receiptRecovery+".");
+        summary.append("\nCache lookup: ").append(cacheLookup).append("; admission: ").append(cacheAdmission).append(".");
         for(Map.Entry<String,long[]> entry:stages.entrySet()){long[] s=entry.getValue();summary.append("\n").append(entry.getKey()).append(": ").append(s[0]).append(" requests, ").append(s[1]/1000000).append(" ms, ").append(s[2]).append(" failed.");}
         return summary.toString();
     }
@@ -97,11 +98,12 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                 if(cached.matchesTail(readValues("A"+cached.lastRow()+":L","UNFORMATTED_VALUE","cache tail",15000))&&revision()==before){
                     // New operation starts with a fresh write counter.
                     cached.resetWrites();
-                    indexMode="revision-checked compact index";
+                    indexMode="revision-checked compact index";cacheLookup="hit";
                     return cached;
                 }
+                cacheLookup="tail or revision changed";
             }catch(SheetsRateLimit limited){throw limited;}
-            catch(IOException stale){/* authoritative scan below */}
+            catch(IOException stale){cacheLookup="tail read failed";/* authoritative scan below */}
             before=revision();
         }
         R80BulkIndex index=new R80BulkIndex(scope);
@@ -136,15 +138,16 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     @Override public void finishBulkIndex(R80BulkIndex index)throws IOException{
         // Cache is an optimization only. Once publication was independently
         // confirmed, a failed optional cache refresh must not claim write failure.
-        if(index.version()<=0)return;
-        if(index.writes()==0){rememberIndex(index);return;}
+        if(index.version()<=0){cacheAdmission="revision unavailable";return;}
+        if(index.writes()==0){rememberIndex(index);cacheAdmission="retained verified scan";return;}
         try{
             long after=revision();
-            if(R80BulkIndex.accountsFor(index.version(),after,index.writes())&&
-                index.matchesTail(readValues("A"+index.lastRow()+":L","UNFORMATTED_VALUE","cache tail",15000))&&revision()==after){
-                index.version(after);rememberIndex(index);
-            }
-        }catch(IOException ignored){clearBulkIndex();}
+            cacheAdmission=R82SyncPolicy.admission(index.version(),after,index.writes());
+            if(!"candidate".equals(cacheAdmission))return;
+            if(!index.matchesTail(readValues("A"+index.lastRow()+":L","UNFORMATTED_VALUE","cache tail",15000))){cacheAdmission="tail mismatch";return;}
+            if(revision()!=after){cacheAdmission="revision changed during tail check";return;}
+            index.version(after);rememberIndex(index);cacheAdmission="retained verified append";
+        }catch(IOException ignored){clearBulkIndex();cacheAdmission="optional check failed";}
     }
     private int gridRows()throws IOException{
         try{

@@ -128,3 +128,17 @@ test('the opaque account scope uses the installation key and transfers no friend
   assert.equal(captured.scope,'bulk-' + createHash('sha256').update('bf-revived-sync-account-v1:' + key + ':1234567').digest('hex'));
   assert.doesNotMatch(JSON.stringify(captured),/1234567|friend_id/);
 });
+
+
+test('server-schema candidates report only allowlisted presence counts, never raw values',async () => {
+  const {root,Response} = setup();
+  const data = profile([{user_unit_id:4,unit_id:100,omni_level:3,fe_sp:0,fe_used_sp:100,fe_skill_info:'private-candidate',extra_passive_skill_id2:null,add_extra_passive_skill_id:0}]);
+  await new Response(url,data).json();await settled();
+  const output=root.__bfBulkCapture.take();
+  assert.equal(output.candidateCounts.omni_level,1);
+  assert.equal(output.candidateCounts.fe_sp,1);
+  assert.equal(output.candidateCounts.extra_passive_skill_id2,0);
+  assert.equal(output.candidateCounts.add_extra_passive_skill_id,1);
+  assert.equal(output.units[0].fields.omni_boost,undefined);
+  assert.doesNotMatch(JSON.stringify(output),/private-candidate/);
+});

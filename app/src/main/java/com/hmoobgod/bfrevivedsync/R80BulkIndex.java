@@ -8,7 +8,7 @@ import java.util.*;
  * machine-owned append-only observation ledger. No credentials or raw history
  * are written to disk. One writer per tracker remains required. */
 final class R80BulkIndex {
-    static final int PAGE=12000;
+    static final int PAGE=20000;
     interface Backend {
         R80BulkIndex readBulkIndex(String scope)throws IOException;
         void beginIndexedWrites(R80BulkIndex index)throws IOException;
