@@ -2,7 +2,7 @@ import pathlib
 p=pathlib.Path('app/src/main/java/com/hmoobgod/bfrevivedsync')
 s=(p/'MainActivity.java').read_text(); h=(p/'R50DomUnitHost.java').read_text(); ledger=(p/'R50DomUnitSweep.java').read_text()
 checks=[
-('compact scan mode', 'domToolBars=new LinearLayout[]{bar,tools,captureBar,syncBar}' in s and 'b.setVisibility(scanning?android.view.View.GONE:android.view.View.VISIBLE)' in s),
+('compact scan mode', 'domToolBars=new LinearLayout[]{syncBar,bar}' in s and 'dashboardHeader.setVisibility(scanning?android.view.View.GONE:android.view.View.VISIBLE)' in s and 'b.setVisibility(scanning?android.view.View.GONE:android.view.View.VISIBLE)' in s),
 ('fixed status line', 'status.setSingleLine(true)' in s),
 ('cancel button', 'domCancelButton.setOnClickListener' in s and 'else cancelDomFlow();});root.addView(domCancelButton)' in s),
 ('layout restored on every flow end', 'domFlow=false;domLayoutPending=false;setDomScanLayout(false)' in s),
