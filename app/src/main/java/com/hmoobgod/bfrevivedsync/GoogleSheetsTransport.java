@@ -65,8 +65,10 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     }
     /** Bounded read-only connection check. */
     public List<String> readHeader()throws IOException{
-        List<List<String>> rows=readRange("A1:L1");
-        return rows.size()==1?rows.get(0):Collections.emptyList();
+        return R83HeaderCheck.read(cells->readRawRange(cells,true),
+            cells->R81RawReadback.alternate(readValues(cells,"FORMULA","alternate header",R81RawReadback.ALTERNATE_TIMEOUT_MS)));
+    }
+    boolean attemptedWrite(){return posts>0;
     }
     @Override public List<List<String>> readOwnedTab()throws IOException{
         List<List<String>> rows=readRange("A:L");
@@ -169,11 +171,14 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         catch(UnsupportedEncodingException e){throw new AssertionError(e);}
     }
     private List<List<String>> readRawRange(String cells)throws IOException{
-        new R81RawReadback.Range(cells);
+        return readRawRange(cells,false);
+    }
+    private List<List<String>> readRawRange(String cells,boolean header)throws IOException{
+        new R81RawReadback.Range(cells,header);
         String fields="spreadsheetId,sheets(properties(title),data(startRow,startColumn,rowData(values(userEnteredValue))))";
         try{
-            JSONObject result=request("GET",spreadsheet+"?ranges="+encode("'"+SheetsSnapshot.TAB+"'!"+cells)+"&fields="+encode(fields),null,"raw readback",R81RawReadback.RAW_TIMEOUT_MS);
-            return R81GridJson.parse(result,trackerId,cells);
+            JSONObject result=request("GET",spreadsheet+"?ranges="+encode("'"+SheetsSnapshot.TAB+"'!"+cells)+"&fields="+encode(fields),null,header?"raw header":"raw readback",R81RawReadback.RAW_TIMEOUT_MS);
+            return R81GridJson.parse(result,trackerId,cells,header);
         }catch(JSONException e){throw new IOException("Invalid raw grid response",e);}
     }
     private List<List<String>> readAlternateRange(String cells)throws IOException{

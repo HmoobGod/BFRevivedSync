@@ -7,7 +7,10 @@ import org.json.*;
 /** Map Sheets' bounded GridData userEnteredValue to exact RAW text rows. */
 final class R81GridJson {
     static List<List<String>> parse(JSONObject result,String tracker,String cells)throws IOException{
-        R81RawReadback.Range range=new R81RawReadback.Range(cells);
+        return parse(result,tracker,cells,false);
+    }
+    static List<List<String>> parse(JSONObject result,String tracker,String cells,boolean header)throws IOException{
+        R81RawReadback.Range range=new R81RawReadback.Range(cells,header);
         try{
             if(!tracker.equals(result.getString("spreadsheetId")))throw new IOException("Invalid raw tracker identity");
             JSONArray sheets=result.getJSONArray("sheets");

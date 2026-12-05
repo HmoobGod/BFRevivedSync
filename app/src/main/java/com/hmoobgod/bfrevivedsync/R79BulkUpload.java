@@ -56,10 +56,11 @@ final class R79BulkUpload {
     }
 
     private static final Pattern HTTP=Pattern.compile("Sheets request failed \\(HTTP ([1-5][0-9]{2})\\)");
-    static String failure(Throwable error){
+    static String failure(Throwable error){return failure(error,true);}
+    static String failure(Throwable error,boolean attemptedWrite){
         // Only fixed labels and validated HTTP status codes reach the UI.
         for(Throwable e=error;e!=null;e=e.getCause()){
-            if(e instanceof SocketTimeoutException)return "Google Sheets request timed out; the last append may have committed.";
+            if(e instanceof SocketTimeoutException)return attemptedWrite?"Google Sheets request timed out; the last append may have committed.":"Google Sheets read timed out before publication; no new write attempted.";
             if(e instanceof PagedSheetRead.TooLarge)return "Google Sheets read response exceeded the bounded response limit.";
             String m=e.getMessage();
             if(m==null)continue;
