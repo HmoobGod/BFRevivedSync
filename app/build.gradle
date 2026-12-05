@@ -6,8 +6,8 @@ android {
         applicationId 'com.hmoobgod.bfrevivedsync'
         minSdk 23
         targetSdk 34
-        versionCode 67
-        versionName '0.67-explicit-bulk-sync'
+        versionCode 68
+        versionName '0.68-bulk-recovery'
     }
     buildTypes { debug { applicationIdSuffix '.diagnostic' } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }

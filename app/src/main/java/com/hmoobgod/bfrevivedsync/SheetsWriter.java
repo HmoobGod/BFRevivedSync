@@ -30,9 +30,18 @@ public final class SheetsWriter {
     }
     /** Explicitly provisional export, same append/readback guarantees, no merge or deletion. */
     public synchronized Outcome publishProvisional(ProvisionalUnitSnapshot snapshot)throws IOException {
+        return publishProvisional(snapshot,null);
+    }
+    private Outcome publishProvisional(ProvisionalUnitSnapshot snapshot,R79BulkUpload.Progress progress)throws IOException {
         Objects.requireNonNull(snapshot);
-        List<List<List<String>>> parts=ProvisionalUnitChunks.partition(snapshot);
-        if(parts.size()==1)return publishExact(parts.get(0));
+        List<List<List<String>>> parts=progress==null?ProvisionalUnitChunks.partition(snapshot):
+            ProvisionalUnitChunks.partition(snapshot,R79BulkUpload.MAX_BYTES,R79BulkUpload.MAX_ROWS);
+        if(progress!=null)progress.plan(parts);
+        if(parts.size()==1){
+            Outcome outcome=publishExact(parts.get(0));
+            if(progress!=null)progress.confirm(parts.get(0).size());
+            return outcome;
+        }
         Set<String> ids=new LinkedHashSet<>();ids.add(snapshot.id());
         for(List<List<String>> part:parts)if(!ids.add(part.get(0).get(0)))throw new IOException("duplicate part id");
         Map<String,List<List<String>>> prior=index(transport.readForSnapshots(ids));
@@ -40,6 +49,7 @@ public final class SheetsWriter {
         if(original!=null){
             if(!original.equals(snapshot.rows()))throw new IOException("legacy snapshot conflict");
             for(List<List<String>> part:parts)if(prior.containsKey(part.get(0).get(0)))throw new IOException("legacy snapshot and part conflict");
+            if(progress!=null)for(List<List<String>> part:parts)progress.confirm(part.size());
             return Outcome.ALREADY_PRESENT;
         }
         // Preflight all deterministic parts before any write. Never append a
@@ -48,8 +58,12 @@ public final class SheetsWriter {
         for(List<List<String>> part:parts){
             List<List<String>> found=prior.get(part.get(0).get(0));
             if(found==null)missing.add(part);else if(!found.equals(part))throw new IOException("unit part conflict");
+            else if(progress!=null)progress.confirm(part.size());
         }
-        for(List<List<String>> part:missing)appendConfirmed(part);
+        for(List<List<String>> part:missing){
+            appendConfirmed(part);
+            if(progress!=null)progress.confirm(part.size());
+        }
         return missing.isEmpty()?Outcome.ALREADY_PRESENT:Outcome.WRITTEN;
     }
     /** Explicitly authorized rendered-list sync: preserve full private scan, append only
@@ -72,12 +86,18 @@ public final class SheetsWriter {
     }
     /** Append only new or changed fields in the same bulk account scope. */
     synchronized Outcome publishBulk(ProvisionalUnitSnapshot snapshot)throws IOException {
+        return publishBulk(snapshot,new R79BulkUpload.Progress(message -> {}));
+    }
+    synchronized Outcome publishBulk(ProvisionalUnitSnapshot snapshot,R79BulkUpload.Progress progress)throws IOException {
         if (!R73BulkData.SOURCE.equals(snapshot.rows().get(0).get(10))) throw new IOException("bulk source");
-        if (!R74BulkDelta.eligible(snapshot)) return publishProvisional(snapshot);
+        // No cross-snapshot reconciliation for an unverified account scope.
+        if (!R74BulkDelta.eligible(snapshot)) return publishProvisional(snapshot,progress);
+        progress.reconcile();
         R74BulkDelta delta = new R74BulkDelta(snapshot);
         transport.visitOwnedRows(delta::observe);
         ProvisionalUnitSnapshot changed = delta.finish();
-        return changed == null ? Outcome.ALREADY_PRESENT : publishProvisional(changed);
+        if(changed==null){progress.unchanged();return Outcome.ALREADY_PRESENT;}
+        return publishProvisional(changed,progress);
     }
 
     public synchronized Outcome publishProvisionalCategory(ProvisionalCategorySnapshot snapshot)throws IOException {return publishExact(Objects.requireNonNull(snapshot).rows());}

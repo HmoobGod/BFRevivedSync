@@ -680,7 +680,7 @@ public final class MainActivity extends Activity {
                 else if(i==12){openAbilityReference();}
                 else if(i==13){syncSavedAll();}
                 else if(i==8){
-                    new AlertDialog.Builder(this).setTitle("Last upload result").setMessage(lastUploadDetails.isEmpty()?"No upload result in this session.":lastUploadDetails).setPositiveButton("Close",null).show();
+                    new AlertDialog.Builder(this).setTitle("Last upload result").setMessage(lastUploadDetails.isEmpty()?getPreferences(MODE_PRIVATE).getString("bulk_last_progress","No upload result in this session."):lastUploadDetails).setPositiveButton("Close",null).show();
                 }
                 else new AlertDialog.Builder(this).setTitle("Delete local category drafts?").setMessage("This clears only private provisional category observations, not game data or tracker history.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(x,y)->deleteCategoryDrafts()).show();
             }).setNegativeButton("Close",null).show();
@@ -2147,6 +2147,10 @@ public final class MainActivity extends Activity {
         new Thread(()->{
             String message,compact=null;
             boolean verified=false,problem=true;
+            final boolean bulkOperation=provisional!=null&&R73BulkData.SOURCE.equals(provisional.rows().get(0).get(10));
+            final R79BulkUpload.Progress bulkProgress=new R79BulkUpload.Progress(update -> runOnUiThread(()->{
+                if(!destroyed){status.setText(update);getPreferences(MODE_PRIVATE).edit().putString("bulk_last_progress",update).apply();}
+            }));
             try{
                 GoogleSheetsTransport transport=new GoogleSheetsTransport(target,()->token);
                 if(!SheetsSnapshot.HEADER.equals(transport.readHeader()))message="Sync tab header mismatch. Nothing sent.";
@@ -2160,7 +2164,7 @@ public final class MainActivity extends Activity {
                 else if(provisional!=null){
                     boolean bulk=R73BulkData.SOURCE.equals(provisional.rows().get(0).get(10));
                     SheetsWriter writer=new SheetsWriter(transport);
-                    SheetsWriter.Outcome outcome=bulk?writer.publishBulk(provisional):
+                    SheetsWriter.Outcome outcome=bulk?writer.publishBulk(provisional,bulkProgress):
                         new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),writer).publishProvisionalUnits(provisional);
                     String resultLabel=outcome==SheetsWriter.Outcome.WRITTEN?"written":bulk?"no changed fields":"already present";
                     problem=false;compact=(bulk?"Bulk profile: ":"Units: ")+resultLabel+". See Saved categories > Last upload result.";
@@ -2180,8 +2184,8 @@ public final class MainActivity extends Activity {
                     compact="Saved history: "+report.confirmedSnapshots()+" confirmed snapshots; "+report.failures()+" category failures.";
                     message=detail.toString();
                 }
-            }catch(SheetsRateLimit limited){message=limited.status();}
-            catch(java.io.IOException|RuntimeException e){message="Tracker operation failed or could not be confirmed. Saved history retained. Verify OAuth, per-file grant and Sheets API.";}
+            }catch(SheetsRateLimit limited){message=limited.status()+(bulkOperation?" "+bulkProgress.summary()+" Tap Sync All again after the pause to reconcile existing rows.":"");}
+            catch(java.io.IOException|RuntimeException e){message=bulkOperation?R79BulkUpload.failure(e)+" "+bulkProgress.summary()+" Committed rows retained. Tap Sync All to reconcile before any new append.":"Tracker operation failed or could not be confirmed. Saved history retained. Verify OAuth, per-file grant and Sheets API.";}
             finally{STORE_WORK.set(false);}
             final String shown=message,brief=compact==null?message:compact;
             final boolean connected=verified,failed=problem;
@@ -2189,6 +2193,7 @@ public final class MainActivity extends Activity {
                 if(destroyed)return;
                 if(connected)getPreferences(MODE_PRIVATE).edit().putString("approved_tracker",target).apply();
                 if(uploadAccount!=null||provisional!=null||categories!=null)lastUploadDetails=shown;
+                if(bulkOperation)getPreferences(MODE_PRIVATE).edit().putString("bulk_last_progress",shown).apply();
                 finishCheck(brief);
                 if(failed&&foreground&&(uploadAccount!=null||provisional!=null||categories!=null))new AlertDialog.Builder(this).setTitle("Sync needs attention").setMessage(shown).setPositiveButton("Close",null).show();
             });

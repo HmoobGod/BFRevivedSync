@@ -13,6 +13,7 @@ import org.json.*;
 public final class GoogleSheetsTransport implements SheetsWriter.Transport {
     private static final SheetsRateLimit.Window QUOTA = new SheetsRateLimit.Window(
         android.os.SystemClock::elapsedRealtime, System::currentTimeMillis);
+    private static final R79BulkUpload.Pacer PACER = new R79BulkUpload.Pacer(android.os.SystemClock::elapsedRealtime,Thread::sleep);
     static void checkQuota() throws SheetsRateLimit { QUOTA.check(); }
     public interface AuthorizedToken { String accessToken() throws IOException; }
     private final String base, spreadsheet;
@@ -88,11 +89,13 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport {
     }
     private JSONObject request(String method,String url,byte[] body)throws IOException,JSONException {
         checkQuota();
+        PACER.await();
+        checkQuota();
         if(body!=null&&body.length>EvidenceStore.LIMIT)throw new IOException("Sheets payload too large");
         String token=auth.accessToken();if(token==null||token.isEmpty()||token.indexOf('\r')>=0||token.indexOf('\n')>=0)throw new IOException("Google authorization required");
         HttpsURLConnection c=(HttpsURLConnection)new URL(url).openConnection();
         try{
-            c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(30000);c.setRequestMethod(method);
+            c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(120000);c.setRequestMethod(method);
             c.setRequestProperty("Authorization","Bearer "+token);c.setRequestProperty("Accept","application/json");
             if(body!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json; charset=utf-8");c.setFixedLengthStreamingMode(body.length);try(OutputStream out=c.getOutputStream()){out.write(body);}}
             int code=c.getResponseCode();
