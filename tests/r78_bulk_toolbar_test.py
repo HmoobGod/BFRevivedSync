@@ -35,7 +35,8 @@ class BulkToolbarTest(unittest.TestCase):
         batch = between("private void syncCategories()", "private void showBatchSaved(")
         self.assertIn("Upload batch sends saved page scans.", batch)
         self.assertIn("pendingProvisional=null;pendingCategories=drafts", batch)
-        self.assertIn('add(captureBar, SCAN_PAGE_LABEL, this::syncRenderedPage);', ACTIVITY)
+        self.assertIn('this::captureUnits,this::syncRenderedPage,this::captureCategory', ACTIVITY)
+        self.assertIn('dispatchAction(names[i],actions[i])', ACTIVITY)
         scan = between("private void syncRenderedPage()", "private void syncAllLegacy()")
         for route in ("offerDomSync()", "offerItemSync()", "offerAccountSync()", "offerOpenedEvidence()"):
             self.assertIn(route, scan)
