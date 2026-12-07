@@ -1,7 +1,7 @@
 name: Android emulator
 on:
   push:
-    branches: [main, r95-android-instrumentation, r96-android-sync]
+    branches: [main, r95-android-instrumentation, r96-android-sync, r97-android-staged]
     paths: ['app/**', 'tests/android/**', 'tests/com/**', 'offline/ai/**', '.github/workflows/android-emulator.yml']
   pull_request:
     branches: [main, r95-account-envelope]

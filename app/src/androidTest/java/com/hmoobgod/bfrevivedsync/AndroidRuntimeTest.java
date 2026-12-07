@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.Uri;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.os.Debug;
 import android.util.Log;
@@ -44,6 +45,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -221,16 +223,46 @@ public final class AndroidRuntimeTest {
         assertAiCell(metadata, "historical_copy_count", "1");
         JSONArray details = document.getJSONArray("Unit details");
         assertTrue("Historical copy remains in the details table", hasHistoricalField(details, historicalCopy));
-        File directory = context.getExternalFilesDir("android-test");
-        assertNotNull(directory);
-        try (FileOutputStream output = new FileOutputStream(new File(directory, "ai-export-fixture.json"))) {
-            bytes.writeTo(output);
-        }
         Debug.MemoryInfo memory = new Debug.MemoryInfo();
         Debug.getMemoryInfo(memory);
         Log.i("BF-Sync-Benchmark", "private-ai-projection-255-copies wall_ms="
             + (SystemClock.elapsedRealtime() - start) + " app_pss_kib=" + memory.getTotalPss()
             + " json_bytes=" + bytes.size());
+        verifySystemSave(bytes.toByteArray());
+    }
+
+    private void verifySystemSave(byte[] expected) throws Exception {
+        click("Collection");
+        click("Export AI inventory");
+        visible("BF Revived inventory.json");
+        device.pressBack();
+        visible("AI inventory export canceled.");
+
+        click("Collection");
+        click("Export AI inventory");
+        visible("BF Revived inventory.json");
+        UiObject2 roots = device.wait(Until.findObject(By.desc("Show roots")), 2_000);
+        if (roots != null) {
+            roots.click();
+            click("Downloads");
+        }
+        screenshot("ai-inventory-system-picker");
+        click("Save");
+        visible("AI inventory JSON saved.");
+        screenshot("ai-inventory-save-confirmed");
+
+        ByteArrayOutputStream saved = new ByteArrayOutputStream();
+        try (ParcelFileDescriptor.AutoCloseInputStream input = new ParcelFileDescriptor.AutoCloseInputStream(
+                instrumentation.getUiAutomation().executeShellCommand("cat '/sdcard/Download/BF Revived inventory.json'"))) {
+            byte[] buffer = new byte[8192];
+            for (int count; (count = input.read(buffer)) != -1;) saved.write(buffer, 0, count);
+        }
+        assertArrayEquals("Files saved by Android contain all eight tables byte for byte", expected, saved.toByteArray());
+        File directory = instrumentation.getTargetContext().getExternalFilesDir("android-test");
+        assertNotNull(directory);
+        try (FileOutputStream output = new FileOutputStream(new File(directory, "ai-export-fixture.json"))) {
+            saved.writeTo(output);
+        }
     }
 
     private static void assertAiCell(JSONArray rows, String key, String value) throws Exception {
