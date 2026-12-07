@@ -134,9 +134,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         }
         R80BulkIndex index=new R80BulkIndex(scope);
         indexMode="full history scan";
-        PagedSheetRead.visitGrouped(gridRows(),R80BulkIndex.PAGE,(start,end)->R85HistoryRead.read(start,end,
-            (a,b)->readValues("A"+a+":L"+b,"UNFORMATTED_VALUE","history/header",R85HistoryRead.VALUE_TIMEOUT),
-            (a,b)->readRawRange("A"+a+":L"+b,false,true)),this::readHistoryPages,index::observe);
+        PagedSheetRead.visit(gridRows(),R85HistoryRead.RAW_PAGE,(a,b)->readRawRange("A"+a+":L"+b,false,true),index::observe);
         long after=revision();
         if(before>0&&after>0&&before!=after)throw new IOException("Tracker changed during history scan");
         index.version(before>0&&before==after?after:-1);
@@ -293,7 +291,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         new R81RawReadback.Range(cells,header,history);
         String fields="spreadsheetId,sheets(properties(title),data(startRow,startColumn,rowData(values(userEnteredValue))))";
         try{
-            JSONObject result=request("GET",spreadsheet+"?ranges="+encode("'"+SheetsSnapshot.TAB+"'!"+cells)+"&fields="+encode(fields),null,history?"raw history fallback":header?"raw header":"raw readback",history?R85HistoryRead.RAW_TIMEOUT:R81RawReadback.RAW_TIMEOUT_MS);
+            JSONObject result=request("GET",spreadsheet+"?ranges="+encode("'"+SheetsSnapshot.TAB+"'!"+cells)+"&fields="+encode(fields),null,history?"raw history primary":header?"raw header":"raw readback",history?R85HistoryRead.RAW_TIMEOUT:R81RawReadback.RAW_TIMEOUT_MS);
             return R81GridJson.parse(result,trackerId,cells,header,history);
         }catch(JSONException e){throw new IOException("Invalid raw grid response",e);}
     }

@@ -16,14 +16,14 @@ final class R88Projection {
         ByteArrayOutputStream buf=new ByteArrayOutputStream();DataOutputStream out=new DataOutputStream(buf);
         out.writeInt(data.size());
         for(List<String> row:data){if(row.size()!=WIDTH)throw new IOException("projection shape");for(String cell:row)out.writeUTF(cell);}
-        out.flush();StringBuilder hex=new StringBuilder();for(byte b:EvidenceStore.hash(buf.toByteArray()))hex.append(String.format(Locale.ROOT,"%02x",b&255));return hex.toString();
+        out.flush();return R90Fast.hex(EvidenceStore.hash(buf.toByteArray()));
     }
     static List<List<String>> make(R86Membership member,Map<String,Map<String,String>> units)throws IOException{
         if(member==null||units.size()+2>MAX_ROWS||!units.keySet().containsAll(member.copies))throw new IOException("projection membership");
         List<List<String>> data=new ArrayList<>();TreeSet<String> ids=new TreeSet<>(units.keySet());
         for(boolean current:new boolean[]{true,false})for(String id:ids){
             if(member.copies.contains(id)!=current)continue;
-            if(!id.matches("[1-9][0-9]{0,31}"))throw new IOException("projection copy");
+            if(!R90Fast.id(id))throw new IOException("projection copy");
             List<String> row=new ArrayList<>();row.add(id);
             Map<String,String> fields=units.get(id);
             for(String key:KEYS){
@@ -50,7 +50,7 @@ final class R88Projection {
         Set<String> all=new HashSet<>();List<String> owned=new ArrayList<>();
         for(int i=0;i<data.size();i++){
             List<String> row=data.get(i);String id=row.get(0);
-            if(!id.matches("[1-9][0-9]{0,31}")||!all.add(id)||!R73BulkData.validField("UNITS","unit_id",row.get(1)))throw new IOException("projection copy");
+            if(!R90Fast.id(id)||!all.add(id)||!R73BulkData.validField("UNITS","unit_id",row.get(1)))throw new IOException("projection copy");
             for(int j=1;j<=KEYS.size();j++)if(!row.get(j).isEmpty()&&!R73BulkData.validField("UNITS",KEYS.get(j-1),row.get(j)))throw new IOException("projection field");
             if(i<current){if(!CURRENT.equals(row.get(8)))throw new IOException("projection membership");owned.add(id);}
             else if(!HISTORICAL.equals(row.get(8)))throw new IOException("projection membership");

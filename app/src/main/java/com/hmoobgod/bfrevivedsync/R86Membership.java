@@ -15,15 +15,13 @@ final class R86Membership {
     R86Membership(String scope,long at,Collection<String> values)throws IOException{
         if(scope==null||!R74BulkDelta.validScope(scope)||at<=0||values.isEmpty()||values.size()>MAX)throw new IOException("Invalid membership manifest");
         TreeSet<String> set=new TreeSet<>();
-        for(String value:values)if(value==null||!value.matches("[1-9][0-9]{0,31}")||!set.add(value))throw new IOException("Invalid membership manifest");
+        for(String value:values)if(value==null||!R90Fast.id(value)||!set.add(value))throw new IOException("Invalid membership manifest");
         this.scope=scope;this.at=at;copies=Collections.unmodifiableSortedSet(set);
         hash=sha("bf-membership-v1\n"+scope+"\n"+String.join(",",copies));
         id="membership-"+sha(scope+"\n"+at+"\n"+hash);
     }
     private static String sha(String value){
-        StringBuilder out=new StringBuilder();
-        for(byte b:EvidenceStore.hash(value.getBytes(StandardCharsets.UTF_8)))out.append(String.format(Locale.ROOT,"%02x",b&255));
-        return out.toString();
+        return R90Fast.hex(EvidenceStore.hash(value.getBytes(StandardCharsets.UTF_8)));
     }
     static R86Membership from(ProvisionalUnitSnapshot snapshot)throws IOException{
         if(!R74BulkDelta.eligible(snapshot))throw new IOException("Invalid membership manifest");
@@ -33,7 +31,7 @@ final class R86Membership {
         List<String> values=new ArrayList<>();
         for(List<String> row:snapshot.rows()){
             if("UNITS".equals(row.get(2))&&"PROVISIONAL_FIELD".equals(row.get(11))&&"unit_id".equals(row.get(7))){
-                if(!header.subList(0,2).equals(row.subList(0,2))||!row.get(5).matches("bulk-[1-9][0-9]{0,31}"))throw new IOException("Invalid membership manifest");
+                if(!header.subList(0,2).equals(row.subList(0,2))||!R90Fast.bulkId(row.get(5)))throw new IOException("Invalid membership manifest");
                 values.add(row.get(5).substring(5));
             }
         }

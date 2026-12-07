@@ -107,11 +107,13 @@ final class R80BulkIndex {
     List<List<String>> projection()throws IOException{
         Map<String,Map<String,String>> units=new TreeMap<>();
         for(Map.Entry<String,Prior> entry:fields.entrySet()){
-            String[] k=entry.getKey().split(":",3);Prior p=entry.getValue();
-            if(k.length!=3||!"UNITS".equals(k[0])||!k[1].matches("bulk-[1-9][0-9]{0,31}")||!R88Projection.KEYS.contains(k[2]))continue;
-            String id=k[1].substring(5);
+            String k=entry.getKey();Prior p=entry.getValue();
+            if(!k.startsWith("UNITS:bulk-"))continue;
+            int sep=k.indexOf(':',11);if(sep<0)continue;
+            String field=k.substring(sep+1);if(!R88Projection.KEYS.contains(field))continue;
+            String id=k.substring(11,sep);if(!R90Fast.id(id))continue;
             Map<String,String> unit=units.computeIfAbsent(id,v->new TreeMap<>());
-            if(!p.invalid&&!p.conflict&&p.value!=null)unit.put(k[2],p.value);
+            if(!p.invalid&&!p.conflict&&p.value!=null)unit.put(field,p.value);
         }
         return R88Projection.make(membership.latest,units);
     }

@@ -33,11 +33,11 @@ final class R73BulkData {
             if (fields == null || fields.isEmpty() || fields.size() > 50) throw new IOException("bulk fields");
             boolean valid;
             switch (category) {
-                case "UNITS": valid = id.matches(POSITIVE_ID) && fields.containsKey("unit_id"); break;
+                case "UNITS": valid = R90Fast.id(id) && fields.containsKey("unit_id"); break;
                 case "ITEMS":
                 case "SPHERES":
                     String type = fields.get("type");
-                    valid = id.matches(POSITIVE_ID) && category.equals(isSphere(type) ? "SPHERES" : "ITEMS") &&
+                    valid = R90Fast.id(id) && category.equals(isSphere(type) ? "SPHERES" : "ITEMS") &&
                         (fields.containsKey("owned") || fields.containsKey("stock") || fields.containsKey("worn"));
                     break;
                 case "SQUADS":
@@ -66,9 +66,9 @@ final class R73BulkData {
         if (value == null || value.length() > 4500) return false;
         switch (category) {
             case "UNITS":
-                if (key.equals("unit_id") || key.equals("elgif_id") || key.equals("evolution_id")) return value.matches(POSITIVE_ID);
-                if ("omni_boost".equals(key)) return value.matches("[0-3]");
-                if (UNIT_NUM.contains(key)) return value.matches(WHOLE);
+                if (key.equals("unit_id") || key.equals("elgif_id") || key.equals("evolution_id")) return R90Fast.id(value);
+                if ("omni_boost".equals(key)) return value.length()==1&&value.charAt(0)>='0'&&value.charAt(0)<='3';
+                if (UNIT_NUM.contains(key)) return R90Fast.whole(value);
                 if (key.equals("locked") || key.equals("maxed")) return bool(value);
                 if (key.equals("sphere_by_slot")) return list(value, 8, POSITIVE_ID + "|empty");
                 if (key.equals("spheres")) return list(value, 8, POSITIVE_ID);
@@ -76,15 +76,15 @@ final class R73BulkData {
                 return ("name".equals(key) || "type".equals(key) || "element".equals(key)) && PublicItemCatalog.label(value);
             case "ITEMS":
             case "SPHERES":
-                if (ITEM_NUM.contains(key)) return value.matches(WHOLE);
+                if (ITEM_NUM.contains(key)) return R90Fast.whole(value);
                 return ("name".equals(key) || "sphere_type".equals(key)) && PublicItemCatalog.label(value);
             case "SQUADS":
-                if ("deck_type".equals(key) || "number".equals(key) || "cost".equals(key) || "cap".equals(key)) return value.matches(WHOLE);
-                if (key.matches("slot_(?:[1-9]|10)_copy_id")) return value.matches(POSITIVE_ID);
+                if ("deck_type".equals(key) || "number".equals(key) || "cost".equals(key) || "cap".equals(key)) return R90Fast.whole(value);
+                if (key.matches("slot_(?:[1-9]|10)_copy_id")) return R90Fast.id(value);
                 if (key.matches("slot_(?:[1-9]|10)_leader")) return bool(value);
                 return ("label".equals(key) || "kind".equals(key)) && PublicItemCatalog.label(value);
             case "ACCOUNT":
-                if (ACCOUNT_NUM.contains(key)) return value.matches(WHOLE);
+                if (ACCOUNT_NUM.contains(key)) return R90Fast.whole(value);
                 return ACCOUNT_LIST.contains(key) && list(value, 64, POSITIVE_ID + ":(?:" + WHOLE + ")");
             default: return false;
         }
