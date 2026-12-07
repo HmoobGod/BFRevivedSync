@@ -117,15 +117,19 @@ public final class AndroidRuntimeTest {
         launchFixture(200, 2, true);
         assertEquals("true", evaluate("document.cookie = '" + SESSION
             + "=synthetic; Max-Age=3600; Path=/; Secure; SameSite=Lax';"
-            + "localStorage.setItem('bf_fixture', 'synthetic');"
             + "document.cookie.includes('" + SESSION + "=synthetic')"));
         instrumentation.runOnMainSync(() -> CookieManager.getInstance().flush());
     }
 
     @Test public void retainsAndClearsSessionAfterProcessRestart() throws Exception {
         launchFixture(200, 2, true);
-        assertEquals("true", evaluate("document.cookie.includes('" + SESSION + "=synthetic')"
-            + " && localStorage.getItem('bf_fixture') === 'synthetic'"));
+        // CookieManager.flush() gives the restart test a persistence boundary.
+        // Web Storage has no equivalent flush, so seed it before checking Clear session.
+        assertEquals("Persistent cookie after app-process restart", "true",
+            evaluate("document.cookie.includes('" + SESSION + "=synthetic')"));
+        assertEquals("Web Storage available before Clear session", "true",
+            evaluate("localStorage.setItem('bf_fixture', 'synthetic');"
+                + "localStorage.getItem('bf_fixture') === 'synthetic'"));
         click("Settings");
         click("Clear session");
         visible("Clear app session?");
@@ -137,8 +141,10 @@ public final class AndroidRuntimeTest {
         visible("Local session cleared");
         click("My Summoner");
         visible("Revived page loaded");
-        assertEquals("true", evaluate("!document.cookie.includes('" + SESSION + "=')"
-            + " && localStorage.getItem('bf_fixture') === null"));
+        assertEquals("Clear session removed the cookie", "true",
+            evaluate("!document.cookie.includes('" + SESSION + "=')"));
+        assertEquals("Clear session removed Web Storage", "true",
+            evaluate("localStorage.getItem('bf_fixture') === null"));
         screenshot("synthetic-session-cleared");
     }
 
