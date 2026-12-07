@@ -257,8 +257,10 @@ public final class AndroidRuntimeTest {
         screenshot("ai-inventory-save-confirmed");
 
         ByteArrayOutputStream saved = new ByteArrayOutputStream();
+        // UiAutomation passes a tokenized command to Runtime.exec, so let find resolve the filename spaces.
+        String readDownloads = "find /sdcard/Download -maxdepth 1 -type f -name BF?Revived?inventory.json -exec cat {} +";
         try (ParcelFileDescriptor.AutoCloseInputStream input = new ParcelFileDescriptor.AutoCloseInputStream(
-                instrumentation.getUiAutomation().executeShellCommand("cat '/sdcard/Download/BF Revived inventory.json'"))) {
+                instrumentation.getUiAutomation().executeShellCommand(readDownloads))) {
             byte[] buffer = new byte[8192];
             for (int count; (count = input.read(buffer)) != -1;) saved.write(buffer, 0, count);
         }
