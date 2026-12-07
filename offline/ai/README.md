@@ -11,3 +11,7 @@ bash offline/ai/test.sh
 ```
 
 Before production: verify R95 on device, establish actual latest-field coverage, add bounded RAW publication/readback with ownership and revision guards in the existing tracker, independently verify the resulting tables. Do not overwrite manual tabs or add a duplicate workbook. This prototype has no publication adapter or user-facing export yet.
+
+## Wide build and export extension
+
+`AiBuildView.build` retains the six prior tables and adds `Unit builds` (68 columns) and `Sphere availability`. The long-form `Unit details` remains the field provenance join; wide slot fields are last recorded, not current proof. `AiExport.write` streams deterministic UTF-8 JSON, all cells strings, sorted table names, bounded to 32 MiB and 2 million cells; callers must discard partial streams on failure. `AiExport.save` publishes a completed local file by hard link without overwriting an existing file; filesystems without hard-link support fail closed. Exports are private account data when built from real records. Do not import JSON cells as numeric/formula values. No CSV conversion is provided. `PUBLICATION.md` describes a future staged RAW adapter and its safeguards, not an implemented writer.
