@@ -118,7 +118,13 @@ public final class AndroidRuntimeTest {
         assertEquals("true", evaluate("document.cookie = '" + SESSION
             + "=synthetic; Max-Age=3600; Path=/; Secure; SameSite=Lax';"
             + "document.cookie.includes('" + SESSION + "=synthetic')"));
-        instrumentation.runOnMainSync(() -> CookieManager.getInstance().flush());
+        instrumentation.runOnMainSync(() -> {
+            CookieManager cookies = CookieManager.getInstance();
+            String stored = cookies.getCookie(HOME);
+            assertTrue("Synthetic cookie reached the native WebView store",
+                stored != null && stored.contains(SESSION + "=synthetic"));
+            cookies.flush();
+        });
     }
 
     @Test public void retainsAndClearsSessionAfterProcessRestart() throws Exception {
@@ -174,9 +180,12 @@ public final class AndroidRuntimeTest {
 
     private MainActivity launchActivity() {
         assertEquals(PACKAGE, instrumentation.getTargetContext().getPackageName());
-        return (MainActivity) instrumentation.startActivitySync(new Intent()
+        MainActivity activity = (MainActivity) instrumentation.startActivitySync(new Intent()
             .setClassName(PACKAGE, MainActivity.class.getName())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        assertTrue("Diagnostic activity is in the foreground",
+            device.wait(Until.hasObject(By.pkg(PACKAGE).depth(0)), UI_TIMEOUT));
+        return activity;
     }
 
     private static WebView findWebView(View view) {

@@ -13,6 +13,8 @@ collect_evidence() {
 trap collect_evidence EXIT
 bash tests/android/isolate-emulator.sh | tee "$evidence/emulator.txt"
 adb logcat -c
+adb shell svc power stayon true
+adb shell locksettings set-disabled true
 adb install app/build/outputs/apk/debug/app-debug.apk
 adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 
@@ -30,13 +32,17 @@ test_methods=(
 failed=0
 for method in "${test_methods[@]}"; do
     adb shell am force-stop "$package"
+    adb shell input keyevent KEYCODE_WAKEUP
+    adb shell wm dismiss-keyguard
     # Each method runs in a fresh app process. The last two share only persisted app data.
-    if adb shell am instrument -w -e class "$test_class#$method" \
+    if timeout 90s adb shell am instrument -w -e class "$test_class#$method" \
         "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$evidence/$method.txt" &&
         grep -Eq '^OK \(1 test\)[[:space:]]*$' "$evidence/$method.txt"; then
         echo "PASS $method"
     else
         echo "FAIL $method"
+        adb exec-out screencap -p > "$evidence/$method-failure.png" || true
+        adb shell dumpsys window | sed -n '/mCurrentFocus=/p; /mFocusedApp=/p; /mShowingLockscreen=/p'             > "$evidence/$method-window.txt" || true
         failed=1
     fi
 done
