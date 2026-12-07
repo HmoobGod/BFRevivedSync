@@ -74,7 +74,8 @@ final class R88Projection {
         if(capacity!=-1&&(capacity<3||capacity>MAX_ROWS))throw new IOException("projection capacity");
         if(capacity>0){
             List<List<String>> prior=validate(readAll(io,capacity),scope);
-            if(Long.parseLong(prior.get(0).get(2))>Long.parseLong(rows.get(0).get(2)))throw new IOException("projection newer");
+            long oldAt=Long.parseLong(prior.get(0).get(2)),newAt=Long.parseLong(rows.get(0).get(2));
+            if(oldAt>newAt||oldAt==newAt&&!prior.get(0).get(4).equals(rows.get(0).get(4)))throw new IOException("projection newer or conflicting membership");
             if(prior.equals(rows)){
                 if(io.revision()!=before)throw new IOException("projection concurrent edit");
                 return "Spreadsheet roster: unchanged; exact readback verified.";
