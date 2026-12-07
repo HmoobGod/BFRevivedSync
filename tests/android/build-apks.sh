@@ -4,7 +4,7 @@ set -euo pipefail
 mkdir -p android-evidence
 for attempt in 1 2 3; do
     log="android-evidence/gradle-build-$attempt.txt"
-    if gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee "$log"; then
+    if gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease 2>&1 | tee "$log"; then
         exit 0
     else
         status=$?

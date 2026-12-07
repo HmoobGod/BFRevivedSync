@@ -84,19 +84,37 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     private final AuthorizedToken auth;
     private final ConnectionFactory connections;
     private final R79BulkUpload.Pacer pacer;
+    private final boolean foregroundAi;
     public GoogleSheetsTransport(String approvedTrackerId, AuthorizedToken auth){
-        this(approvedTrackerId,auth,LIVE_CONNECTION,PACER);
+        this(approvedTrackerId,auth,LIVE_CONNECTION,PACER,false);
     }
     GoogleSheetsTransport(String approvedTrackerId,AuthorizedToken auth,ConnectionFactory connections,R79BulkUpload.Pacer pacer){
+        this(approvedTrackerId, auth, connections, pacer, false);
+    }
+
+    GoogleSheetsTransport(String approvedTrackerId, AuthorizedToken auth, ConnectionFactory connections,
+            R79BulkUpload.Pacer pacer, boolean foregroundAi) {
         if(approvedTrackerId==null||!approvedTrackerId.matches("[A-Za-z0-9_-]{15,200}"))throw new IllegalArgumentException("Invalid approved tracker ID");
         this.auth=Objects.requireNonNull(auth);
         this.connections=Objects.requireNonNull(connections);
         this.pacer=Objects.requireNonNull(pacer);
+        this.foregroundAi=foregroundAi;
         trackerId=approvedTrackerId;
         spreadsheet="https://sheets.googleapis.com/v4/spreadsheets/"+approvedTrackerId;
         driveFile="https://www.googleapis.com/drive/v3/files/"+approvedTrackerId+"?fields=id%2Cversion%2Ctrashed";
         base=rangeUrl("A:L");
     }
+    static GoogleSheetsTransport approvedForeground(String tracker, String token, Collection<String> scopes,
+            String picked, boolean picker) throws IOException {
+        if (!R88Projection.APPROVED.equals(tracker) || token == null || token.isEmpty()
+            || !TrackerGrant.allowed(tracker, scopes, picked, picker)) {
+            throw new IOException("AI publication requires the designated tracker grant");
+        }
+        return new GoogleSheetsTransport(tracker, () -> token, LIVE_CONNECTION, PACER, true);
+    }
+
+    boolean foregroundAiEnabled() { return foregroundAi; }
+
     private String rangeUrl(String cells){
         try{return spreadsheet+"/values/"+URLEncoder.encode("'"+SheetsSnapshot.TAB+"'!"+cells,"UTF-8").replace("+","%20");}
         catch(UnsupportedEncodingException e){throw new AssertionError(e);}
@@ -106,11 +124,21 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         if (connections == LIVE_CONNECTION || !targets(STAGED_TEST_WORKBOOK)) {
             throw new IOException("AI staging is available only with the simulated Sheets connection");
         }
-        AiStageSheetsBackend backend = new AiStageSheetsBackend(trackerId, plan, new AiStageSheetsBackend.Sheets() {
+        return AiStagedPublisher.publish(plan, stageBackend(plan.source, false), journal);
+    }
+
+    AiStageSheetsBackend foregroundStageBackend(String source) throws IOException {
+        if (!foregroundAi) throw new IOException("Foreground AI publication is not authorized");
+        return stageBackend(source, true);
+    }
+
+    private AiStageSheetsBackend stageBackend(String source, boolean foreground) {
+        return new AiStageSheetsBackend(trackerId, source, new AiStageSheetsBackend.Sheets() {
             @Override public long revision() throws IOException { return GoogleSheetsTransport.this.revision(); }
 
             @Override public JSONObject metadata() throws IOException {
-                return stageRequest("GET", "?fields=" + encode(AiStageSheetsBackend.METADATA_FIELDS), null,
+                return stageRequest("GET", "?fields=" + encode(foreground ? AiStageSheetsBackend.FOREGROUND_FIELDS
+                    : AiStageSheetsBackend.METADATA_FIELDS), null,
                     "AI stage metadata");
             }
 
@@ -122,8 +150,31 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             @Override public void write(byte[] payload) throws IOException {
                 stageRequest("POST", "/values:batchUpdateByDataFilter", payload, "AI stage RAW write");
             }
-        });
-        return AiStagedPublisher.publish(plan, backend, journal);
+        }, foreground);
+    }
+
+    void createAiStageGrids(List<AiStagePlan.Grid> additions) throws IOException {
+        if (!foregroundAi || additions.isEmpty() || additions.size() > AiStagePlan.NAMES.size()) {
+            throw new IOException("AI grid creation is not authorized");
+        }
+        try {
+            JSONArray requests = new JSONArray();
+            for (AiStagePlan.Grid grid : additions) {
+                if (!grid.owner.matches("stage:[A-Za-z0-9_-]{1,64}")) throw new IOException("Invalid new AI grid");
+                JSONObject properties = new JSONObject().put("sheetId", grid.id)
+                    .put("title", AiStageSheetsBackend.stageTitle(grid.id, grid.owner)).put("hidden", true)
+                    .put("gridProperties", new JSONObject().put("rowCount", grid.rows).put("columnCount", grid.cols));
+                requests.put(new JSONObject().put("addSheet", new JSONObject().put("properties", properties)));
+                JSONObject metadata = new JSONObject().put("metadataKey", AiStageSheetsBackend.OWNER_KEY)
+                    .put("metadataValue", grid.owner).put("visibility", "DOCUMENT")
+                    .put("location", new JSONObject().put("sheetId", grid.id));
+                requests.put(new JSONObject().put("createDeveloperMetadata", new JSONObject().put("developerMetadata", metadata)));
+            }
+            byte[] payload = new JSONObject().put("requests", requests).toString().getBytes(StandardCharsets.UTF_8);
+            stageRequest("POST", ":batchUpdate", payload, "AI stage grid creation");
+        } catch (JSONException e) {
+            throw new IOException("Invalid AI grid creation request", e);
+        }
     }
 
     private JSONObject stageRequest(String method, String suffix, byte[] body, String stage) throws IOException {

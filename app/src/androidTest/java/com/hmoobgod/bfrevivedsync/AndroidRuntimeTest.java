@@ -233,6 +233,98 @@ public final class AndroidRuntimeTest {
         verifySystemSave(bytes.toByteArray());
     }
 
+    @Test public void syncAllPublishesAndRecoversEightForegroundAiTables() throws Exception {
+        final int large = 1201;
+        SpreadsheetFixture sheets = new SpreadsheetFixture(true);
+        launchFixture(200, large, true, profile(large, 140));
+        Field authorization = MainActivity.class.getDeclaredField("sheetsAuthorization");
+        authorization.setAccessible(true);
+        instrumentation.runOnMainSync(() -> {
+            try { authorization.set(activity, (Runnable) () -> activity.syncAuthorizedSheets(sheets.transport())); }
+            catch (IllegalAccessException e) { throw new AssertionError(e); }
+        });
+
+        sync("foreground-ai-1201-copies", sheets, "All eight AI tables verified.");
+        assertForegroundTables(sheets, large, 0);
+        assertTrue("Initial export must use multiple RAW requests", sheets.aiValueWrites() > 8);
+        screenshot("foreground-ai-eight-verified");
+
+        int writes = sheets.writes();
+        String pointer = sheets.foregroundPointer();
+        sync("foreground-ai-unchanged", sheets, "AI tables unchanged and verified.");
+        assertEquals(writes, sheets.writes());
+        assertEquals(pointer, sheets.foregroundPointer());
+
+        launchFixture(200, large, true, profile(large, 140, 9002));
+        int values = sheets.aiValueWrites();
+        sync("foreground-ai-equipment-change", sheets, "All eight AI tables verified.");
+        Map<String,List<List<String>>> changed = sheets.verifiedAiTables();
+        assertTrue(changed.get("Equipment").stream().anyMatch(r -> r.get(0).equals("1") && r.get(2).equals("9002")));
+        assertTrue("Equipment edit is incremental", sheets.aiValueWrites() - values < values);
+
+        launchFixture(200, large + 1, true, profile(large + 1, 140, 9002));
+        pointer = sheets.foregroundPointer();
+        sheets.foregroundFault("lost allocation");
+        sync("foreground-ai-lost-allocation", sheets, "Sync needs attention");
+        assertEquals(pointer, sheets.foregroundPointer());
+        click("Close");
+        int appends = sheets.appends();
+        sync("foreground-ai-acquisition-recovery", sheets, "AI tables unchanged and verified.");
+        assertEquals(appends, sheets.appends());
+        assertForegroundTables(sheets, large + 1, 0);
+
+        launchFixture(200, large, true, profile(large, 140, 9002));
+        pointer = sheets.foregroundPointer();
+        values = sheets.aiValueWrites();
+        sheets.foregroundFault("lost write");
+        sync("foreground-ai-lost-write", sheets, "Sync needs attention");
+        assertEquals(pointer, sheets.foregroundPointer());
+        assertEquals(values + 1, sheets.aiValueWrites());
+        assertTrue(AiStageFileJournal.foregroundJournal(instrumentation.getTargetContext()).load().pending);
+        click("Close");
+        sync("foreground-ai-removal-recovery", sheets, "AI tables unchanged and verified.");
+        assertForegroundTables(sheets, large, 1);
+
+        launchFixture(200, large, true, profile(large, 140));
+        pointer = sheets.foregroundPointer();
+        values = sheets.aiValueWrites();
+        sheets.foregroundFault("quota");
+        sync("foreground-ai-quota", sheets, "Sync needs attention");
+        assertEquals(pointer, sheets.foregroundPointer());
+        assertEquals(values, sheets.aiValueWrites());
+        click("Close");
+        SystemClock.sleep(1100);
+        sync("foreground-ai-quota-recovery", sheets, "AI tables unchanged and verified.");
+
+        pointer = sheets.foregroundPointer();
+        writes = sheets.writes();
+        sheets.foregroundFault("stale revision");
+        sync("foreground-ai-stale-revision", sheets, "Sync needs attention");
+        assertEquals(writes, sheets.writes());
+        assertEquals(pointer, sheets.foregroundPointer());
+        click("Close");
+        sync("foreground-ai-stale-revision-retry", sheets, "AI tables unchanged and verified.");
+
+        writes = sheets.writes();
+        int reads = sheets.reads();
+        launchFixture(401, large, true);
+        click("Sync All");
+        visible("My Summoner sign-in is required");
+        assertEquals(writes, sheets.writes());
+        assertEquals(reads, sheets.reads());
+    }
+
+    private static void assertForegroundTables(SpreadsheetFixture sheets, int copies, int historical) throws Exception {
+        Map<String,List<List<String>>> tables = sheets.verifiedAiTables();
+        assertEquals(AiStagePlan.NAMES.size(), tables.size());
+        assertEquals(copies + 1, tables.get("Current roster").size());
+        assertEquals(copies + 1, tables.get("Unit builds").size());
+        assertEquals(68, tables.get("Unit builds").get(0).size());
+        assertTrue(tables.get("Metadata").contains(java.util.Arrays.asList("historical_copy_count", Integer.toString(historical))));
+        if (historical > 0) assertTrue(tables.get("Unit details").stream().anyMatch(r ->
+            r.get(0).equals(Integer.toString(copies + 1)) && r.get(3).startsWith("HISTORICAL_")));
+    }
+
     private void verifySystemSave(byte[] expected) throws Exception {
         click("Collection");
         click("Export AI inventory");
@@ -337,6 +429,10 @@ public final class AndroidRuntimeTest {
     }
 
     private static String profile(int copies, int level) {
+        return profile(copies, level, 9001);
+    }
+
+    private static String profile(int copies, int level, int sphere) {
         StringBuilder units = new StringBuilder();
         for (int id = 1; id <= copies; id++) {
             if (id > 1) units.append(',');
@@ -344,7 +440,7 @@ public final class AndroidRuntimeTest {
                 .append(",\"unit_id\":100,\"name\":\"Synthetic unit\",\"level\":")
                 .append(id == 1 ? level : 140);
             if (id == 1) units.append(",\"omni_level\":3,\"imps\":{\"hp\":100},"
-                + "\"sp\":{\"spent\":60,\"options\":[{\"skills\":[712,713]}]},\"sphere_by_slot\":[9001,null]");
+                + "\"sp\":{\"spent\":60,\"options\":[{\"skills\":[712,713]}]},\"sphere_by_slot\":[").append(sphere).append(",null]");
             units.append('}');
         }
         return "{\"ok\":true,\"data\":{\"units\":[" + units + "],"

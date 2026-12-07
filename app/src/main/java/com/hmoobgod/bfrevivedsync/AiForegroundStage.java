@@ -1,0 +1,277 @@
+package com.hmoobgod.bfrevivedsync;
+
+import android.content.Context;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import static com.hmoobgod.bfrevivedsync.AiStageJson.require;
+
+/** Publishes a proven ledger snapshot. The caller holds the foreground storage lock. */
+final class AiForegroundStage {
+    private static final int INTENT_LIMIT = 1_000_000;
+    private final GoogleSheetsTransport transport;
+    private final ProvisionalCheckpointFile intentFile, sourceFile, receiptFile, indexFile;
+    private final AiStageFileJournal journal;
+    private final String tracker, scope;
+
+    AiForegroundStage(Context context, GoogleSheetsTransport transport, String tracker, String scope) {
+        this.transport = transport;
+        this.tracker = tracker;
+        this.scope = scope;
+        intentFile = ProvisionalCheckpointFile.aiStageIntent(context, INTENT_LIMIT);
+        sourceFile = ProvisionalCheckpointFile.aiStageSource(context);
+        receiptFile = ProvisionalCheckpointFile.aiStageReceipt(context);
+        indexFile = ProvisionalCheckpointFile.bulkIndex(context);
+        journal = AiStageFileJournal.foregroundJournal(context);
+    }
+
+    boolean resume() throws IOException {
+        byte[] bytes = intentFile.read();
+        if (bytes == null) return false;
+        Intent intent = Intent.decode(bytes);
+        require(tracker.equals(intent.tracker) && scope.equals(intent.scope), "AI publication belongs to another account");
+        byte[] snapshot = sourceFile.read();
+        require(snapshot != null, "Pending AI snapshot is unavailable");
+        Map<String, List<List<String>>> tables = tables(snapshot, intent.revision);
+        require(source(tables).equals(intent.source), "Pending AI snapshot differs");
+        publish(intent, tables);
+        return true;
+    }
+
+    String publishLatest() throws IOException {
+        byte[] snapshot = indexFile.read();
+        require(snapshot != null, "Verified ledger snapshot is unavailable");
+        R80BulkIndex index = R80BulkIndex.decodeLocalCheckpoint(snapshot, tracker, scope);
+        long revision = index.version();
+        Map<String, List<List<String>>> tables = AiInventorySnapshot.verifiedTables(index);
+        String source = source(tables);
+        AiStageSheetsBackend backend = transport.foregroundStageBackend(source);
+        AiStagedPublisher.Inspection observed = backend.inspect();
+        require(observed.revision == revision, "Ledger revision changed before AI publication");
+        int pointer = pointerId(observed.grids);
+        String oldPointer = backend.pointer(pointer);
+        require(backend.inspect().revision == revision, "AI pointer changed during planning");
+        Map<String, AiStagePlan.ActiveTable> prior = AiStagePlan.active(oldPointer, observed.grids);
+
+        // The previous export keeps the exact source revision it actually proved.
+        // Only those two metadata rows may differ when the inventory itself is unchanged.
+        if (!prior.isEmpty()) {
+            long previousRevision = sourceRevision(oldPointer);
+            Map<String, List<List<String>>> comparable = previousRevision == revision
+                ? tables : metadataAt(tables, previousRevision);
+            if (changed(comparable, prior).isEmpty()) {
+                if (!matchesReceipt(oldPointer, revision)) {
+                    AiStagePlan same = AiStagePlan.foreground(comparable, observed.grids, Collections.emptyMap(),
+                        pointer, oldPointer, "check-" + revision, source, previousRevision, revision);
+                    AiStagedPublisher.verifyUnchanged(same, backend);
+                    saveReceipt(oldPointer, revision);
+                }
+                return "AI tables unchanged and verified.";
+            }
+        }
+
+        Map<String, Integer> targets = new HashMap<>();
+        List<AiStagePlan.Grid> additions = new ArrayList<>();
+        List<AiStagePlan.Grid> layout = new ArrayList<>(observed.grids);
+        Set<Integer> occupied = new HashSet<>();
+        for (AiStagePlan.Grid grid : layout) occupied.add(grid.id);
+        String generation = "fg-" + revision + "-" + source.substring(0, 12);
+        int sheet = 20_000;
+        for (String name : changed(tables, prior)) {
+            while (occupied.contains(sheet)) sheet++;
+            List<List<String>> rows = tables.get(name);
+            AiStagePlan.Grid grid = new AiStagePlan.Grid(sheet++, rows.size(), rows.get(0).size(), "stage:" + generation);
+            targets.put(name, grid.id);
+            additions.add(grid);
+            layout.add(grid);
+        }
+        Intent intent = new Intent(tracker, scope, source, revision, generation, pointer, oldPointer,
+            AiStagePlan.sortedGrids(layout), targets);
+        // Validate the full allocation and publication before sending any new sheet request.
+        AiStagePlan plan = intent.plan(tables);
+        journal.clear();
+        sourceFile.write(snapshot);
+        intentFile.write(intent.encode());
+        apply(intent, plan, backend, observed, additions);
+        return "All eight AI tables verified.";
+    }
+
+    private void publish(Intent intent, Map<String, List<List<String>>> tables) throws IOException {
+        AiStagePlan plan = intent.plan(tables);
+        AiStageSheetsBackend backend = transport.foregroundStageBackend(intent.source);
+        AiStagedPublisher.Inspection observed = backend.inspect();
+        List<AiStagePlan.Grid> additions = new ArrayList<>();
+        for (AiStagePlan.Grid grid : intent.layout) if (intent.targets.containsValue(grid.id)) additions.add(grid);
+        apply(intent, plan, backend, observed, additions);
+    }
+
+    private void apply(Intent intent, AiStagePlan plan, AiStageSheetsBackend backend,
+            AiStagedPublisher.Inspection observed, List<AiStagePlan.Grid> additions) throws IOException {
+        if (observed.revision == intent.revision) {
+            List<AiStagePlan.Grid> before = new ArrayList<>(intent.layout);
+            before.removeAll(additions);
+            require(journal.load() == null && before.equals(observed.grids)
+                && intent.oldPointer.equals(backend.pointer(intent.pointer))
+                && backend.inspect().revision == intent.revision, "AI allocation base changed");
+            // Creation is additive. A lost response leaves the intent in place.
+            // The next attempt accepts only the exact allocated IDs, roles and revision.
+            transport.createAiStageGrids(additions);
+        }
+        AiStagedPublisher.Receipt receipt = AiStagedPublisher.publish(plan, backend, journal);
+        saveReceipt(plan.pointer.rows.get(0).get(0), receipt.revision);
+        intentFile.delete();
+        // A stale source/journal pair is harmless once the committed intent is removed.
+    }
+
+    private Map<String, List<List<String>>> tables(byte[] snapshot, long revision) throws IOException {
+        R80BulkIndex index = R80BulkIndex.decodeLocalCheckpoint(snapshot, tracker, scope);
+        require(index.version() == revision, "AI source revision differs");
+        return AiInventorySnapshot.verifiedTables(index);
+    }
+
+    private static String source(Map<String, List<List<String>>> tables) throws IOException {
+        OutputStream discard = new OutputStream() {
+            @Override public void write(int value) {}
+            @Override public void write(byte[] value, int offset, int length) {}
+        };
+        return AiExport.write(tables, discard, AiExport.MAX_BYTES);
+    }
+
+    private static List<String> changed(Map<String, List<List<String>>> tables, Map<String, AiStagePlan.ActiveTable> prior) {
+        List<String> names = new ArrayList<>();
+        for (String name : AiStagePlan.NAMES) {
+            AiStagePlan.ActiveTable previous = prior.get(name);
+            List<List<String>> rows = tables.get(name);
+            if (previous == null || previous.grid.rows != rows.size() || previous.grid.cols != rows.get(0).size()
+                || !previous.sha256.equals(AiStagePlan.tableDigest(rows))) names.add(name);
+        }
+        return names;
+    }
+
+    private static int pointerId(List<AiStagePlan.Grid> grids) throws IOException {
+        int id = -1;
+        for (AiStagePlan.Grid grid : grids) {
+            if (!"pointer".equals(grid.owner)) continue;
+            require(id < 0 && grid.rows == 1 && grid.cols == 1, "Invalid AI publication pointer");
+            id = grid.id;
+        }
+        require(id >= 0, "Managed AI pointer is missing");
+        return id;
+    }
+
+    private static long sourceRevision(String pointer) throws IOException {
+        try {
+            long value = new JSONObject(pointer).getLong("source_revision");
+            require(value > 0, "AI pointer source revision is missing");
+            return value;
+        } catch (JSONException e) {
+            throw new IOException("AI pointer is malformed", e);
+        }
+    }
+
+    private static Map<String, List<List<String>>> metadataAt(Map<String, List<List<String>>> tables, long revision) {
+        Map<String, List<List<String>>> copy = new HashMap<>(tables);
+        List<List<String>> rows = new ArrayList<>();
+        for (List<String> row : tables.get("Metadata")) {
+            String key = row.get(0);
+            if ("ledger_revision".equals(key) || "final_revision".equals(key)) AiTables.row(rows, key, Long.toString(revision));
+            else rows.add(row);
+        }
+        copy.put("Metadata", rows);
+        return copy;
+    }
+
+    private boolean matchesReceipt(String pointer, long revision) throws IOException {
+        byte[] saved = receiptFile.read();
+        return saved != null && new String(saved, StandardCharsets.US_ASCII).equals(receipt(pointer, revision));
+    }
+
+    private void saveReceipt(String pointer, long revision) throws IOException {
+        receiptFile.write(receipt(pointer, revision).getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private String receipt(String pointer, long revision) {
+        return AiStageJson.digest(AiStageJson.encode(java.util.Arrays.asList(tracker, scope, revision, pointer)));
+    }
+
+    private static final class Intent {
+        final String tracker, scope, source, generation, oldPointer;
+        final long revision;
+        final int pointer;
+        final List<AiStagePlan.Grid> layout;
+        final Map<String, Integer> targets;
+
+        Intent(String tracker, String scope, String source, long revision, String generation, int pointer,
+                String oldPointer, List<AiStagePlan.Grid> layout, Map<String, Integer> targets) {
+            this.tracker = tracker;
+            this.scope = scope;
+            this.source = source;
+            this.revision = revision;
+            this.generation = generation;
+            this.pointer = pointer;
+            this.oldPointer = oldPointer;
+            this.layout = layout;
+            this.targets = targets;
+        }
+
+        AiStagePlan plan(Map<String, List<List<String>>> tables) throws IOException {
+            return AiStagePlan.foreground(tables, layout, targets, pointer, oldPointer, generation,
+                source, revision, revision + 1);
+        }
+
+        byte[] encode() throws IOException {
+            try {
+                JSONArray grids = new JSONArray();
+                for (AiStagePlan.Grid grid : layout) {
+                    grids.put(new JSONArray().put(grid.id).put(grid.rows).put(grid.cols).put(grid.owner));
+                }
+                JSONObject value = new JSONObject().put("tracker", tracker).put("scope", scope).put("source", source)
+                    .put("revision", revision).put("generation", generation).put("pointer", pointer)
+                    .put("old_pointer", oldPointer).put("layout", grids).put("targets", new JSONObject(targets));
+                String body = value.toString();
+                return (AiStageJson.digest(body.getBytes(StandardCharsets.UTF_8)) + "\n" + body).getBytes(StandardCharsets.UTF_8);
+            } catch (JSONException e) {
+                throw new IOException("Unable to save AI publication intent", e);
+            }
+        }
+
+        static Intent decode(byte[] bytes) throws IOException {
+            try {
+                String text = new String(bytes, StandardCharsets.UTF_8);
+                require(text.length() > 65 && text.charAt(64) == '\n', "AI publication intent is malformed");
+                String body = text.substring(65);
+                require(text.substring(0, 64).equals(AiStageJson.digest(body.getBytes(StandardCharsets.UTF_8))),
+                    "AI publication intent checksum differs");
+                JSONObject value = new JSONObject(body);
+                JSONArray grids = value.getJSONArray("layout");
+                List<AiStagePlan.Grid> layout = new ArrayList<>();
+                for (int i = 0; i < grids.length(); i++) {
+                    JSONArray row = grids.getJSONArray(i);
+                    layout.add(new AiStagePlan.Grid(row.getInt(0), row.getInt(1), row.getInt(2), row.getString(3)));
+                }
+                JSONObject target = value.getJSONObject("targets");
+                Map<String, Integer> targets = new HashMap<>();
+                for (java.util.Iterator<String> keys = target.keys(); keys.hasNext();) {
+                    String name = keys.next();
+                    targets.put(name, target.getInt(name));
+                }
+                return new Intent(value.getString("tracker"), value.getString("scope"), value.getString("source"),
+                    value.getLong("revision"), value.getString("generation"), value.getInt("pointer"),
+                    value.getString("old_pointer"), AiStagePlan.sortedGrids(layout), targets);
+            } catch (JSONException e) {
+                throw new IOException("Invalid AI publication intent", e);
+            }
+        }
+    }
+}

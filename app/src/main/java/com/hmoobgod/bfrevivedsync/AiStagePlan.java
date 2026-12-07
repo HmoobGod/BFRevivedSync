@@ -100,23 +100,31 @@ final class AiStagePlan {
     static AiStagePlan create(Map<String, List<List<String>>> tables, List<Grid> grids,
             Map<String, Integer> targets, int pointerId, String oldPointer,
             String generation, String source, long revision) throws IOException {
-        return create(tables, grids, targets, pointerId, oldPointer, generation, source, revision, false);
+        return create(tables, grids, targets, pointerId, oldPointer, generation, source, revision, revision, false, false);
     }
 
     static AiStagePlan incremental(Map<String, List<List<String>>> tables, List<Grid> grids,
             Map<String, Integer> targets, int pointerId, String oldPointer,
             String generation, String source, long revision) throws IOException {
-        return create(tables, grids, targets, pointerId, oldPointer, generation, source, revision, true);
+        return create(tables, grids, targets, pointerId, oldPointer, generation, source, revision, revision, true, false);
+    }
+
+    static AiStagePlan foreground(Map<String, List<List<String>>> tables, List<Grid> grids,
+            Map<String, Integer> targets, int pointerId, String oldPointer, String generation,
+            String source, long sourceRevision, long destinationRevision) throws IOException {
+        return create(tables, grids, targets, pointerId, oldPointer, generation, source,
+            sourceRevision, destinationRevision, true, true);
     }
 
     private static AiStagePlan create(Map<String, List<List<String>>> tables, List<Grid> grids,
             Map<String, Integer> targets, int pointerId, String oldPointer, String generation,
-            String source, long revision, boolean incremental) throws IOException {
+            String source, long sourceRevision, long revision, boolean incremental, boolean foreground) throws IOException {
         Set<String> names = new HashSet<>(NAMES);
         require(tables.keySet().equals(names) && (incremental ? names.containsAll(targets.keySet())
             : targets.keySet().equals(names)), "eight table contract");
         require(generation != null && generation.matches("[A-Za-z0-9_-]{1,64}"), "generation ID");
-        require(validHash(source) && revision > 0 && revision < Long.MAX_VALUE - 9_999, "source proof");
+        require(validHash(source) && sourceRevision > 0 && revision >= sourceRevision
+            && revision < Long.MAX_VALUE - 9_999, "source proof");
         require(literal(oldPointer), "old pointer shape");
 
         List<Grid> allocation = sortedGrids(grids);
@@ -175,13 +183,13 @@ final class AiStagePlan {
             if (incremental) entry.put("owner", destination.owner);
             manifest.add(entry);
         }
-        Map<String, String> proof = proof(clean, revision);
+        Map<String, String> proof = proof(clean, sourceRevision);
         Map<String, Object> pointerValue = new TreeMap<>();
         pointerValue.put("schema", incremental ? INCREMENTAL_SCHEMA : SCHEMA);
         pointerValue.put("generation", generation);
         pointerValue.put("source_sha256", source);
-        pointerValue.put("source_revision", revision);
-        pointerValue.put("proof_scope", "OFFLINE_SYNTHETIC_ONLY");
+        pointerValue.put("source_revision", sourceRevision);
+        pointerValue.put("proof_scope", foreground ? "FOREGROUND_CONFIRMED_LEDGER" : "OFFLINE_SYNTHETIC_ONLY");
         pointerValue.put("membership_sha256", proof.get("membership_sha256"));
         pointerValue.put("roster_sha256", proof.get("roster_sha256"));
         pointerValue.put("tables", manifest);
@@ -204,11 +212,31 @@ final class AiStagePlan {
         return sorted;
     }
 
-    private static final class ActiveTable {
+    static final class ActiveTable {
         final Grid grid;
         final String sha256;
 
         ActiveTable(Grid grid, String sha256) { this.grid = grid; this.sha256 = sha256; }
+    }
+
+    static Map<String, ActiveTable> active(String value, List<Grid> grids) throws IOException {
+        require(literal(value), "old pointer shape");
+        Map<Integer, Grid> byId = new HashMap<>();
+        for (Grid grid : sortedGrids(grids)) byId.put(grid.id, grid);
+        return verifyActive(value, "", byId, Collections.emptySet(), true);
+    }
+
+    static String tableDigest(List<List<String>> rows) {
+        MessageDigest hash = sha256();
+        hash.update((byte) '[');
+        boolean first = true;
+        for (List<String> row : rows) {
+            if (!first) hash.update((byte) ',');
+            hash.update(encode(row));
+            first = false;
+        }
+        hash.update((byte) ']');
+        return R90Fast.hex(hash.digest());
     }
 
     private static Map<String, ActiveTable> verifyActive(String value, String generation, Map<Integer, Grid> byId,

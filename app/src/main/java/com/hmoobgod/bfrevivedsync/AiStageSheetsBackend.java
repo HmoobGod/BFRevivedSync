@@ -14,10 +14,15 @@ import static com.hmoobgod.bfrevivedsync.AiStageJson.require;
 /** Exact grid and literal-readback adapter for the staged publisher. */
 final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
     static final String OWNER_KEY = "bf_revived_ai_grid_owner";
+    static final String WORKBOOK_KEY = "bf_revived_ai_workbook";
+    static final String WORKBOOK_VERSION = "foreground-v1";
+    static final String POINTER_TITLE = "BF AI Pointer";
+    static String stageTitle(int id, String owner) { return "BF AI " + id + " " + owner.substring(6); }
     static final String METADATA_FIELDS = "spreadsheetId,sheets(properties(sheetId,title,sheetType,"
         + "gridProperties(rowCount,columnCount)),developerMetadata(metadataKey,metadataValue,location(sheetId)))";
     static final String READ_FIELDS = "spreadsheetId,sheets(properties(sheetId),data(startRow,startColumn,"
         + "rowData(values(userEnteredValue,note,dataValidation))))";
+    static final String FOREGROUND_FIELDS = METADATA_FIELDS + ",developerMetadata(metadataKey,metadataValue,location(spreadsheet))";
     private static final JSONArray EMPTY = new JSONArray();
 
     interface Sheets {
@@ -28,16 +33,22 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
     }
 
     private final String tracker;
-    private final AiStagePlan plan;
+    private final String source;
+    private final boolean foreground;
     private final Sheets sheets;
     private long metadataRevision = -1;
     private List<AiStagePlan.Grid> grids;
     private Map<Integer, String> names;
 
     AiStageSheetsBackend(String tracker, AiStagePlan plan, Sheets sheets) {
+        this(tracker, plan.source, sheets, false);
+    }
+
+    AiStageSheetsBackend(String tracker, String source, Sheets sheets, boolean foreground) {
         this.tracker = tracker;
-        this.plan = plan;
+        this.source = source;
         this.sheets = sheets;
+        this.foreground = foreground;
     }
 
     @Override public AiStagedPublisher.Inspection inspect() throws IOException {
@@ -51,12 +62,14 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
             }
             metadataRevision = revision;
         }
-        return new AiStagedPublisher.Inspection(revision, plan.source, grids);
+        return new AiStagedPublisher.Inspection(revision, source, grids);
     }
 
     private void loadMetadata() throws IOException {
         try {
-            JSONArray tabs = sheets(sheets.metadata());
+            JSONObject document = sheets.metadata();
+            JSONArray tabs = sheets(document);
+            if (foreground) require(workbookApproved(document), "Workbook is not configured for AI publication");
             List<AiStagePlan.Grid> observed = new ArrayList<>();
             Map<Integer, String> titles = new HashMap<>();
             for (int i = 0; i < tabs.length(); i++) {
@@ -69,14 +82,34 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
                     && !titles.containsValue(title) && titles.put(id, (String) title) == null,
                     "Invalid AI workbook tab identity");
                 JSONObject shape = props.getJSONObject("gridProperties");
-                observed.add(new AiStagePlan.Grid(id, integer(shape, "rowCount"), integer(shape, "columnCount"),
-                    owner(tab, id)));
+                String role = owner(tab, id);
+                if (foreground && (SheetsSnapshot.TAB.equals(title) || R88Projection.TAB.equals(title))) {
+                    require("manual".equals(role), "Ledger and roster cannot be AI publication grids");
+                }
+                if (foreground && !"manual".equals(role)) {
+                    require(("pointer".equals(role) ? POINTER_TITLE : stageTitle(id, role)).equals(title),
+                        "AI role is not attached to a managed title");
+                }
+                observed.add(new AiStagePlan.Grid(id, integer(shape, "rowCount"), integer(shape, "columnCount"), role));
             }
             grids = AiStagePlan.sortedGrids(observed);
             names = titles;
         } catch (JSONException e) {
             throw new IOException("Invalid AI Sheets metadata", e);
         }
+    }
+
+    private static boolean workbookApproved(JSONObject book) throws JSONException {
+        JSONArray entries = optionalArray(book, "developerMetadata");
+        boolean found = false;
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject entry = entries.getJSONObject(i);
+            if (!WORKBOOK_KEY.equals(entry.opt("metadataKey"))) continue;
+            if (found || !WORKBOOK_VERSION.equals(entry.opt("metadataValue"))
+                || !Boolean.TRUE.equals(entry.getJSONObject("location").opt("spreadsheet"))) return false;
+            found = true;
+        }
+        return found;
     }
 
     private static String owner(JSONObject tab, int id) throws IOException, JSONException {
@@ -96,28 +129,34 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
     }
 
     @Override public List<List<String>> read(AiStagePlan.Chunk chunk) throws IOException {
+        return readCells(chunk.sheet, chunk.start, chunk.rows.size(), chunk.width());
+    }
+
+    String pointer(int sheet) throws IOException { return readCells(sheet, 0, 1, 1).get(0).get(0); }
+
+    private List<List<String>> readCells(int id, int start, int count, int width) throws IOException {
         try {
-            String sheet = names == null ? null : names.get(chunk.sheet);
+            String sheet = names == null ? null : names.get(id);
             require(sheet != null, "AI range has no inspected tab");
-            String range = "'" + sheet.replace("'", "''") + "'!A" + (chunk.start + 1) + ":"
-                + column(chunk.width()) + (chunk.start + chunk.rows.size());
+            String range = "'" + sheet.replace("'", "''") + "'!A" + (start + 1) + ":"
+                + column(width) + (start + count);
             JSONArray tabs = sheets(sheets.read(range));
             require(tabs.length() == 1, "Unexpected AI readback tabs");
             JSONObject tab = tabs.getJSONObject(0);
-            require(integer(tab.getJSONObject("properties"), "sheetId") == chunk.sheet, "Wrong AI readback tab");
+            require(integer(tab.getJSONObject("properties"), "sheetId") == id, "Wrong AI readback tab");
             JSONArray blocks = tab.getJSONArray("data");
             require(blocks.length() == 1, "Unexpected AI readback ranges");
             JSONObject block = blocks.getJSONObject(0);
-            require(offset(block, "startRow") == chunk.start && offset(block, "startColumn") == 0,
+            require(offset(block, "startRow") == start && offset(block, "startColumn") == 0,
                 "Wrong AI readback offsets");
             JSONArray data = optionalArray(block, "rowData");
-            require(data.length() <= chunk.rows.size(), "Extra AI readback rows");
-            List<List<String>> rows = new ArrayList<>(chunk.rows.size());
-            for (int i = 0; i < chunk.rows.size(); i++) {
+            require(data.length() <= count, "Extra AI readback rows");
+            List<List<String>> rows = new ArrayList<>(count);
+            for (int i = 0; i < count; i++) {
                 JSONArray values = i < data.length() ? optionalArray(data.getJSONObject(i), "values") : EMPTY;
-                require(values.length() <= chunk.width(), "Extra AI readback cells");
-                List<String> row = new ArrayList<>(chunk.width());
-                for (int j = 0; j < chunk.width(); j++) {
+                require(values.length() <= width, "Extra AI readback cells");
+                List<String> row = new ArrayList<>(width);
+                for (int j = 0; j < width; j++) {
                     row.add(j < values.length() ? literalCell(values.getJSONObject(j)) : "");
                 }
                 rows.add(row);

@@ -45,11 +45,18 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private Fault nextAppend = Fault.NONE;
     private String corruptRange;
     private final Stage stage;
+    private final Foreground foreground;
 
-    SpreadsheetFixture() { stage = null; }
+    SpreadsheetFixture() { this(false); }
+
+    SpreadsheetFixture(boolean ai) {
+        stage = null;
+        foreground = ai ? new Foreground() : null;
+    }
 
     SpreadsheetFixture(AiStagePlan plan) {
         stage = new Stage(plan);
+        foreground = null;
         revision = plan.revision;
     }
 
@@ -57,6 +64,12 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     synchronized int stageCommits() { return stage.commits; }
     synchronized int stageMetadataReads() { return stage.metadataReads; }
     synchronized String stagePointer() { return stage.pointer; }
+
+    synchronized void foregroundFault(String value) { foreground.fault = value; }
+    synchronized int aiValueWrites() { return foreground.valueWrites; }
+    synchronized int aiPointerWrites() { return foreground.pointerWrites; }
+    synchronized String foregroundPointer() { return foreground.pointer(); }
+    synchronized Map<String,List<List<String>>> verifiedAiTables() throws JSONException { return foreground.verifiedTables(); }
 
     synchronized void fault(Fault fault) { nextAppend = fault; }
     synchronized int reads() { return reads; }
@@ -71,7 +84,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         long[] ticks = {0L};
         return new GoogleSheetsTransport(stage == null ? TRACKER : GoogleSheetsTransport.STAGED_TEST_WORKBOOK,
             () -> "synthetic-token", this,
-            new R79BulkUpload.Pacer(() -> ticks[0], delay -> ticks[0] += delay));
+            new R79BulkUpload.Pacer(() -> ticks[0], delay -> ticks[0] += delay), foreground != null);
     }
 
     @Override public HttpsURLConnection open(URL url) {
@@ -116,6 +129,12 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                 require("sheets.googleapis.com".equals(uri.getHost()), "Unexpected fixture GET host");
                 if (path.equals(SHEETS)) {
                     List<String> ranges = uri.getQueryParameters("ranges");
+                    if (foreground != null && AiStageSheetsBackend.FOREGROUND_FIELDS.equals(uri.getQueryParameter("fields"))) {
+                        return ok(foreground.metadata());
+                    }
+                    if (foreground != null && ranges.size() == 1 && foreground.range(ranges.get(0)).matches()) {
+                        return ok(foreground.raw(ranges.get(0)));
+                    }
                     return ok(ranges.isEmpty() ? metadata() : raw(ranges));
                 }
                 if (path.startsWith(SHEETS + "/values/")) {
@@ -131,13 +150,22 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                     require("RAW".equals(uri.getQueryParameter("valueInputOption")), "Ledger must stay RAW");
                     return append(data.getJSONArray("values"));
                 }
-                if (path.equals(SHEETS + ":batchUpdate")) return updateGrid(data);
+                if (path.equals(SHEETS + ":batchUpdate")) {
+                    JSONArray edits = data.getJSONArray("requests");
+                    if (foreground != null && edits.length() > 1 && edits.getJSONObject(1).has("createDeveloperMetadata")) {
+                        return foreground.create(edits);
+                    }
+                    return updateGrid(data);
+                }
                 if (path.equals(SHEETS + "/values:batchUpdateByDataFilter")) {
                     require("RAW".equals(data.getString("valueInputOption")), "Roster must stay RAW");
                     JSONArray entries = data.getJSONArray("data");
                     require(entries.length() == 1, "Unexpected managed grid count");
                     JSONObject entry = entries.getJSONObject(0);
                     JSONObject target = entry.getJSONObject("dataFilter").getJSONObject("gridRange");
+                    if (foreground != null && foreground.grids.containsKey(target.getInt("sheetId"))) {
+                        return foreground.write(target, entry.getJSONArray("values"));
+                    }
                     require(target.getInt("sheetId") == R88Projection.ID && target.getInt("startRowIndex") == 0
                         && target.getInt("endRowIndex") == roster.size(), "Wrong managed grid");
                     roster = rows(entry.getJSONArray("values"), R88Projection.WIDTH, false);
@@ -236,6 +264,146 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private static JSONObject properties(String title, int id, int width, int height) throws JSONException {
         return new JSONObject().put("title", title).put("sheetId", id).put("sheetType", "GRID")
             .put("gridProperties", new JSONObject().put("rowCount", height).put("columnCount", width));
+    }
+
+    private final class Foreground {
+        private final int pointerId = 901;
+        private final Pattern range = Pattern.compile("'(BF AI [^']+)'!A([1-9][0-9]*):([A-Z]+)([1-9][0-9]*)");
+        private final Map<Integer, AiStagePlan.Grid> grids = new HashMap<>();
+        private final Map<Integer, List<List<String>>> values = new HashMap<>();
+        int valueWrites, pointerWrites;
+        String fault = "";
+
+        Foreground() { add(new AiStagePlan.Grid(pointerId, 1, 1, "pointer")); }
+
+        private void add(AiStagePlan.Grid grid) {
+            grids.put(grid.id, grid);
+            values.put(grid.id, new ArrayList<>(Collections.nCopies(grid.rows, Collections.emptyList())));
+        }
+
+        String pointer() {
+            List<String> row = values.get(pointerId).get(0);
+            return row.isEmpty() ? "" : row.get(0);
+        }
+
+        private String title(AiStagePlan.Grid grid) {
+            return grid.id == pointerId ? AiStageSheetsBackend.POINTER_TITLE
+                : AiStageSheetsBackend.stageTitle(grid.id, grid.owner);
+        }
+
+        Matcher range(String value) { return range.matcher(value); }
+
+        JSONObject metadata() throws JSONException {
+            JSONObject book = SpreadsheetFixture.this.metadata();
+            JSONArray tabs = book.getJSONArray("sheets");
+            tabs.put(new JSONObject().put("properties", properties("Manual notes", 19, 2, 2)));
+            for (AiStagePlan.Grid grid : grids.values()) {
+                JSONObject location = new JSONObject().put("sheetId", grid.id);
+                JSONObject marker = new JSONObject().put("metadataKey", AiStageSheetsBackend.OWNER_KEY)
+                    .put("metadataValue", grid.owner).put("location", location);
+                tabs.put(new JSONObject().put("properties", properties(title(grid), grid.id, grid.cols, grid.rows))
+                    .put("developerMetadata", new JSONArray().put(marker)));
+            }
+            if (fault.equals("stale revision")) { revision++; fault = ""; }
+            JSONObject marker = new JSONObject().put("metadataKey", AiStageSheetsBackend.WORKBOOK_KEY)
+                .put("metadataValue", AiStageSheetsBackend.WORKBOOK_VERSION)
+                .put("location", new JSONObject().put("spreadsheet", true));
+            if (!fault.equals("no workbook approval")) book.put("developerMetadata", new JSONArray().put(marker));
+            return book;
+        }
+
+        Reply create(JSONArray requests) throws JSONException, IOException {
+            List<AiStagePlan.Grid> additions = new ArrayList<>();
+            for (int i = 0; i < requests.length(); i += 2) {
+                JSONObject tab = requests.getJSONObject(i).getJSONObject("addSheet").getJSONObject("properties");
+                JSONObject shape = tab.getJSONObject("gridProperties");
+                JSONObject marker = requests.getJSONObject(i + 1).getJSONObject("createDeveloperMetadata")
+                    .getJSONObject("developerMetadata");
+                int id = tab.getInt("sheetId");
+                require(id >= 20_000 && !grids.containsKey(id) && tab.getBoolean("hidden"), "AI grid ownership");
+                require(marker.getJSONObject("location").getInt("sheetId") == id
+                    && AiStageSheetsBackend.OWNER_KEY.equals(marker.getString("metadataKey")), "AI grid marker identity");
+                AiStagePlan.Grid grid = new AiStagePlan.Grid(id, shape.getInt("rowCount"), shape.getInt("columnCount"),
+                    marker.getString("metadataValue"));
+                require(title(grid).equals(tab.getString("title")), "AI grid title");
+                additions.add(grid);
+            }
+            for (AiStagePlan.Grid grid : additions) add(grid);
+            revision++;
+            if (fault.equals("lost allocation")) {
+                fault = "";
+                throw new SocketTimeoutException("Synthetic allocation response lost after commit");
+            }
+            return ok(new JSONObject());
+        }
+
+        Reply write(JSONObject target, JSONArray payload) throws JSONException, IOException {
+            if (fault.equals("quota")) { fault = ""; return new Reply(429, new JSONObject()); }
+            AiStagePlan.Grid grid = grids.get(target.getInt("sheetId"));
+            int start = target.getInt("startRowIndex"), end = target.getInt("endRowIndex");
+            List<List<String>> data = values.get(grid.id);
+            require(target.getInt("startColumnIndex") == 0 && target.getInt("endColumnIndex") == grid.cols
+                && start >= 0 && end <= grid.rows && end - start == payload.length(), "AI write bounds");
+            List<List<String>> input = rows(payload, grid.cols, false);
+            for (int i = 0; i < input.size(); i++) {
+                require(grid.id == pointerId || data.get(start + i).isEmpty(), "Repeated or nonblank staged write");
+                data.set(start + i, input.get(i));
+            }
+            if (grid.id == pointerId) {
+                pointerWrites++;
+                verifiedTables();
+            } else valueWrites++;
+            revision++;
+            if (fault.equals("lost write")) {
+                fault = "";
+                throw new SocketTimeoutException("Synthetic AI values response lost after commit");
+            }
+            return ok(new JSONObject());
+        }
+
+        JSONObject raw(String a1) throws JSONException {
+            Matcher selected = range(a1);
+            require(selected.matches(), "AI raw range");
+            AiStagePlan.Grid grid = null;
+            for (AiStagePlan.Grid candidate : grids.values()) {
+                if (title(candidate).equals(selected.group(1))) grid = candidate;
+            }
+            require(grid != null, "AI read requested unmanaged grid");
+            int start = Integer.parseInt(selected.group(2)) - 1, end = Integer.parseInt(selected.group(4));
+            int columns = 0;
+            for (char c : selected.group(3).toCharArray()) columns = columns * 26 + c - 'A' + 1;
+            require(columns == grid.cols && end <= grid.rows, "AI read bounds");
+            JSONArray nativeRows = new JSONArray();
+            for (List<String> data : values.get(grid.id).subList(start, end)) {
+                JSONArray cells = new JSONArray();
+                for (String value : data) {
+                    JSONObject cell = new JSONObject();
+                    if (!value.isEmpty()) cell.put("userEnteredValue", new JSONObject().put("stringValue", value));
+                    cells.put(cell);
+                }
+                nativeRows.put(new JSONObject().put("values", cells));
+            }
+            JSONObject block = new JSONObject().put("startRow", start).put("startColumn", 0).put("rowData", nativeRows);
+            JSONObject tab = new JSONObject().put("properties", new JSONObject().put("sheetId", grid.id))
+                .put("data", new JSONArray().put(block));
+            return new JSONObject().put("spreadsheetId", TRACKER).put("sheets", new JSONArray().put(tab));
+        }
+
+        Map<String,List<List<String>>> verifiedTables() throws JSONException {
+            JSONArray active = new JSONObject(pointer()).getJSONArray("tables");
+            Map<String,List<List<String>>> result = new HashMap<>();
+            for (int i = 0; i < active.length(); i++) {
+                JSONObject table = active.getJSONObject(i);
+                AiStagePlan.Grid grid = grids.get(table.getInt("sheetId"));
+                List<List<String>> literal = values.get(grid.id);
+                require(grid.rows == table.getInt("rows") && grid.cols == table.getInt("cols")
+                    && grid.owner.equals(table.getString("owner"))
+                    && AiStagePlan.tableDigest(literal).equals(table.getString("sha256")), "Published table is incomplete or differs");
+                result.put(table.getString("name"), new ArrayList<>(literal));
+            }
+            require(result.keySet().equals(new java.util.HashSet<>(AiStagePlan.NAMES)), "All eight AI tables are required");
+            return result;
+        }
     }
 
     private final class Stage {

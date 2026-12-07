@@ -84,6 +84,13 @@ final class AiStagedPublisher {
         return new AiStagedPublisher(plan, backend, journal).publish();
     }
 
+    static void verifyUnchanged(AiStagePlan plan, Backend backend) throws IOException {
+        require(plan.chunks.isEmpty(), "AI unchanged verification has new tables");
+        AiStagedPublisher publisher = new AiStagedPublisher(plan, backend, null);
+        publisher.verifyOldPointer(plan.revision);
+        publisher.verifiedData(plan.revision);
+    }
+
     private Receipt publish() throws IOException {
         int pointerIndex = plan.chunks.size();
         int total = pointerIndex + 1;

@@ -14,6 +14,9 @@ final class ProvisionalCheckpointFile {
     static ProvisionalCheckpointFile projectionReceipt(Context context){return new ProvisionalCheckpointFile(context,"projection-receipt-r91.bin",R91ProjectionReceipt.LIMIT);}
     static ProvisionalCheckpointFile bulkIndex(Context context){return new ProvisionalCheckpointFile(context,"bulk-index-r89.bin",R80BulkIndex.CHECKPOINT_LIMIT);}
     static ProvisionalCheckpointFile verifiedRoster(Context context){return new ProvisionalCheckpointFile(context,"verified-roster-v1.bin",R87RosterCache.LIMIT);}
+    static ProvisionalCheckpointFile aiStageIntent(Context context,int limit){return new ProvisionalCheckpointFile(context,"ai-stage-foreground-intent-v1.txt",limit);}
+    static ProvisionalCheckpointFile aiStageSource(Context context){return new ProvisionalCheckpointFile(context,"ai-stage-foreground-source-v1.bin",R80BulkIndex.CHECKPOINT_LIMIT);}
+    static ProvisionalCheckpointFile aiStageReceipt(Context context){return new ProvisionalCheckpointFile(context,"ai-stage-foreground-receipt-v1.txt",64);}
     private ProvisionalCheckpointFile(Context context,String name,int max){file=new AtomicFile(new File(context.getNoBackupFilesDir(),name));limit=max;}
     byte[] read()throws IOException{
         if(!file.getBaseFile().exists()&&!new File(file.getBaseFile().getPath()+".bak").exists())return null;

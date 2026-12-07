@@ -29,6 +29,14 @@ final class AiStageFileJournal implements AiStagedPublisher.Journal {
         return new AiStageFileJournal(new File(context.getNoBackupFilesDir(), "ai-stage-synthetic-v1.json"));
     }
 
+    static AiStageFileJournal foregroundJournal(Context context) {
+        return new AiStageFileJournal(new File(context.getNoBackupFilesDir(), "ai-stage-foreground-journal-v1.json"));
+    }
+
+    void clear() throws IOException {
+        if (file.exists() && !file.delete()) throw new IOException("Unable to retire AI stage journal");
+    }
+
     AiStageFileJournal(File file) { this.file = file; }
 
     @Override public AiStagedPublisher.Progress load() throws IOException {

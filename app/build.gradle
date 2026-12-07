@@ -6,8 +6,8 @@ android {
         applicationId 'com.hmoobgod.bfrevivedsync'
         minSdk 23
         targetSdk 34
-        versionCode 86
-        versionName '0.86-android-staged'
+        versionCode 87
+        versionName '0.87-foreground'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     buildTypes { debug { applicationIdSuffix '.diagnostic' } }

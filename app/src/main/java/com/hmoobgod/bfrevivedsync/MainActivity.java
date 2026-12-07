@@ -455,9 +455,17 @@ public final class MainActivity extends Activity {
             this::showLastUpload,this::showBulkCoverage,this::openManagedRoster,this::openManagedEquipment,this::categoryMenu);
     }
     private void dashboardSettings(){
-        dashboardMenu("Settings",new String[]{"Check Sheets","Disable one-click Sync All","Clear session","Advanced","Diagnostics","Recovery","Updates"},
-            this::chooseTracker,()->{getPreferences(MODE_PRIVATE).edit().remove("bulk_one_click").apply();status.setText("One-click disabled. Sync All will ask for review.");refreshDashboard();},
+        dashboardMenu("Settings",new String[]{"Check Sheets","AI spreadsheet publication","Disable one-click Sync All","Clear session","Advanced","Diagnostics","Recovery","Updates"},
+            this::chooseTracker,this::chooseAiPublication,()->{getPreferences(MODE_PRIVATE).edit().remove("bulk_one_click").apply();status.setText("One-click disabled. Sync All will ask for review.");refreshDashboard();},
             this::confirmClear,this::dashboardAdvanced,this::dashboardDiagnostics,this::dashboardRecovery,this::checkUpdates);
+    }
+    private void chooseAiPublication(){
+        boolean enabled=getPreferences(MODE_PRIVATE).getBoolean("foreground_ai_publication",false);
+        new AlertDialog.Builder(this).setTitle("AI spreadsheet publication")
+            .setMessage(enabled?"Sync All publishes AI tables to the approved, configured workbook.":
+                "Enable only for an approved workbook configured with a managed AI pointer. Sync All will publish verified inventory to its managed AI tabs.")
+            .setNegativeButton("Cancel",null).setPositiveButton(enabled?"Disable":"Enable on Sync All",(d,w)->
+                getPreferences(MODE_PRIVATE).edit().putBoolean("foreground_ai_publication",!enabled).apply()).show();
     }
     private void dashboardAdvanced(){
         dashboardMenu("Advanced",new String[]{"Browser","Capture units",SCAN_PAGE_LABEL,"Capture category","Saved categories","Guided collection"},
@@ -2391,7 +2399,11 @@ public final class MainActivity extends Activity {
         android.os.Bundle params=result.getTokenResponseParams();
         String picked=params==null?null:params.getString("picked_file_ids");
         if(token==null||token.isEmpty()||!TrackerGrant.allowed(pendingTracker,result.getGrantedScopes(),picked,pendingUploadAccount==null&&pendingProvisional==null&&pendingCategories==null)){finishCheck("The designated file and exact drive.file scope were not confirmed. Nothing sent. Retry Check Sheets and select the specified tracker.");return;}
-        syncAuthorizedSheets(new GoogleSheetsTransport(pendingTracker,()->token));
+        if(pendingProvisional!=null&&R74BulkDelta.eligible(pendingProvisional)
+            &&getPreferences(MODE_PRIVATE).getBoolean("foreground_ai_publication",false)){
+            try{syncAuthorizedSheets(GoogleSheetsTransport.approvedForeground(pendingTracker,token,result.getGrantedScopes(),picked,false));}
+            catch(java.io.IOException denied){finishCheck("AI publication needs the approved tracker grant.");}
+        }else syncAuthorizedSheets(new GoogleSheetsTransport(pendingTracker,()->token));
     }
     void syncAuthorizedSheets(GoogleSheetsTransport transport){
         if(!checkingSheets||destroyed)return;
@@ -2410,6 +2422,8 @@ public final class MainActivity extends Activity {
             String message,compact=null;
             boolean verified=false,problem=true;
             final boolean bulkOperation=provisional!=null&&R73BulkData.SOURCE.equals(provisional.rows().get(0).get(10));
+            final AiForegroundStage ai=bulkOperation&&transport.foregroundAiEnabled()
+                ?new AiForegroundStage(getApplicationContext(),transport,target,provisional.rows().get(0).get(1)):null;
             final R79BulkUpload.Progress bulkProgress=new R79BulkUpload.Progress(update -> runOnUiThread(()->{
                 if(!destroyed){status.setText(update);getPreferences(MODE_PRIVATE).edit().putString("bulk_last_progress",update).apply();}
             }));
@@ -2435,6 +2449,7 @@ public final class MainActivity extends Activity {
                 if(!SheetsSnapshot.HEADER.equals(transport.readHeader()))message="Sync tab header mismatch. Nothing sent.";
                 else {
                 transport.recoverReceipt();
+                if(ai!=null)ai.resume();
                 if(categories!=null){
                     java.util.Map<String,String> outcomes=new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),new SheetsWriter(transport)).publishCapturedGrouped(provisional,categories);
                     R53SyncFeedback feedback=R53SyncFeedback.captured(outcomes);
@@ -2459,6 +2474,11 @@ public final class MainActivity extends Activity {
                         }catch(java.io.IOException|RuntimeException unavailable){
                             revokeSavedRoster();message+="\nUpload verified; local roster save failed. Sync All can restore it.";
                         }
+                        if(ai!=null){
+                            String aiStatus=ai.publishLatest();
+                            compact+=" "+aiStatus;
+                            message+="\n"+aiStatus;
+                        }
                     }
                 }
                 else if(uploadAccount==null){verified=true;problem=false;message="Tracker sync header verified. Use Sync captured units for provisional collection uploads.";}
@@ -2476,8 +2496,8 @@ public final class MainActivity extends Activity {
                     message=detail.toString();
                 }
                 }
-            }catch(SheetsRateLimit limited){message=limited.status()+(bulkOperation?" "+bulkProgress.summary()+" Tap Sync All again after the pause to reconcile existing rows.":"");}
-            catch(java.io.IOException|RuntimeException e){message=bulkOperation?R79BulkUpload.failure(e,transport.attemptedWrite())+" "+bulkProgress.summary()+(transport.attemptedWrite()?" Committed rows retained. Tap Sync All to reconcile before any new append.":" Existing history retained. Tap Sync All to retry."):"Tracker operation failed or could not be confirmed. Saved history retained. Verify OAuth, per-file grant and Sheets API.";}
+            }catch(SheetsRateLimit limited){problem=true;compact=null;message=limited.status()+(bulkOperation?" "+bulkProgress.summary()+" Tap Sync All again after the pause to reconcile existing rows.":"");}
+            catch(java.io.IOException|RuntimeException e){problem=true;compact=null;message=bulkOperation?R79BulkUpload.failure(e,transport.attemptedWrite())+" "+bulkProgress.summary()+(transport.attemptedWrite()?" Committed rows retained. Tap Sync All to reconcile before any new append.":" Existing history retained. Tap Sync All to retry."):"Tracker operation failed or could not be confirmed. Saved history retained. Verify OAuth, per-file grant and Sheets API.";}
             finally{STORE_WORK.set(false);}
             if(bulkOperation)message+="\nCapture "+captureMs+" ms; authorization "+authorizationMs+" ms (review excluded).\n"+bulkProgress.timing()+"\n"+transport.metrics();
             final String shown=message,brief=compact==null?message:compact;

@@ -1,7 +1,7 @@
 name: Android emulator
 on:
   push:
-    branches: [main, r95-android-instrumentation, r96-android-sync, r97-android-staged, r97-simulated-staging-transport]
+    branches: [main, r95-android-instrumentation, r96-android-sync, r97-android-staged, r97-simulated-staging-transport, r98-foreground-release]
     paths: ['app/**', 'tests/android/**', 'tests/com/**', 'offline/ai/**', '*.gradle', 'gradle.properties', '.github/workflows/android-emulator.yml']
   pull_request:
     branches: [main, r95-account-envelope]
@@ -69,7 +69,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-          cache-read-only: ${{ github.event_name != 'push' || (github.ref_name != github.event.repository.default_branch && !startsWith(github.ref_name, 'r97-')) }}
+          cache-read-only: ${{ github.event_name != 'push' || (github.ref_name != github.event.repository.default_branch && !startsWith(github.ref_name, 'r97-') && github.ref_name != 'r98-foreground-release') }}
       - name: Verify the reused offline Java and Python engine
         run: |
           mkdir -p android-evidence
@@ -85,9 +85,9 @@ jobs:
           mkdir -p android-evidence
           git rev-parse HEAD > android-evidence/source-commit.txt
           git rev-parse 'HEAD^{tree}' > android-evidence/source-tree.txt
-          sha256sum app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk > android-evidence/apk-sha256.txt
+          sha256sum app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk app/build/outputs/apk/release/app-release-unsigned.apk > android-evidence/apk-sha256.txt
           git archive --format=zip HEAD > android-evidence/exact-source.zip
-          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk android-evidence/
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk app/build/outputs/apk/release/app-release-unsigned.apk android-evidence/
       - name: Enable KVM
         run: sudo chmod a+rw /dev/kvm
       - name: Run synthetic account and simulated Sheets tests
