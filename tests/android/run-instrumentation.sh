@@ -38,6 +38,7 @@ test_methods=(
     stagedPublicationMatchesPythonAndReplaysFaults
     stagedPublicationUsesSimulatedSheetsTransport
     syncAllPublishesAndRecoversEightForegroundAiTables
+    backgroundAiWorkerRunsWithoutAuthorizationWhenOff
     offlineNavigationKeepsFailureStatus
     seedPersistentSession
     retainsAndClearsSessionAfterProcessRestart

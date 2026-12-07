@@ -2,6 +2,7 @@ package com.hmoobgod.bfrevivedsync;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -88,6 +89,8 @@ public final class MainActivity extends Activity {
     private long unitWriteEpoch;
     private long categoryEpoch;
     private static final java.util.concurrent.atomic.AtomicBoolean STORE_WORK=new java.util.concurrent.atomic.AtomicBoolean();
+    static boolean tryAcquireBackgroundStorage(){return STORE_WORK.compareAndSet(false,true);}
+    static void releaseBackgroundStorage(){STORE_WORK.set(false);}
     private static final int AUTH_REQUEST=604, COMPANION_REQUEST=605, AI_EXPORT_REQUEST=606;
     private java.io.File pendingAiExport;
     private String pendingAiMarker;
@@ -461,11 +464,27 @@ public final class MainActivity extends Activity {
     }
     private void chooseAiPublication(){
         boolean enabled=getPreferences(MODE_PRIVATE).getBoolean("foreground_ai_publication",false);
-        new AlertDialog.Builder(this).setTitle("AI spreadsheet publication")
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("AI spreadsheet publication")
             .setMessage(enabled?"Sync All publishes AI tables to the approved, configured workbook.":
                 "Enable only for an approved workbook configured with a managed AI pointer. Sync All will publish verified inventory to its managed AI tabs.")
-            .setNegativeButton("Cancel",null).setPositiveButton(enabled?"Disable":"Enable on Sync All",(d,w)->
-                getPreferences(MODE_PRIVATE).edit().putBoolean("foreground_ai_publication",!enabled).apply()).show();
+            .setNegativeButton("Cancel",null).setPositiveButton(enabled?"Disable":"Enable on Sync All",(d,w)->{
+                getPreferences(MODE_PRIVATE).edit().putBoolean("foreground_ai_publication",!enabled).apply();
+                if(enabled)AiBackgroundPublication.disable(getApplicationContext());
+            });
+        if(enabled)dialog.setNeutralButton("Background retry",(d,w)->chooseAiBackground());
+        dialog.show();
+    }
+    private void chooseAiBackground(){
+        Context context=getApplicationContext();
+        String tracker=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
+        if(!BULK_TRACKER.equals(tracker)){status.setText("Use Check Sheets to approve the designated tracker first.");return;}
+        boolean enabled=AiBackgroundPublication.enabled(context,tracker);
+        new AlertDialog.Builder(this).setTitle("Background AI upload retry")
+            .setMessage("Retry an interrupted verified upload when connected and Google authorization is already available. My Summoner capture and sign-in happen through Sync All.")
+            .setNegativeButton("Cancel",null).setPositiveButton(enabled?"Disable":"Enable retries",(d,w)->{
+                if(enabled)AiBackgroundPublication.disable(context);
+                else AiBackgroundPublication.enable(context,tracker);
+            }).show();
     }
     private void dashboardAdvanced(){
         dashboardMenu("Advanced",new String[]{"Browser","Capture units",SCAN_PAGE_LABEL,"Capture category","Saved categories","Guided collection"},
@@ -521,10 +540,14 @@ public final class MainActivity extends Activity {
             .setMessage("Removes this app's local website cookies, storage and saved provisional collection; does not log out your browser or game.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Clear", (d,w) -> {
+                if(checkingSheets||!STORE_WORK.compareAndSet(false,true)){status.setText("Wait for the active upload to finish.");return;}
+                try{
                 GoogleSheetsTransport.clearBulkIndex();
                 discardAiExport();
                 currentProfileObserved=false;currentVerifiedRoster=null;currentBulkSummary="";lastUploadDetails="";
                 revokeSavedRoster();
+                clearAiPublicationSettings();
+                }finally{STORE_WORK.set(false);}
                 getPreferences(MODE_PRIVATE).edit().remove("bulk_last_progress").remove("bulk_one_click").remove("bulk_last_coverage").remove("r84_confirmed_counts").remove("r84_confirmed_at").apply();
                 refreshDashboard();
                 bulkCapture.stop();stopBulkProbe();clearing = true; loaded=false; navigation++;if(domHost!=null)domHost.clearCheckpoints(); previousDetailPath=null; discardCollection(); deleteCategoryDrafts(); deleteCheckpoint();
@@ -539,6 +562,12 @@ public final class MainActivity extends Activity {
                     status.setText("Local session cleared. Open My Summoner to sign in.");
                 });
             }).show();
+    }
+    private void clearAiPublicationSettings(){
+        Context context=getApplicationContext();
+        getPreferences(MODE_PRIVATE).edit().remove("foreground_ai_publication").apply();
+        AiBackgroundPublication.disable(context);
+        try{AiForegroundStage.clearPrivateState(context);}catch(java.io.IOException ignored){}
     }
     private boolean summonerPage() {
         Uri u=Uri.parse(web.getUrl()==null?"":web.getUrl());
@@ -2499,13 +2528,17 @@ public final class MainActivity extends Activity {
             }catch(SheetsRateLimit limited){problem=true;compact=null;message=limited.status()+(bulkOperation?" "+bulkProgress.summary()+" Tap Sync All again after the pause to reconcile existing rows.":"");}
             catch(java.io.IOException|RuntimeException e){problem=true;compact=null;message=bulkOperation?R79BulkUpload.failure(e,transport.attemptedWrite())+" "+bulkProgress.summary()+(transport.attemptedWrite()?" Committed rows retained. Tap Sync All to reconcile before any new append.":" Existing history retained. Tap Sync All to retry."):"Tracker operation failed or could not be confirmed. Saved history retained. Verify OAuth, per-file grant and Sheets API.";}
             finally{STORE_WORK.set(false);}
+            if(problem&&ai!=null&&transport.usesLiveForegroundAi()){
+                try{AiBackgroundPublication.schedule(getApplicationContext(),target);}
+                catch(RuntimeException unavailable){message+="\nBackground retry was unavailable. Use Sync All to resume.";}
+            }
             if(bulkOperation)message+="\nCapture "+captureMs+" ms; authorization "+authorizationMs+" ms (review excluded).\n"+bulkProgress.timing()+"\n"+transport.metrics();
             final String shown=message,brief=compact==null?message:compact;
             final boolean connected=verified,failed=problem;
             runOnUiThread(()->{
                 if(destroyed)return;
                 if(connected){
-                    if(!target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))){currentVerifiedRoster=null;revokeSavedRoster();}
+                    if(!target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))){currentVerifiedRoster=null;revokeSavedRoster();clearAiPublicationSettings();}
                     getPreferences(MODE_PRIVATE).edit().putString("approved_tracker",target).apply();
                 }
                 if(uploadAccount!=null||provisional!=null||categories!=null)lastUploadDetails=shown;

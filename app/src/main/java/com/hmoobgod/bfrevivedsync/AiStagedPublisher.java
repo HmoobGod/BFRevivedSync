@@ -45,6 +45,10 @@ final class AiStagedPublisher {
         }
     }
 
+    static final class RevisionNotSettled extends IOException {
+        RevisionNotSettled() { super("revision not settled; pending retained"); }
+    }
+
     static final class Progress {
         final String plan;
         final int next;
@@ -87,8 +91,10 @@ final class AiStagedPublisher {
     static void verifyUnchanged(AiStagePlan plan, Backend backend) throws IOException {
         require(plan.chunks.isEmpty(), "AI unchanged verification has new tables");
         AiStagedPublisher publisher = new AiStagedPublisher(plan, backend, null);
-        publisher.verifyOldPointer(plan.revision);
-        publisher.verifiedData(plan.revision);
+        publisher.stable(plan.revision);
+        publisher.match(plan.pointer, publisher.oldPointer());
+        publisher.verifiedRows();
+        publisher.stable(plan.revision);
     }
 
     private Receipt publish() throws IOException {
@@ -97,7 +103,8 @@ final class AiStagedPublisher {
         Progress progress = journal.load();
         if (progress == null) {
             stable(plan.revision);
-            verifyOldPointer(plan.revision);
+            if (plan.foreground) match(plan.pointer, oldPointer());
+            else verifyOldPointer(plan.revision);
             for (AiStagePlan.Chunk chunk : plan.chunks) {
                 require(read(chunk).equals(blank(chunk)), "inactive range not empty");
             }
@@ -110,15 +117,27 @@ final class AiStagedPublisher {
             "journal does not match plan");
         int next = progress.next;
         long revision = progress.revision;
+        boolean pointerConfirmedHere = false;
         if (progress.pending) {
-            verifyApplied(part(next), revision + 1);
+            AiStagePlan.Chunk pending = part(next);
+            verifyApplied(pending, revision + 1);
             save(++next, ++revision, false);
+            pointerConfirmedHere = pending == plan.pointer;
         }
         while (next < total) {
             AiStagePlan.Chunk chunk = part(next);
-            verifyOldPointer(revision);
-            if (next == pointerIndex) verifiedData(revision);
-            else exact(chunk, blank(chunk), revision);
+            if (plan.foreground) {
+                // Fence the pointer and the destination in the same revision interval.
+                stable(revision);
+                match(plan.pointer, oldPointer());
+                if (chunk == plan.pointer) verifiedRows();
+                else match(chunk, blank(chunk));
+                stable(revision);
+            } else {
+                verifyOldPointer(revision);
+                if (next == pointerIndex) verifiedData(revision);
+                else exact(chunk, blank(chunk), revision);
+            }
             save(next, revision, true);
             // An unresolved pending intent is never posted again.
             stable(revision);
@@ -130,9 +149,12 @@ final class AiStagedPublisher {
             }
             verifyApplied(chunk, revision + 1);
             save(++next, ++revision, false);
+            pointerConfirmedHere = chunk == plan.pointer;
         }
-        verifiedData(revision);
-        exact(plan.pointer, plan.pointer.rows, revision);
+        if (!plan.foreground || !pointerConfirmedHere) {
+            verifiedData(revision);
+            exact(plan.pointer, plan.pointer.rows, revision);
+        }
         return new Receipt(plan.generation, revision);
     }
 
@@ -170,8 +192,12 @@ final class AiStagedPublisher {
 
     private void exact(AiStagePlan.Chunk chunk, List<List<String>> expected, long revision) throws IOException {
         stable(revision);
-        require(read(chunk).equals(expected), "literal readback mismatch");
+        match(chunk, expected);
         stable(revision);
+    }
+
+    private void match(AiStagePlan.Chunk chunk, List<List<String>> expected) throws IOException {
+        require(read(chunk).equals(expected), "literal readback mismatch");
     }
 
     private static List<List<String>> blank(AiStagePlan.Chunk chunk) {
@@ -179,16 +205,22 @@ final class AiStagedPublisher {
     }
 
     private void verifyOldPointer(long revision) throws IOException {
-        exact(plan.pointer, Collections.singletonList(Collections.singletonList(plan.oldPointer)), revision);
+        exact(plan.pointer, oldPointer(), revision);
     }
+
+    private List<List<String>> oldPointer() { return Collections.singletonList(Collections.singletonList(plan.oldPointer)); }
 
     private void verifiedData(long revision) throws IOException {
         stable(revision);
+        verifiedRows();
+        stable(revision);
+    }
+
+    private void verifiedRows() throws IOException {
         for (AiStagePlan.Chunk chunk : plan.chunks) {
             require(read(chunk).equals(chunk.rows), "staged generation mismatch");
         }
         verifiedRetained();
-        stable(revision);
     }
 
     private void verifiedRetained() throws IOException {
@@ -199,8 +231,14 @@ final class AiStagedPublisher {
 
     private void verifyApplied(AiStagePlan.Chunk chunk, long revision) throws IOException {
         settle(revision);
-        exact(chunk, chunk.rows, revision);
-        if (chunk == plan.pointer) verifiedData(revision);
+        if (plan.foreground) {
+            match(chunk, chunk.rows);
+            if (chunk == plan.pointer) verifiedRows();
+            stable(revision);
+        } else {
+            exact(chunk, chunk.rows, revision);
+            if (chunk == plan.pointer) verifiedData(revision);
+        }
     }
 
     private void settle(long expected) throws IOException {
@@ -209,6 +247,6 @@ final class AiStagedPublisher {
             require(observed >= expected - 1 && observed <= expected, "unexpected revision advance");
             if (observed == expected) return;
         }
-        throw new IOException("revision not settled; pending retained");
+        throw new RevisionNotSettled();
     }
 }

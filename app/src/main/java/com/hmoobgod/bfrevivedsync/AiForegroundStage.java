@@ -2,7 +2,6 @@ package com.hmoobgod.bfrevivedsync;
 
 import android.content.Context;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -25,6 +24,21 @@ final class AiForegroundStage {
     private final AiStageFileJournal journal;
     private final String tracker, scope;
 
+    static String pendingScope(Context context, String tracker) throws IOException {
+        byte[] saved = ProvisionalCheckpointFile.aiStageIntent(context, INTENT_LIMIT).read();
+        if (saved == null) return null;
+        Intent intent = Intent.decode(saved);
+        require(tracker.equals(intent.tracker) && R74BulkDelta.validScope(intent.scope), "AI publication is not approved");
+        return intent.scope;
+    }
+
+    static void clearPrivateState(Context context) throws IOException {
+        ProvisionalCheckpointFile.aiStageIntent(context, INTENT_LIMIT).delete();
+        ProvisionalCheckpointFile.aiStageSource(context).delete();
+        ProvisionalCheckpointFile.aiStageReceipt(context).delete();
+        AiStageFileJournal.foregroundJournal(context).clear();
+    }
+
     AiForegroundStage(Context context, GoogleSheetsTransport transport, String tracker, String scope) {
         this.transport = transport;
         this.tracker = tracker;
@@ -34,6 +48,7 @@ final class AiForegroundStage {
         receiptFile = ProvisionalCheckpointFile.aiStageReceipt(context);
         indexFile = ProvisionalCheckpointFile.bulkIndex(context);
         journal = AiStageFileJournal.foregroundJournal(context);
+        transport.indexCheckpoint(indexFile);
     }
 
     boolean resume() throws IOException {
@@ -42,10 +57,10 @@ final class AiForegroundStage {
         Intent intent = Intent.decode(bytes);
         require(tracker.equals(intent.tracker) && scope.equals(intent.scope), "AI publication belongs to another account");
         byte[] snapshot = sourceFile.read();
-        require(snapshot != null, "Pending AI snapshot is unavailable");
-        Map<String, List<List<String>>> tables = tables(snapshot, intent.revision);
-        require(source(tables).equals(intent.source), "Pending AI snapshot differs");
-        publish(intent, tables);
+        require(snapshot != null && AiStageJson.digest(snapshot).equals(intent.source), "Pending AI snapshot differs");
+        R80BulkIndex index = R80BulkIndex.decodeLocalCheckpoint(snapshot, tracker, scope);
+        require(index.version() == intent.revision, "AI source revision differs");
+        publish(intent, AiInventorySnapshot.verifiedTables(index), index);
         return true;
     }
 
@@ -54,14 +69,15 @@ final class AiForegroundStage {
         require(snapshot != null, "Verified ledger snapshot is unavailable");
         R80BulkIndex index = R80BulkIndex.decodeLocalCheckpoint(snapshot, tracker, scope);
         long revision = index.version();
-        Map<String, List<List<String>>> tables = AiInventorySnapshot.verifiedTables(index);
-        String source = source(tables);
+        String source = AiStageJson.digest(snapshot);
         AiStageSheetsBackend backend = transport.foregroundStageBackend(source);
         AiStagedPublisher.Inspection observed = backend.inspect();
         require(observed.revision == revision, "Ledger revision changed before AI publication");
         int pointer = pointerId(observed.grids);
         String oldPointer = backend.pointer(pointer);
         require(backend.inspect().revision == revision, "AI pointer changed during planning");
+        if (matchesReceipt(oldPointer, revision, source)) return "AI tables unchanged and verified.";
+        Map<String, List<List<String>>> tables = AiInventorySnapshot.verifiedTables(index);
         Map<String, AiStagePlan.ActiveTable> prior = AiStagePlan.active(oldPointer, observed.grids);
 
         // The previous export keeps the exact source revision it actually proved.
@@ -71,12 +87,10 @@ final class AiForegroundStage {
             Map<String, List<List<String>>> comparable = previousRevision == revision
                 ? tables : metadataAt(tables, previousRevision);
             if (changed(comparable, prior).isEmpty()) {
-                if (!matchesReceipt(oldPointer, revision)) {
-                    AiStagePlan same = AiStagePlan.foreground(comparable, observed.grids, Collections.emptyMap(),
-                        pointer, oldPointer, "check-" + revision, source, previousRevision, revision);
-                    AiStagedPublisher.verifyUnchanged(same, backend);
-                    saveReceipt(oldPointer, revision);
-                }
+                AiStagePlan same = AiStagePlan.foreground(comparable, observed.grids, Collections.emptyMap(),
+                    pointer, oldPointer, "check-" + revision, source, previousRevision, revision);
+                AiStagedPublisher.verifyUnchanged(same, backend);
+                saveReceipt(oldPointer, revision, source);
                 return "AI tables unchanged and verified.";
             }
         }
@@ -103,21 +117,21 @@ final class AiForegroundStage {
         journal.clear();
         sourceFile.write(snapshot);
         intentFile.write(intent.encode());
-        apply(intent, plan, backend, observed, additions);
+        apply(intent, plan, backend, observed, additions, index);
         return "All eight AI tables verified.";
     }
 
-    private void publish(Intent intent, Map<String, List<List<String>>> tables) throws IOException {
+    private void publish(Intent intent, Map<String, List<List<String>>> tables, R80BulkIndex index) throws IOException {
         AiStagePlan plan = intent.plan(tables);
         AiStageSheetsBackend backend = transport.foregroundStageBackend(intent.source);
         AiStagedPublisher.Inspection observed = backend.inspect();
         List<AiStagePlan.Grid> additions = new ArrayList<>();
         for (AiStagePlan.Grid grid : intent.layout) if (intent.targets.containsValue(grid.id)) additions.add(grid);
-        apply(intent, plan, backend, observed, additions);
+        apply(intent, plan, backend, observed, additions, index);
     }
 
     private void apply(Intent intent, AiStagePlan plan, AiStageSheetsBackend backend,
-            AiStagedPublisher.Inspection observed, List<AiStagePlan.Grid> additions) throws IOException {
+            AiStagedPublisher.Inspection observed, List<AiStagePlan.Grid> additions, R80BulkIndex index) throws IOException {
         if (observed.revision == intent.revision) {
             List<AiStagePlan.Grid> before = new ArrayList<>(intent.layout);
             before.removeAll(additions);
@@ -129,23 +143,10 @@ final class AiForegroundStage {
             transport.createAiStageGrids(additions);
         }
         AiStagedPublisher.Receipt receipt = AiStagedPublisher.publish(plan, backend, journal);
-        saveReceipt(plan.pointer.rows.get(0).get(0), receipt.revision);
+        String checkpoint = transport.retainAfterAi(index, receipt.revision);
+        saveReceipt(plan.pointer.rows.get(0).get(0), receipt.revision, checkpoint);
         intentFile.delete();
-        // A stale source/journal pair is harmless once the committed intent is removed.
-    }
-
-    private Map<String, List<List<String>>> tables(byte[] snapshot, long revision) throws IOException {
-        R80BulkIndex index = R80BulkIndex.decodeLocalCheckpoint(snapshot, tracker, scope);
-        require(index.version() == revision, "AI source revision differs");
-        return AiInventorySnapshot.verifiedTables(index);
-    }
-
-    private static String source(Map<String, List<List<String>>> tables) throws IOException {
-        OutputStream discard = new OutputStream() {
-            @Override public void write(int value) {}
-            @Override public void write(byte[] value, int offset, int length) {}
-        };
-        return AiExport.write(tables, discard, AiExport.MAX_BYTES);
+        try { sourceFile.delete(); } catch (IOException ignored) { /* pending intent is already retired */ }
     }
 
     private static List<String> changed(Map<String, List<List<String>>> tables, Map<String, AiStagePlan.ActiveTable> prior) {
@@ -192,17 +193,17 @@ final class AiForegroundStage {
         return copy;
     }
 
-    private boolean matchesReceipt(String pointer, long revision) throws IOException {
+    private boolean matchesReceipt(String pointer, long revision, String checkpoint) throws IOException {
         byte[] saved = receiptFile.read();
-        return saved != null && new String(saved, StandardCharsets.US_ASCII).equals(receipt(pointer, revision));
+        return saved != null && new String(saved, StandardCharsets.US_ASCII).equals(receipt(pointer, revision, checkpoint));
     }
 
-    private void saveReceipt(String pointer, long revision) throws IOException {
-        receiptFile.write(receipt(pointer, revision).getBytes(StandardCharsets.US_ASCII));
+    private void saveReceipt(String pointer, long revision, String checkpoint) throws IOException {
+        receiptFile.write(receipt(pointer, revision, checkpoint).getBytes(StandardCharsets.US_ASCII));
     }
 
-    private String receipt(String pointer, long revision) {
-        return AiStageJson.digest(AiStageJson.encode(java.util.Arrays.asList(tracker, scope, revision, pointer)));
+    private String receipt(String pointer, long revision, String checkpoint) {
+        return AiStageJson.digest(AiStageJson.encode(java.util.Arrays.asList(tracker, scope, revision, pointer, checkpoint)));
     }
 
     private static final class Intent {

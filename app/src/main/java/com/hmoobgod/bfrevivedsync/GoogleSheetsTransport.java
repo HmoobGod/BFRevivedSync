@@ -114,6 +114,22 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     }
 
     boolean foregroundAiEnabled() { return foregroundAi; }
+    boolean usesLiveForegroundAi() { return foregroundAi && connections == LIVE_CONNECTION; }
+
+    String retainAfterAi(R80BulkIndex index, long verifiedRevision) {
+        if (!foregroundAi || indexFile == null || index.writes() != 0 || verifiedRevision <= index.version()) return "";
+        try {
+            // The staged protocol accounts for every intervening revision and targets only AI-owned sheets.
+            if (revision() != verifiedRevision) return "";
+            index.version(verifiedRevision);
+            byte[] saved = index.encodeCheckpoint(trackerId);
+            indexFile.write(saved);
+            rememberIndex(index);
+            return AiStageJson.digest(saved);
+        } catch (IOException | RuntimeException ignored) {
+            return "";
+        }
+    }
 
     private String rangeUrl(String cells){
         try{return spreadsheet+"/values/"+URLEncoder.encode("'"+SheetsSnapshot.TAB+"'!"+cells,"UTF-8").replace("+","%20");}

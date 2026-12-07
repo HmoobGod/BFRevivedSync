@@ -1,0 +1,101 @@
+package com.hmoobgod.bfrevivedsync;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import androidx.annotation.NonNull;
+import androidx.work.BackoffPolicy;
+import androidx.work.Constraints;
+import androidx.work.ExistingWorkPolicy;
+import androidx.work.NetworkType;
+import androidx.work.OneTimeWorkRequest;
+import androidx.work.WorkManager;
+import androidx.work.Worker;
+import androidx.work.WorkerParameters;
+import com.google.android.gms.auth.api.identity.AuthorizationRequest;
+import com.google.android.gms.auth.api.identity.AuthorizationResult;
+import com.google.android.gms.auth.api.identity.Identity;
+import com.google.android.gms.common.api.Scope;
+import com.google.android.gms.tasks.Tasks;
+import java.io.IOException;
+import java.net.SocketTimeoutException;
+import java.util.Collections;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+/** Opt-in recovery of an existing verified foreground upload. No WebView or interactive authorization. */
+public final class AiBackgroundPublication extends Worker {
+    private static final String NAME = "bf-revived-ai-upload-retry";
+    private static final String APPROVED = "approved_tracker";
+
+    public AiBackgroundPublication(@NonNull Context context, @NonNull WorkerParameters parameters) {
+        super(context, parameters);
+    }
+
+    private static SharedPreferences preferences(Context context) {
+        return context.getSharedPreferences(NAME, Context.MODE_PRIVATE);
+    }
+
+    static boolean enabled(Context context, String tracker) {
+        return R88Projection.APPROVED.equals(tracker) && tracker.equals(preferences(context).getString(APPROVED, ""));
+    }
+
+    static void enable(Context context, String tracker) {
+        if (R88Projection.APPROVED.equals(tracker)) preferences(context).edit().putString(APPROVED, tracker).apply();
+    }
+
+    static void disable(Context context) {
+        preferences(context).edit().remove(APPROVED).apply();
+        WorkManager.getInstance(context).cancelUniqueWork(NAME);
+    }
+
+    static void schedule(Context context, String tracker) {
+        if (!enabled(context, tracker)) return;
+        try {
+            if (AiForegroundStage.pendingScope(context, tracker) == null) return;
+        } catch (IOException rejected) {
+            return;
+        }
+        WorkManager.getInstance(context).enqueueUniqueWork(NAME, ExistingWorkPolicy.KEEP,
+            new OneTimeWorkRequest.Builder(AiBackgroundPublication.class)
+                .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setInitialDelay(30, TimeUnit.SECONDS)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .build());
+    }
+
+    @NonNull @Override public Result doWork() {
+        Context context = getApplicationContext();
+        String tracker = preferences(context).getString(APPROVED, "");
+        if (!enabled(context, tracker)) return Result.success();
+        if (getRunAttemptCount() >= 4) return Result.failure();
+        if (!MainActivity.tryAcquireBackgroundStorage()) return Result.retry();
+        try {
+            String scope = AiForegroundStage.pendingScope(context, tracker);
+            if (scope == null) return Result.success();
+            if (isStopped()) return Result.failure();
+            AuthorizationRequest request = AuthorizationRequest.builder()
+                .setRequestedScopes(Collections.singletonList(new Scope(TrackerGrant.SCOPE)))
+                .setOptOutIncludingGrantedScopes(true).build();
+            AuthorizationResult auth = Tasks.await(Identity.getAuthorizationClient(context).authorize(request), 20, TimeUnit.SECONDS);
+            if (auth.hasResolution() || isStopped() || !enabled(context, tracker)) return Result.failure();
+            String selected = auth.getTokenResponseParams() == null ? null
+                : auth.getTokenResponseParams().getString("picked_file_ids");
+            GoogleSheetsTransport sheets = GoogleSheetsTransport.approvedForeground(tracker, auth.getAccessToken(),
+                auth.getGrantedScopes(), selected, false);
+            if (!SheetsSnapshot.HEADER.equals(sheets.readHeader())) return Result.failure();
+            new AiForegroundStage(context, sheets, tracker, scope).resume();
+            return Result.success();
+        } catch (SocketTimeoutException | TimeoutException | SheetsRateLimit | AiStagedPublisher.QuotaRejected
+                | AiStagedPublisher.RevisionNotSettled transientFailure) {
+            return Result.retry();
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            return Result.failure();
+        } catch (IOException | ExecutionException | RuntimeException rejected) {
+            return Result.failure();
+        } finally {
+            MainActivity.releaseBackgroundStorage();
+        }
+    }
+}

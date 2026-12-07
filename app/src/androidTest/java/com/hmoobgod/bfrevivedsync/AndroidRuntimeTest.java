@@ -306,6 +306,18 @@ public final class AndroidRuntimeTest {
         click("Close");
         sync("foreground-ai-stale-revision-retry", sheets, "AI tables unchanged and verified.");
 
+        pointer = sheets.foregroundPointer();
+        writes = sheets.writes();
+        sheets.foregroundFault("no workbook approval");
+        sync("foreground-ai-unapproved-workbook", sheets, "Sync needs attention");
+        assertEquals(writes, sheets.writes());
+        assertEquals(pointer, sheets.foregroundPointer());
+        sheets.foregroundFault("");
+        click("Close");
+        org.junit.Assert.assertThrows(java.io.IOException.class,
+            () -> GoogleSheetsTransport.approvedForeground("synthetic-wrong-tracker", "synthetic-token",
+                Collections.singletonList(TrackerGrant.SCOPE), null, false));
+
         writes = sheets.writes();
         int reads = sheets.reads();
         launchFixture(401, large, true);
@@ -313,6 +325,23 @@ public final class AndroidRuntimeTest {
         visible("My Summoner sign-in is required");
         assertEquals(writes, sheets.writes());
         assertEquals(reads, sheets.reads());
+    }
+
+    @Test public void backgroundAiWorkerRunsWithoutAuthorizationWhenOff() throws Exception {
+        Context context = instrumentation.getTargetContext();
+        assertTrue(!AiBackgroundPublication.enabled(context, SpreadsheetFixture.TRACKER));
+        androidx.work.WorkManager manager = androidx.work.WorkManager.getInstance(context);
+        androidx.work.OneTimeWorkRequest work = new androidx.work.OneTimeWorkRequest.Builder(AiBackgroundPublication.class).build();
+        manager.enqueue(work).getResult().get(5, TimeUnit.SECONDS);
+        androidx.work.WorkInfo info;
+        long deadline = SystemClock.elapsedRealtime() + 20_000;
+        do {
+            info = manager.getWorkInfoById(work.getId()).get(5, TimeUnit.SECONDS);
+            if (info != null && info.getState().isFinished()) break;
+            SystemClock.sleep(100);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        assertNotNull(info);
+        assertEquals(androidx.work.WorkInfo.State.SUCCEEDED, info.getState());
     }
 
     private static void assertForegroundTables(SpreadsheetFixture sheets, int copies, int historical) throws Exception {
