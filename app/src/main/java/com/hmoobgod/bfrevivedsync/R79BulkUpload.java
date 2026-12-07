@@ -36,7 +36,7 @@ final class R79BulkUpload {
         private final long start=System.nanoTime();
         private long reconciled;
         private long rows,confirmedRows;
-        private String stage="Checking tracker";
+        private String stage="Checking tracker",audit="";
         Progress(Consumer<String> sink){this.sink=sink;}
         void reconcile(){stage="Reconciling prior bulk observations";emit();}
         void plan(List<List<List<String>>> plan){
@@ -47,9 +47,10 @@ final class R79BulkUpload {
         }
         void confirm(int count){confirmed++;confirmedRows+=count;emit();}
         void unchanged(){reconciled=System.nanoTime();stage="All observed fields already present";emit();}
+        void audit(String value){audit=value;}
         String timing(){
             long end=System.nanoTime(),split=reconciled==0?end:reconciled;
-            return "History/plan "+((split-start)/1000000)+" ms; publish/finalize "+((end-split)/1000000)+" ms; total "+((end-start)/1000000)+" ms.";
+            return "History/plan "+((split-start)/1000000)+" ms; publish/finalize "+((end-split)/1000000)+" ms; total "+((end-start)/1000000)+" ms."+(audit.isEmpty()?"":"\n"+audit);
         }
         String summary(){return stage+(parts==0?".":": "+confirmed+"/"+parts+" chunks, "+confirmedRows+"/"+rows+" planned rows verified.");}
         private void emit(){sink.accept(summary());}
@@ -66,6 +67,7 @@ final class R79BulkUpload {
             if(m==null)continue;
             Matcher http=HTTP.matcher(m);
             if(http.matches())return "Google Sheets returned HTTP "+http.group(1)+".";
+            if(m.equals("Captured field audit mismatch"))return "Captured fields could not all be reconciled with the verified ledger.";
             if(m.equals("Pending append receipt not confirmed"))return "Previous append receipt is not independently confirmed; no new writes sent.";
             if(m.equals("Pending receipt storage failed"))return "Local append receipt storage could not be confirmed.";
             if(m.startsWith("Invalid raw ")||m.equals("Unexpected nonliteral raw cell"))return "Raw verification did not match the expected literal cell structure.";

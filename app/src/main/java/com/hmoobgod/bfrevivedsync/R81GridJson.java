@@ -10,7 +10,10 @@ final class R81GridJson {
         return parse(result,tracker,cells,false);
     }
     static List<List<String>> parse(JSONObject result,String tracker,String cells,boolean header)throws IOException{
-        R81RawReadback.Range range=new R81RawReadback.Range(cells,header);
+        return parse(result,tracker,cells,header,false);
+    }
+    static List<List<String>> parse(JSONObject result,String tracker,String cells,boolean header,boolean history)throws IOException{
+        R81RawReadback.Range range=new R81RawReadback.Range(cells,header,history);
         try{
             if(!tracker.equals(result.getString("spreadsheetId")))throw new IOException("Invalid raw tracker identity");
             JSONArray sheets=result.getJSONArray("sheets");

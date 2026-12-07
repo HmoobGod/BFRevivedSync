@@ -74,6 +74,24 @@ final class R80BulkIndex {
         }
         return changed.isEmpty()?null:snapshot.bulkSubset(changed);
     }
+    String audit(ProvisionalUnitSnapshot snapshot)throws IOException{
+        int fieldsChecked=0,boosts=0,units=0;
+        Set<String> unitIds=new HashSet<>();
+        for(List<String> row:snapshot.rows()){
+            if(!"PROVISIONAL_FIELD".equals(row.get(11)))continue;
+            Prior prior=fields.get(key(row));
+            if(prior==null||prior.invalid||prior.conflict||!row.get(8).equals(prior.value))
+                throw new IOException("Captured field audit mismatch");
+            fieldsChecked++;
+            if("UNITS".equals(row.get(2))){
+                if("unit_id".equals(row.get(7)))unitIds.add(row.get(5));
+                if("omni_boost".equals(row.get(7)))boosts++;
+            }
+        }
+        units=unitIds.size();
+        if(units!=snapshot.details)throw new IOException("Captured field audit mismatch");
+        return "Ledger audit: "+fieldsChecked+" captured fields matched; "+units+" unique owned copies; "+boosts+" Omni boost values.";
+    }
     void preflight(ProvisionalUnitSnapshot changed,List<List<List<String>>> parts)throws IOException{
         if(ids.contains(changed.id()))throw new IOException("bulk snapshot ID conflict");
         Set<String> planned=new HashSet<>();
@@ -100,7 +118,7 @@ final class R80BulkIndex {
     static SheetsWriter.Outcome publish(ProvisionalUnitSnapshot snapshot,R79BulkUpload.Progress progress,Backend backend)throws IOException{
         R80BulkIndex index=backend.readBulkIndex(snapshot.rows().get(0).get(1));
         ProvisionalUnitSnapshot changed=index.delta(snapshot);
-        if(changed==null){progress.unchanged();backend.finishBulkIndex(index);return SheetsWriter.Outcome.ALREADY_PRESENT;}
+        if(changed==null){progress.unchanged();progress.audit(index.audit(snapshot));backend.finishBulkIndex(index);return SheetsWriter.Outcome.ALREADY_PRESENT;}
         List<List<List<String>>> parts=ProvisionalUnitChunks.partition(changed,R79BulkUpload.MAX_BYTES,R79BulkUpload.MAX_ROWS);
         progress.plan(parts);
         index.preflight(changed,parts);
@@ -110,6 +128,7 @@ final class R80BulkIndex {
             index.committed(part);
             progress.confirm(part.size());
         }
+        progress.audit(index.audit(snapshot));
         backend.finishBulkIndex(index);
         return SheetsWriter.Outcome.WRITTEN;
     }

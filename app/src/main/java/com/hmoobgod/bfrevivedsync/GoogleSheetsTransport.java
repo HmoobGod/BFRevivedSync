@@ -110,7 +110,9 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         }
         R80BulkIndex index=new R80BulkIndex(scope);
         indexMode="full history scan";
-        PagedSheetRead.visit(gridRows(),R80BulkIndex.PAGE,(start,end)->readRange("A"+start+":L"+end),index::observe);
+        PagedSheetRead.visit(gridRows(),R80BulkIndex.PAGE,(start,end)->R85HistoryRead.read(start,end,
+            (a,b)->readValues("A"+a+":L"+b,"UNFORMATTED_VALUE","history/header",R85HistoryRead.VALUE_TIMEOUT),
+            (a,b)->readRawRange("A"+a+":L"+b,false,true)),index::observe);
         long after=revision();
         if(before>0&&after>0&&before!=after)throw new IOException("Tracker changed during history scan");
         index.version(before>0&&before==after?after:-1);
@@ -174,11 +176,14 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         return readRawRange(cells,false);
     }
     private List<List<String>> readRawRange(String cells,boolean header)throws IOException{
-        new R81RawReadback.Range(cells,header);
+        return readRawRange(cells,header,false);
+    }
+    private List<List<String>> readRawRange(String cells,boolean header,boolean history)throws IOException{
+        new R81RawReadback.Range(cells,header,history);
         String fields="spreadsheetId,sheets(properties(title),data(startRow,startColumn,rowData(values(userEnteredValue))))";
         try{
-            JSONObject result=request("GET",spreadsheet+"?ranges="+encode("'"+SheetsSnapshot.TAB+"'!"+cells)+"&fields="+encode(fields),null,header?"raw header":"raw readback",R81RawReadback.RAW_TIMEOUT_MS);
-            return R81GridJson.parse(result,trackerId,cells,header);
+            JSONObject result=request("GET",spreadsheet+"?ranges="+encode("'"+SheetsSnapshot.TAB+"'!"+cells)+"&fields="+encode(fields),null,history?"raw history fallback":header?"raw header":"raw readback",history?R85HistoryRead.RAW_TIMEOUT:R81RawReadback.RAW_TIMEOUT_MS);
+            return R81GridJson.parse(result,trackerId,cells,header,history);
         }catch(JSONException e){throw new IOException("Invalid raw grid response",e);}
     }
     private List<List<String>> readAlternateRange(String cells)throws IOException{

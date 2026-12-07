@@ -12,12 +12,14 @@ final class R81RawReadback {
     static final class Range {
         final int first,last;
         Range(String cells)throws IOException{this(cells,false);}
-        Range(String cells,boolean header)throws IOException{
+        Range(String cells,boolean header)throws IOException{this(cells,header,false);}
+        Range(String cells,boolean header,boolean history)throws IOException{
+            if(header&&history)throw new IOException("Invalid raw verification range");
             if(header&&!"A1:L1".equals(cells))throw new IOException("Invalid raw header range");
             Matcher m=Pattern.compile("A([1-9][0-9]{0,6}):L([1-9][0-9]{0,6})").matcher(cells);
             if(!m.matches())throw new IOException("Invalid raw verification range");
             first=Integer.parseInt(m.group(1));last=Integer.parseInt(m.group(2));
-            if(first<(header?1:2)||last<first||last>PagedSheetRead.MAX_ROWS||last-first+1>R79BulkUpload.MAX_ROWS)
+            if(first<(header||history?1:2)||last<first||last>PagedSheetRead.MAX_ROWS||last-first+1>(history?R85HistoryRead.RAW_PAGE:R79BulkUpload.MAX_ROWS))
                 throw new IOException("Invalid raw verification range");
         }
         int count(){return last-first+1;}
