@@ -97,11 +97,13 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: bash tests/android/run-instrumentation.sh
-      - name: Stage the Android-generated fixture in the offline backend
+      - name: Compare Android staging plans and journal byte for byte with Python
         if: ${{ !cancelled() && (success() || hashFiles('android-evidence/ai-export-fixture.json') != '') }}
         run: |
           set -o pipefail
-          python3 offline/ai/verify_android_export.py android-evidence/ai-export-fixture.json | tee android-evidence/ai-staged-integration.txt
+          python3 offline/ai/verify_android_export.py android-evidence/ai-export-fixture.json \
+            android-evidence/ai-java-plan.zip android-evidence/ai-stage-file-journal.json \
+            | tee android-evidence/ai-staged-integration.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

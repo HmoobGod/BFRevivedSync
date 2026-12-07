@@ -25,6 +25,8 @@ import android.webkit.WebViewClient;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.uiautomator.By;
+import androidx.test.uiautomator.BySelector;
+import androidx.test.uiautomator.StaleObjectException;
 import androidx.test.uiautomator.UiDevice;
 import androidx.test.uiautomator.UiObject2;
 import androidx.test.uiautomator.Until;
@@ -244,7 +246,10 @@ public final class AndroidRuntimeTest {
         UiObject2 roots = device.wait(Until.findObject(By.desc("Show roots")), 2_000);
         if (roots != null) {
             roots.click();
-            click("Downloads");
+            visible("Save to");
+            BySelector downloadRoot = By.res("android", "title").text("Downloads");
+            click(downloadRoot, "Downloads root");
+            assertTrue("Picker locations drawer closed", device.wait(Until.gone(By.text("Save to")), UI_TIMEOUT));
         }
         screenshot("ai-inventory-system-picker");
         click("Save");
@@ -263,6 +268,10 @@ public final class AndroidRuntimeTest {
         try (FileOutputStream output = new FileOutputStream(new File(directory, "ai-export-fixture.json"))) {
             saved.writeTo(output);
         }
+    }
+
+    @Test public void stagedPublicationMatchesPythonAndReplaysFaults() throws Exception {
+        AndroidStageProtocol.run(instrumentation.getTargetContext());
     }
 
     private static void assertAiCell(JSONArray rows, String key, String value) throws Exception {
@@ -464,9 +473,20 @@ public final class AndroidRuntimeTest {
     }
 
     private void click(String text) {
-        UiObject2 button = device.wait(Until.findObject(By.text(Pattern.compile(Pattern.quote(text), Pattern.CASE_INSENSITIVE))), UI_TIMEOUT);
-        assertNotNull("Expected Android action: " + text, button);
-        button.click();
+        click(By.text(Pattern.compile(Pattern.quote(text), Pattern.CASE_INSENSITIVE)), text);
+    }
+
+    private void click(BySelector selector, String label) {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            UiObject2 button = device.wait(Until.findObject(selector), UI_TIMEOUT);
+            assertNotNull("Expected Android action: " + label, button);
+            try {
+                button.click();
+                return;
+            } catch (StaleObjectException e) {
+                if (attempt == 2) throw e;
+            }
+        }
     }
 
     private void screenshot(String name) {

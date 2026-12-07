@@ -1,0 +1,199 @@
+package com.hmoobgod.bfrevivedsync;
+
+import java.io.IOException;
+import java.util.Collections;
+import java.util.List;
+
+import static com.hmoobgod.bfrevivedsync.AiStageJson.literal;
+import static com.hmoobgod.bfrevivedsync.AiStageJson.require;
+
+/** Offline protocol for one exclusive writer. Revisions detect interference and are not locks. */
+final class AiStagedPublisher {
+    interface Backend {
+        Inspection inspect() throws IOException;
+
+        /** Return a rectangular grid of literal string cells. Reject formulas, notes and other nonliteral data. */
+        List<? extends List<?>> read(AiStagePlan.Chunk chunk) throws IOException;
+
+        /** Attempt one RAW write. Only QuotaRejected conveys certainty that the server rejected it. */
+        void write(AiStagePlan.Chunk chunk) throws IOException;
+    }
+
+    interface Journal {
+        Progress load() throws IOException;
+        void save(Progress progress) throws IOException;
+    }
+
+    static final class Inspection {
+        final long revision;
+        final String source;
+        final List<AiStagePlan.Grid> grids;
+
+        Inspection(long revision, String source, List<AiStagePlan.Grid> grids) {
+            this.revision = revision;
+            this.source = source;
+            this.grids = grids;
+        }
+    }
+
+    static final class QuotaRejected extends IOException {
+        final long retryAfterMillis;
+
+        QuotaRejected(long retryAfterMillis) {
+            super("RAW write rejected by quota");
+            this.retryAfterMillis = retryAfterMillis;
+        }
+    }
+
+    static final class Progress {
+        final String plan;
+        final int next;
+        final long revision;
+        final boolean pending;
+
+        Progress(String plan, int next, long revision, boolean pending) {
+            this.plan = plan;
+            this.next = next;
+            this.revision = revision;
+            this.pending = pending;
+        }
+    }
+
+    static final class Receipt {
+        final String generation;
+        final long revision;
+        final String status = "OFFLINE_SYNTHETIC_VERIFIED";
+
+        private Receipt(String generation, long revision) {
+            this.generation = generation;
+            this.revision = revision;
+        }
+    }
+
+    private final AiStagePlan plan;
+    private final Backend backend;
+    private final Journal journal;
+
+    private AiStagedPublisher(AiStagePlan plan, Backend backend, Journal journal) {
+        this.plan = plan;
+        this.backend = backend;
+        this.journal = journal;
+    }
+
+    static Receipt publish(AiStagePlan plan, Backend backend, Journal journal) throws IOException {
+        return new AiStagedPublisher(plan, backend, journal).publish();
+    }
+
+    private Receipt publish() throws IOException {
+        int pointerIndex = plan.chunks.size();
+        int total = pointerIndex + 1;
+        Progress progress = journal.load();
+        if (progress == null) {
+            stable(plan.revision);
+            verifyOldPointer(plan.revision);
+            for (AiStagePlan.Chunk chunk : plan.chunks) {
+                require(read(chunk).equals(blank(chunk)), "inactive range not empty");
+            }
+            stable(plan.revision);
+            progress = save(0, plan.revision, false);
+        }
+        require(plan.fingerprint.equals(progress.plan) && progress.next >= 0 && progress.next <= total
+            && progress.revision == plan.revision + progress.next && !(progress.pending && progress.next == total),
+            "journal does not match plan");
+        int next = progress.next;
+        long revision = progress.revision;
+        if (progress.pending) {
+            verifyApplied(part(next), revision + 1);
+            save(++next, ++revision, false);
+        }
+        while (next < total) {
+            AiStagePlan.Chunk chunk = part(next);
+            verifyOldPointer(revision);
+            if (next == pointerIndex) verifiedData(revision);
+            else exact(chunk, blank(chunk), revision);
+            save(next, revision, true);
+            // An unresolved pending intent is never posted again.
+            stable(revision);
+            try {
+                backend.write(chunk);
+            } catch (QuotaRejected rejection) {
+                save(next, revision, false);
+                throw rejection;
+            }
+            verifyApplied(chunk, revision + 1);
+            save(++next, ++revision, false);
+        }
+        verifiedData(revision);
+        exact(plan.pointer, plan.pointer.rows, revision);
+        return new Receipt(plan.generation, revision);
+    }
+
+    private Progress save(int next, long revision, boolean pending) throws IOException {
+        Progress progress = new Progress(plan.fingerprint, next, revision, pending);
+        journal.save(progress);
+        return progress;
+    }
+
+    private AiStagePlan.Chunk part(int index) {
+        return index == plan.chunks.size() ? plan.pointer : plan.chunks.get(index);
+    }
+
+    private long inspect() throws IOException {
+        Inspection inspection = backend.inspect();
+        require(inspection != null && plan.source.equals(inspection.source)
+            && plan.grids.equals(AiStagePlan.sortedGrids(inspection.grids)), "source or grid changed");
+        require(inspection.revision > 0, "revision unavailable");
+        return inspection.revision;
+    }
+
+    private void stable(long revision) throws IOException {
+        require(inspect() == revision, "revision changed");
+    }
+
+    private List<? extends List<?>> read(AiStagePlan.Chunk chunk) throws IOException {
+        List<? extends List<?>> rows = backend.read(chunk);
+        require(rows != null && rows.size() == chunk.rows.size(), "nonliteral or incomplete readback");
+        for (List<?> row : rows) {
+            require(row != null && row.size() == chunk.width(), "nonliteral or incomplete readback");
+            for (Object value : row) require(literal(value), "nonliteral or incomplete readback");
+        }
+        return rows;
+    }
+
+    private void exact(AiStagePlan.Chunk chunk, List<List<String>> expected, long revision) throws IOException {
+        stable(revision);
+        require(read(chunk).equals(expected), "literal readback mismatch");
+        stable(revision);
+    }
+
+    private static List<List<String>> blank(AiStagePlan.Chunk chunk) {
+        return Collections.nCopies(chunk.rows.size(), Collections.nCopies(chunk.width(), ""));
+    }
+
+    private void verifyOldPointer(long revision) throws IOException {
+        exact(plan.pointer, Collections.singletonList(Collections.singletonList(plan.oldPointer)), revision);
+    }
+
+    private void verifiedData(long revision) throws IOException {
+        stable(revision);
+        for (AiStagePlan.Chunk chunk : plan.chunks) {
+            require(read(chunk).equals(chunk.rows), "staged generation mismatch");
+        }
+        stable(revision);
+    }
+
+    private void verifyApplied(AiStagePlan.Chunk chunk, long revision) throws IOException {
+        settle(revision);
+        exact(chunk, chunk.rows, revision);
+        if (chunk == plan.pointer) verifiedData(revision);
+    }
+
+    private void settle(long expected) throws IOException {
+        for (int attempt = 0; attempt < 4; attempt++) {
+            long observed = inspect();
+            require(observed >= expected - 1 && observed <= expected, "unexpected revision advance");
+            if (observed == expected) return;
+        }
+        throw new IOException("revision not settled; pending retained");
+    }
+}

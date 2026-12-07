@@ -18,6 +18,16 @@ def fixture(n=3):
     grids=[Grid(targets[k],len(v),len(v[0]),'stage:new') for k,v in tables.items()]+[Grid(200+i,10,5,'stage:old') for i in range(8)]+[Grid(99,1,1,'pointer'),Grid(1,100,100,'manual')]
     return tables,grids,targets,99,old,'new',SOURCE,221
 
+def large_fixture():
+    a=fixture(5000);tables=a[0];grids=a[1];targets=a[2]
+    # Match the wide and long-form dimensions of a large inventory, synthetic strings only.
+    wide=[['copy_id']+['c'+str(i) for i in range(1,68)]]+[[r[0]]+['🙂\\"'*3]*67 for r in tables['Unit builds'][1:]]
+    details=[['copy_id','field','value','state','recorded_at','source']]+[[r[0],str(i),'','UNKNOWN','',''] for r in wide[1:] for i in range(28)]
+    tables['Unit builds']=wide;tables['Unit details']=details
+    for name in ('Unit builds','Unit details'):
+        sheet=targets[name];grids[:]=[Grid(sheet,len(tables[name]),len(tables[name][0]),'stage:new') if g.id==sheet else g for g in grids]
+    return a
+
 class Memory:
     def __init__(self,p):
         self.p=p;self.rev=p.revision;self.src=p.source;self.grids=p.grids;self.cells={};self.posts=[];self.calls=0;self.fail=None;self.before=None;self.delay=0;self.visible=self.rev;self.unsafe=set();self.applied=[]
@@ -147,13 +157,7 @@ class StageTests(unittest.TestCase):
             state=json.loads(path.read_text());state['state']['next']=0;path.write_bytes(encode(state))
             with self.assertRaisesRegex(Refused,'checksum'):publish(p,b,FileJournal(path))
     def test_large_plan_and_exact_limits(self):
-        a=list(fixture(5000));tables=a[0];grids=a[1];targets=a[2]
-        # Match the wide and long-form dimensions of a large inventory, synthetic strings only.
-        wide=[['copy_id']+['c'+str(i) for i in range(67)]]+[[r[0]]+['🙂\\"'*3]*67 for r in tables['Unit builds'][1:]]
-        details=[['copy_id','field','value','state','recorded_at','source']]+[[r[0],str(i),'','UNKNOWN','',''] for r in wide[1:] for i in range(28)]
-        tables['Unit builds']=wide;tables['Unit details']=details
-        for name in ('Unit builds','Unit details'):
-            sheet=targets[name];grids[:]=[Grid(sheet,len(tables[name]),len(tables[name][0]),'stage:new') if g.id==sheet else g for g in grids]
+        a=large_fixture()
         p=plan(*a);self.assertGreater(len(p.chunks),100)
         for c in p.chunks+(p.pointer,):
             self.assertLessEqual(len(c.body),MAX_BYTES);self.assertLessEqual(len(c.rows),MAX_ROWS);self.assertLessEqual(len(c.rows)*c.width,MAX_CELLS)

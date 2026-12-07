@@ -6,8 +6,8 @@ android {
         applicationId 'com.hmoobgod.bfrevivedsync'
         minSdk 23
         targetSdk 34
-        versionCode 85
-        versionName '0.85-android-sync'
+        versionCode 86
+        versionName '0.86-android-staged'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     buildTypes { debug { applicationIdSuffix '.diagnostic' } }
@@ -16,7 +16,7 @@ android {
         main.java.srcDir rootProject.file('recovered/bf-sync-r01/src')
         androidTest {
             java.srcDir rootProject.file('tests')
-            java.include '**/AndroidRuntimeTest.java', '**/SpreadsheetFixture.java', '**/R95PreAppendFlowTest.java',
+            java.include '**/AndroidRuntimeTest.java', '**/AndroidStageProtocol.java', '**/SpreadsheetFixture.java', '**/R95PreAppendFlowTest.java',
                 '**/R86MembershipTest.java', '**/R80BulkIndexTest.java'
         }
     }
@@ -33,6 +33,7 @@ dependencies {
     androidTestImplementation 'androidx.test:runner:1.5.2'
     androidTestImplementation 'androidx.test.ext:junit:1.1.5'
     androidTestImplementation 'androidx.test.uiautomator:uiautomator:2.3.0'
+    androidTestImplementation 'junit:junit:4.13.2'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
 }
