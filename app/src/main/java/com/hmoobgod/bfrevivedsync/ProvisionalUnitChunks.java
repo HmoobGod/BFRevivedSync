@@ -30,8 +30,11 @@ final class ProvisionalUnitChunks {
         List<List<String>> out=new ArrayList<>();out.add(withId(snapshot.rows().get(0),id.toString()));for(List<String> row:records)out.add(withId(row,id.toString()));return Collections.unmodifiableList(out);
     }
     static List<List<List<String>>> partition(ProvisionalUnitSnapshot snapshot)throws IOException{
+        return partition(snapshot,LIMIT,Integer.MAX_VALUE);
+    }
+    static List<List<List<String>>> partition(ProvisionalUnitSnapshot snapshot,long limit,int maxRows)throws IOException{
         Objects.requireNonNull(snapshot);List<List<String>> rows=snapshot.rows();
-        if(bytes(rows)<=LIMIT)return Collections.singletonList(rows);
+        if(bytes(rows)<=limit&&rows.size()<=maxRows)return Collections.singletonList(rows);
         List<List<List<String>>> result=new ArrayList<>();List<List<String>> staged=new ArrayList<>();long base=128+rowBytes(rows.get(0)),size=base;
         int pos=1;
         while(pos<rows.size()){
@@ -39,8 +42,8 @@ final class ProvisionalUnitChunks {
             if(!"PROVISIONAL_RECORD".equals(start.get(11)))throw new IOException("unit record start");
             String rec=start.get(5);long length=rowBytes(start);
             while(end<rows.size()&&!"PROVISIONAL_RECORD".equals(rows.get(end).get(11))){List<String> row=rows.get(end++);if(!rec.equals(row.get(5)))throw new IOException("unit record boundary");length+=rowBytes(row);}
-            if(base+length>LIMIT)throw new IOException("unit record exceeds append budget");
-            if(size+length>LIMIT){result.add(part(snapshot,staged,result.size()+1));staged.clear();size=base;}
+            if(base+length>limit||end-pos+1>maxRows)throw new IOException("unit record exceeds append budget");
+            if(size+length>limit||staged.size()+end-pos+1>maxRows){result.add(part(snapshot,staged,result.size()+1));staged.clear();size=base;}
             staged.addAll(rows.subList(pos,end));size+=length;pos=end;
         }
         if(!staged.isEmpty())result.add(part(snapshot,staged,result.size()+1));
