@@ -125,7 +125,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         R80BulkIndex cached=takeIndex(scope,before);
         if(cached!=null){
             try{
-                if(cached.matchesTail(readValues("A"+cached.lastRow()+":L","UNFORMATTED_VALUE","cache tail",15000))&&revision()==before){
+                if(verifyBoundedTail(cached)&&revision()==before){
                     // New operation starts with a fresh write counter.
                     cached.resetWrites();
                     indexMode="revision-checked compact index";cacheLookup=cacheLookup.endsWith("disk")?"hit disk":"hit memory";
@@ -167,28 +167,42 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         });
         if(journal!=null)journal.clear();
     }
+    private boolean verifyBoundedTail(R80BulkIndex index)throws IOException{
+        return R94Reconcile.tail(index.lastRow(),gridRows(),index.tail(),
+            (a,b)->readRawRange("A"+a+":L"+b,a==1&&b==1,a!=1||b!=1));
+    }
+    private boolean exactLedger(R80BulkIndex index)throws IOException{
+        R80BulkIndex fresh=new R80BulkIndex(index.scope);
+        PagedSheetRead.visit(gridRows(),R85HistoryRead.RAW_PAGE,
+            (a,b)->readRawRange("A"+a+":L"+b,false,true),fresh::observe);
+        return index.sameHistory(fresh);
+    }
     @Override public void finishBulkIndex(R80BulkIndex index)throws IOException{
         projectionReady=false;
         final long before=index.version();final int writes=index.writes();
         if(before<=0){cacheAdmission="revision unavailable";return;}
         try{
-            R92Revision.Result result=R92Revision.reconcile(before,writes,this::revision,
-                ()->index.matchesTail(readValues("A"+index.lastRow()+":L","UNFORMATTED_VALUE","cache tail",15000)),
-                ()->{
-                    // Late Drive version visibility is not proof of our own write.
-                    // Rebuild the exact literal ledger at the candidate revision and
-                    // compare every row (including other scopes and old observations).
-                    R80BulkIndex fresh=new R80BulkIndex(index.scope);
-                    PagedSheetRead.visit(gridRows(),R85HistoryRead.RAW_PAGE,
-                        (a,b)->readRawRange("A"+a+":L"+b,false,true),fresh::observe);
-                    return index.sameHistory(fresh);
-                });
-            revisionAccounting="before "+before+", after "+result.observed+", confirmed appends "+writes;
+            R94Reconcile.Result result=R94Reconcile.prove(before,writes,this::revision,
+                ()->verifyBoundedTail(index),()->exactLedger(index));
+            revisionAccounting="before "+before+", after "+result.revision+", confirmed appends "+writes;
             cacheAdmission=result.reason;
-            if(!result.accepted){clearBulkIndex();deleteIndexFile();return;}
-            index.version(result.observed);index.resetWrites();projectionReady=true;
-            rememberIndex(index);saveIndexFile(index);
-        }catch(IOException|RuntimeException ignored){clearBulkIndex();deleteIndexFile();cacheAdmission="optional check failed";}
+            if(!result.publication){clearBulkIndex();deleteIndexFile();return;}
+            // A new revision must not inherit an old projection proof.
+            if(result.revision!=before||!result.cache)index.projectionProof("");
+            index.version(result.revision);index.resetWrites();projectionReady=true;
+            if(result.cache){rememberIndex(index);saveIndexFile(index);}
+            else{clearBulkIndex();deleteIndexFile();}
+        }catch(IOException|RuntimeException ignored){clearBulkIndex();deleteIndexFile();cacheAdmission="ledger proof failed";}
+    }
+    @Override public void recoverPendingProjection(R80BulkIndex index)throws IOException{
+        if(!R88Projection.APPROVED.equals(trackerId)||projectionJournal==null)return;
+        if(R91ProjectionReceipt.recover(projectionJournal,trackerId,index.scope,new R88Projection.IO(){
+            public int capacity()throws IOException{return projectionCapacity();}
+            public long revision()throws IOException{return GoogleSheetsTransport.this.revision();}
+            public List<List<String>> read(int first,int last)throws IOException{return readProjection(first,last);}
+            public List<List<List<String>>> readPages(List<R89ReadBatch.Range> ranges)throws IOException{return readProjectionPages(ranges);}
+            public void replace(int capacity,List<List<String>> rows)throws IOException{throw new IOException("projection receipt pending");}
+        }))projectionReceiptState="previous write verified before append";
     }
     @Override public String publishProjection(R80BulkIndex index){
         if(!R88Projection.APPROVED.equals(trackerId))return "Spreadsheet roster: not enabled for this tracker.";
@@ -265,7 +279,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                 projectionCache="not retained: revision or acknowledgement";
                 if(cleanWrite[0]&&cleanExpansion[0]&&R93ProjectionReadback.canRetain(projectionBase,writtenRevision[0],1+expansionWrites[0])){
                     try{
-                        if(index.matchesTail(readValues("A"+index.lastRow()+":L","UNFORMATTED_VALUE","cache tail",15000))&&revision()==writtenRevision[0]){
+                        if(verifyBoundedTail(index)&&revision()==writtenRevision[0]){
                             index.version(writtenRevision[0]);index.projectionProof(proof);
                             rememberIndex(index);saveIndexFile(index);projectionCache="retained exact revision and projection";
                         }else projectionCache="not retained: tail or revision changed";

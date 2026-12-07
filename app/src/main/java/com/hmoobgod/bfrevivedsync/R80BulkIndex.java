@@ -18,6 +18,7 @@ final class R80BulkIndex {
         void appendIndexed(R80BulkIndex index,List<List<String>> rows)throws IOException;
         void finishBulkIndex(R80BulkIndex index)throws IOException;
         default boolean membershipEnabled(){return false;}
+        default void recoverPendingProjection(R80BulkIndex index)throws IOException{}
         default String publishProjection(R80BulkIndex index){return "";}
     }
     interface AppendIO {
@@ -216,6 +217,7 @@ final class R80BulkIndex {
     boolean matchesTail(List<List<String>> rows){return rows!=null&&rows.size()==1&&tail.equals(rows.get(0));}
     static SheetsWriter.Outcome publish(ProvisionalUnitSnapshot snapshot,R79BulkUpload.Progress progress,Backend backend)throws IOException{
         R80BulkIndex index=backend.readBulkIndex(snapshot.rows().get(0).get(1));
+        backend.recoverPendingProjection(index);
         ProvisionalUnitSnapshot changed=index.delta(snapshot);
         R86Membership manifest=backend.membershipEnabled()?R86Membership.from(snapshot):null;
         boolean membershipChanged=manifest!=null&&index.membership.changed(manifest);
