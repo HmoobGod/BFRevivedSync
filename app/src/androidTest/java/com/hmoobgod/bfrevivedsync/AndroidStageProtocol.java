@@ -225,7 +225,7 @@ final class AndroidStageProtocol {
                 case "preappend": tables.get("Metadata").get(1).set(1, "PRE_APPEND_ONLY"); break;
                 case "bad id": tables.get("Unit builds").get(1).set(0, "0"); break;
                 case "mismatch": tables.get("Unit builds").get(1).set(0, "999"); break;
-                case "typed value": ((List) tables.get("Equipment").get(1)).set(1, 123); break;
+                case "typed value": ((List) tables.get("Equipment")).set(1, Arrays.asList("1", 123)); break;
                 case "surrogate": tables.get("Equipment").get(1).set(1, String.valueOf((char) 0xd800)); break;
                 case "owner": grids.set(1, new AiStagePlan.Grid(target.get("Current roster"), 4, 2, "manual")); break;
                 case "trailing JSON": old += "{}"; break;

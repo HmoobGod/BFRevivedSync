@@ -57,12 +57,12 @@ import static org.junit.Assert.assertTrue;
 public final class AndroidRuntimeTest {
     private static final String PACKAGE = "com.hmoobgod.bfrevivedsync.diagnostic";
     private static final String HOME = "https://bfrevive.net/my-summoner/";
-    private static final String FIXTURE_HOME = HOME + "?bf_fixture=home";
     private static final String SESSION = "bf_fixture_session";
     private static final long UI_TIMEOUT = 20_000;
     private final Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
     private final UiDevice device = UiDevice.getInstance(instrumentation);
     private final AtomicInteger profileRequests = new AtomicInteger();
+    private int fixtureGeneration;
     private MainActivity activity;
     private WebView web;
 
@@ -400,11 +400,12 @@ public final class AndroidRuntimeTest {
         screenshot("synthetic-session-cleared");
     }
 
-    private void launchFixture(int profileStatus, int declaredCopies, boolean signedIn) {
+    private void launchFixture(int profileStatus, int declaredCopies, boolean signedIn) throws InterruptedException {
         launchFixture(profileStatus, declaredCopies, signedIn, null);
     }
 
-    private void launchFixture(int profileStatus, int declaredCopies, boolean signedIn, String profileBody) {
+    private void launchFixture(int profileStatus, int declaredCopies, boolean signedIn, String profileBody)
+            throws InterruptedException {
         if (web == null) {
             activity = launchActivity();
             // The app's initial origin load is blocked by the emulator firewall.
@@ -419,17 +420,27 @@ public final class AndroidRuntimeTest {
             });
         }
         assertNotNull(web);
+        String fixtureUrl = HOME + "?bf_fixture=" + (++fixtureGeneration);
         instrumentation.runOnMainSync(() -> {
             web.stopLoading();
             WebViewClient original = web.getWebViewClient();
             if (original instanceof FixtureClient) original = ((FixtureClient) original).production;
-            web.setWebViewClient(new FixtureClient(original, profileStatus, declaredCopies, signedIn, profileBody));
-            // The tests replace a previously installed fixture in the same activity once.
-            // Cache-Control on all fixture responses keeps that switch deterministic.
-            web.loadUrl(FIXTURE_HOME);
+            web.setWebViewClient(new FixtureClient(original, profileStatus, declaredCopies, signedIn,
+                profileBody, fixtureUrl));
+            web.loadUrl(fixtureUrl);
         });
-        visible(signedIn ? "Fixture Items" : "Synthetic sign-in page");
         visible("Revived page loaded");
+        String marker = signedIn ? "Fixture Items" : "Synthetic sign-in page";
+        String ready = "location.href === " + JSONObject.quote(fixtureUrl) + " && document.readyState === 'complete'"
+            + " && document.body !== null && document.body.textContent.includes(" + JSONObject.quote(marker) + ")";
+        // A rendered WebView can retain stale accessibility nodes during a same-origin navigation.
+        long deadline = SystemClock.elapsedRealtime() + UI_TIMEOUT;
+        do {
+            if ("true".equals(evaluate(ready))) return;
+            SystemClock.sleep(75);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        screenshot("webview-fixture-not-ready");
+        throw new AssertionError("Synthetic WebView document did not finish loading: " + marker);
     }
 
     private MainActivity launchActivity() {
@@ -501,20 +512,22 @@ public final class AndroidRuntimeTest {
         private final WebViewClient production;
         private final int profileStatus, declaredCopies;
         private final boolean signedIn;
-        private final String profileBody;
+        private final String profileBody, fixtureUrl;
 
-        FixtureClient(WebViewClient production, int profileStatus, int declaredCopies, boolean signedIn, String profileBody) {
+        FixtureClient(WebViewClient production, int profileStatus, int declaredCopies, boolean signedIn,
+                String profileBody, String fixtureUrl) {
             this.production = production;
             this.profileStatus = profileStatus;
             this.declaredCopies = declaredCopies;
             this.signedIn = signedIn;
             this.profileBody = profileBody;
+            this.fixtureUrl = fixtureUrl;
         }
 
         @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             Uri url = request.getUrl();
             if ("GET".equals(request.getMethod()) && MainActivity.trusted(url)
-                && (url.getQuery() == null || FIXTURE_HOME.equals(url.toString()))) {
+                && (url.getQuery() == null || fixtureUrl.equals(url.toString()))) {
                 String path = url.getPath();
                 if ("/my-summoner/".equals(path)) {
                     return response("text/html", 200, "OK", signedIn
