@@ -26,6 +26,11 @@ public final class R94ReconcileTest {
         check(!R94Reconcile.prove(220,1,()->220,()->true,()->true).publication,"unsettled revision blocks");
         long[] versions={221,221,222};int[] i={0};
         check(!R94Reconcile.prove(220,1,()->versions[i[0]++],()->false,()->true).publication,"concurrent change blocks");
+        List<String> account=row("counter");account.set(2,"ACCOUNT");
+        List<String> unit=row("unit");unit.set(2,"UNITS");
+        check(R94Reconcile.accountOnly(Arrays.asList(account,account)),"counter-only repair eligible");
+        check(!R94Reconcile.accountOnly(Arrays.asList(account,unit)),"unit changes do not prepublish stale roster");
+        check(!R94Reconcile.accountOnly(Collections.emptyList()),"empty delta uses normal path");
         System.out.println(n+" R94 bounded tail and publication reconciliation assertions passed");
     }
 }

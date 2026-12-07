@@ -6,6 +6,11 @@ import java.util.List;
  * stable exact ledger proof; neither permits an unverified write retry. */
 final class R94Reconcile {
     static final int PAGE=1000;
+    static boolean accountOnly(List<List<String>> rows){
+        if(rows==null||rows.isEmpty())return false;
+        for(List<String> row:rows)if(row==null||row.size()!=12||!"ACCOUNT".equals(row.get(2)))return false;
+        return true;
+    }
     static boolean tail(int last,int capacity,List<String> expected,PagedSheetRead.Reader raw)throws IOException{
         if(last<1||capacity<last||capacity>PagedSheetRead.MAX_ROWS||expected==null||expected.size()!=12)
             throw new IOException("Invalid managed grid row count");

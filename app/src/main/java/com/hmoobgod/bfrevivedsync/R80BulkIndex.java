@@ -19,6 +19,7 @@ final class R80BulkIndex {
         void finishBulkIndex(R80BulkIndex index)throws IOException;
         default boolean membershipEnabled(){return false;}
         default void recoverPendingProjection(R80BulkIndex index)throws IOException{}
+        default R80BulkIndex repairBeforeAccountAppend(R80BulkIndex index)throws IOException{return index;}
         default String publishProjection(R80BulkIndex index){return "";}
     }
     interface AppendIO {
@@ -221,6 +222,11 @@ final class R80BulkIndex {
         ProvisionalUnitSnapshot changed=index.delta(snapshot);
         R86Membership manifest=backend.membershipEnabled()?R86Membership.from(snapshot):null;
         boolean membershipChanged=manifest!=null&&index.membership.changed(manifest);
+        if(manifest!=null&&!membershipChanged&&changed!=null&&R94Reconcile.accountOnly(changed.rows())){
+            index=backend.repairBeforeAccountAppend(index);
+            changed=index.delta(snapshot);
+            membershipChanged=index.membership.changed(manifest);
+        }
         List<List<List<String>>> fields=changed==null?Collections.emptyList():ProvisionalUnitChunks.partition(changed,R79BulkUpload.MAX_BYTES,R79BulkUpload.MAX_ROWS);
         List<List<String>> manifestRows=membershipChanged?manifest.rows():Collections.emptyList();
         List<List<List<String>>> plan=new ArrayList<>(fields);
