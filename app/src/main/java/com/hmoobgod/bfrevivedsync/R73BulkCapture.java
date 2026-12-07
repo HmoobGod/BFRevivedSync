@@ -189,6 +189,7 @@ final class R73BulkCapture {
                 coverage(records,"Elgif / Omni boost / evolution ID","elgif_id","omni_boost","evolution_id") +
                 omniSummary(records,expected) +
                 candidateSummary(data.optJSONObject("candidateCounts"),expected) +
+                detailSummary(data.optJSONObject("detailCounts"),expected) +
                 ("UNVERIFIED".equals(scope)?"\nIncremental matching is unavailable for this capture.":"");
             web.post(() -> {
                 if (!active || current != generation || !ITEMS.equals(web.getUrl())) return;
@@ -211,6 +212,19 @@ final class R73BulkCapture {
             if(value!=null){levels[Integer.parseInt(value)]++;known++;}
         }
         return "\nValidated Omni boost distribution: 0="+levels[0]+", +1="+levels[1]+", +2="+levels[2]+", +3="+levels[3]+", unknown="+(expected-known)+".\n";
+    }
+    private static String detailSummary(JSONObject counts,int expected)throws JSONException{
+        if(counts==null)return "";
+        String[] keys={"elgif","extra_skill_id","extra_passive_skill_id","extra_skill","elgif_id","sp_object","sp_options_array","sp_skill_objects","sp_skill_scalar_ids"};
+        if(counts.length()!=keys.length)throw new JSONException("detail count shape");
+        StringBuilder result=new StringBuilder("\nElgif/SP candidate shapes (diagnostic counts only):");
+        for(String key:keys){
+            Object raw=counts.get(key);
+            if(!(raw instanceof Integer))throw new JSONException("detail count type");
+            int n=(Integer)raw;if(n<0||n>expected)throw new JSONException("detail count");
+            result.append("\n").append(key).append(" — ").append(n);
+        }
+        return result.append('\n').toString();
     }
     private static String candidateSummary(JSONObject counts,int expected)throws JSONException{
         if(counts==null)return "";

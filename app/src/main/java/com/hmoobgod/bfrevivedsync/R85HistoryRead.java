@@ -14,7 +14,9 @@ final class R85HistoryRead {
             boolean gap=false;
             for(int a=start;a<=end;a+=RAW_PAGE){
                 int b=Math.min(end,a+RAW_PAGE-1);
-                List<List<String>> rows=raw.read(a,b);
+                List<List<String>> rows;
+                try{rows=raw.read(a,b);}
+                catch(SocketTimeoutException failed){throw new IOException("Raw history fallback timed out",failed);}
                 if(rows==null||rows.size()>b-a+1)throw new IOException("Invalid range response");
                 for(List<String> row:rows){
                     if(row==null)throw new IOException("Invalid row");

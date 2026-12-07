@@ -151,3 +151,22 @@ test('R83 maps validated Omni levels, rejects conflicts and never invents zero',
   const output=root.__bfBulkCapture.take();
   assert.deepEqual(Array.from(output.units,u=>u.fields.omni_boost),['0','1','2','3','3',undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,'2']);
 });
+
+
+test('R85 detail diagnostics count only candidate shapes and never export their values',async()=>{
+  const {root,Response}=setup();
+  const copies=[{user_unit_id:1,unit_id:100,elgif:{secret:'private-elgif'},extra_skill_id:7,sp:{options:[{skills:[{id:5,secret:'private-skill'}]}]}},
+    {user_unit_id:2,unit_id:100,sp:{options:[{skills:[1,2]}]}}];
+  await new Response(url,profile(copies)).json();await settled();
+  const out=root.__bfBulkCapture.take();
+  assert.equal(out.detailCounts.elgif,1);
+  assert.equal(out.detailCounts.extra_skill_id,1);
+  assert.equal(out.detailCounts.sp_object,2);
+  assert.equal(out.detailCounts.sp_options_array,2);
+  assert.equal(out.detailCounts.sp_skill_objects,1);
+  assert.equal(out.detailCounts.sp_skill_scalar_ids,1);
+  assert.equal(out.units[0].fields.elgif_id,undefined);
+  assert.equal(out.units[0].fields.sp_skill_ids,undefined);
+  assert.equal(out.units[1].fields.sp_skill_ids,'1,2');
+  assert.doesNotMatch(JSON.stringify(out),/private-elgif|private-skill/);
+});

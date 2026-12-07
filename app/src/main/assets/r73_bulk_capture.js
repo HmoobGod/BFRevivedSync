@@ -48,11 +48,28 @@
     // OmniPlus schema establishes 0..3; other candidate fields remain count-only.
     const candidates = ['omni_level','fe_sp','fe_used_sp','fe_max_sp','fe_skill_info','extra_passive_skill_id2','add_extra_passive_skill_id'];
     const candidateCounts = Object.fromEntries(candidates.map(key => [key,0]));
+    // Only count shapes of possible fields; never transfer candidate values.
+    const extraCandidates=['elgif','extra_skill_id','extra_passive_skill_id','extra_skill','elgif_id'];
+    const detailCounts=Object.fromEntries(extraCandidates.map(key=>[key,0]));
+    Object.assign(detailCounts,{sp_object:0,sp_options_array:0,sp_skill_objects:0,sp_skill_scalar_ids:0});
     for (const row of profile.units) {
       if (!obj(row)) return {code:'COPY_SHAPE'};
       const copy = id(row.user_unit_id), species = id(row.unit_id);
       if (!copy || !species || unique.has(copy)) return {code:'COPY_ID'};
       unique.add(copy);
+      for(const key of extraCandidates)if(own(row,key)&&row[key]!==null&&row[key]!==undefined)detailCounts[key]++;
+      if(obj(row.sp)){
+        detailCounts.sp_object++;
+        if(Array.isArray(row.sp.options)){
+          detailCounts.sp_options_array++;
+          const options=row.sp.options;
+          if(options.length<=32&&options.every(o=>obj(o)&&Array.isArray(o.skills))){
+            const skills=options.flatMap(o=>o.skills);
+            if(skills.length&&skills.length<=128&&skills.every(obj))detailCounts.sp_skill_objects++;
+            if(skills.length&&skills.length<=128&&skills.every(v=>id(v)!==null))detailCounts.sp_skill_scalar_ids++;
+          }
+        }
+      }
       for (const key of candidates) if (own(row,key) && row[key] !== null && row[key] !== undefined) candidateCounts[key]++;
       const out = fields(row,['level','max_level','rarity','cost','bb_level','sbb_level','exp','sphere_slots'],
         ['name','type','element'],['locked','maxed']);
@@ -137,7 +154,7 @@
           .map(([key,count]) => key + ':' + count).join(',');
       }
     }
-    return {code:'READY', expected, detailed, units, items, squads, account, candidateCounts};
+    return {code:'READY', expected, detailed, units, items, squads, account, candidateCounts, detailCounts};
   }
 
   async function accountScope(body) {
