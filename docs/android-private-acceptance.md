@@ -44,3 +44,17 @@ On the default manual tab, set a synthetic text cell, a formula and a note. Veri
 | Preservation | Manual text, formula and note remain identical. The independent Android synthetic regression suite still passes. |
 
 Keep private acceptance evidence to pass/fail outcomes, allowed operation names, counts and elapsed time. Keep workbook IDs, tab contents, account details, auth responses, cookies, tokens, screen captures and device/AVD data on the private host. Version 87 remains unsigned until the real foreground acceptance checks pass. Platform references include the [Android Google Picker](https://developers.google.com/workspace/drive/picker/guides/desktop-mobile-picker), [Android certificate registration](https://developers.google.com/android/guides/client-auth) and [Drive version semantics](https://developers.google.com/workspace/drive/api/reference/rest/v3/files).
+
+## Synthetic private-package verification
+
+Android 14 run `47946472918`, job `147073156664`, passed all 13 existing tests plus the new private-acceptance test at commit `ddc079e4823402da6f95a4d6d36f1f61841a6ad7`, tree `b1765051cbbb25372109b076e6c7b8b1c981c7aa`. The private package used a fictional workbook and in-process transport. It refused the designated production workbook, an unrelated workbook and a mismatched Picker result. It wrote zero requests when the disposable fixture lacked approval, verified all eight tables for the prepared 72-copy fixture and wrote zero requests on unchanged sync. Existing large-inventory, incremental, pointer-last, recovery, session and Downloads checks passed again. The recovered export still matched all 177 RAW chunks, both pointer bodies, both fingerprints and the file journal byte for byte with Python. [Android run](https://github.com/HmoobGod/BFRevivedSync/actions/runs/47946472918) · [GitHub artifact 16117046484](https://github.com/HmoobGod/BFRevivedSync/actions/runs/47946472918/artifacts/16117046484) · [Drive evidence](https://drive.google.com/file/d/1_vDdGfyY0_xGRrXAHtZmkQCLbX94eAck/view)
+
+| Evidence file | SHA-256 |
+| --- | --- |
+| Evidence ZIP | `f37f90fc50e675132de99787532f36a9cf8094c56080ba443d723be6286d0794` |
+| `exact-source.zip` | `65173b9e06f2c9b3a737b3d1f5c578d7840ddec9dbfe83986b84c17cf65c6f46` |
+| `app-debug.apk` | `b2fab49a1c98492a6312d4fa962f7ba1dff137fd47b6e23a3fb0791db12a7cdf` |
+| `app-debug-androidTest.apk` | `17ad86c9b18f1554b7a644080e3bb3f221ad210debbb616240183c0fb0c9d514` |
+| `app-release-unsigned.apk` | `4c387baaf2253abc6f934555edd3bb17c17069b7108978b7fdc057575d35f431` |
+
+Private production acceptance is pending. The Work host had no Android runtime, ADB, KVM device or attached interactive private Android device. The prerequisites are a private Play-enabled device or persistent Google Play AVD with a stable local debug certificate, an explicitly approved disposable workbook, and an Android OAuth registration for the acceptance package and that certificate. My Summoner sign-in, Google consent, real Drive revision behavior and silent background resume still require that session. The live tracker and game account were untouched. The verified R98 release candidate and the R95, R96 and R97 recovery points remain preserved.
