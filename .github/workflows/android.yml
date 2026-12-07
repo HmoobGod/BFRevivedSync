@@ -163,7 +163,41 @@ jobs:
           node --test tests/r68_sp_effects_test.cjs
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R68SpEffectsTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R68SpEffectsTest
-          node --test tests/r69_sphere_cards_test.cjs
+          node --test tests/r69_sphere_cards_test.cjs tests/r71_bulk_probe_test.cjs tests/r73_bulk_capture_test.cjs
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R74BulkDeltaTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.R74BulkDeltaTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R77SheetsRateLimitTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.R77SheetsRateLimitTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R79BulkRecoveryTest.java
+          java -Xmx512m -cp "$out" com.hmoobgod.bfrevivedsync.R79BulkRecoveryTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R80BulkIndexTest.java
+          java -Xmx512m -cp "$out" com.hmoobgod.bfrevivedsync.R80BulkIndexTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R81RawReadbackTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.R81RawReadbackTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R82SyncPolicyTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.R82SyncPolicyTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R83HeaderOmniTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.R83HeaderOmniTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R84DashboardTest.java
+          java -cp "$out" com.hmoobgod.bfrevivedsync.R84DashboardTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R85HistoryAuditTest.java
+          java -Xmx512m -cp "$out" com.hmoobgod.bfrevivedsync.R85HistoryAuditTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R86MembershipTest.java
+          java -Xmx512m -cp "$out" com.hmoobgod.bfrevivedsync.R86MembershipTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R87RosterCacheTest.java
+          java -Xmx512m -cp "$out" com.hmoobgod.bfrevivedsync.R87RosterCacheTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R88ProjectionTest.java
+          java -Xmx512m -cp "$out" com.hmoobgod.bfrevivedsync.R88ProjectionTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R89PerformanceTest.java
+          java -Xmx512m -cp "$out" com.hmoobgod.bfrevivedsync.R89PerformanceTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R90RawFirstTest.java
+          java -Xmx512m -cp "$out" com.hmoobgod.bfrevivedsync.R90RawFirstTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R91ProjectionReceiptTest.java
+          java -Xmx512m -cp "$out" com.hmoobgod.bfrevivedsync.R91ProjectionReceiptTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R92RevisionTest.java
+          java -Xmx512m -cp "$out" com.hmoobgod.bfrevivedsync.R92RevisionTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R93ProjectionReadbackTest.java
+          java -Xmx512m -cp "$out" com.hmoobgod.bfrevivedsync.R93ProjectionReadbackTest
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R69SphereCardsTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R69SphereCardsTest
           python3 tests/r54_activity_wiring_test.py
@@ -171,6 +205,11 @@ jobs:
           java -cp "$out" com.hmoobgod.bfrevivedsync.R55TrackerViewTest
           python3 tests/r55_managed_views_test.py
           python3 tests/r61_equipment_view_test.py
+          python3 tests/r76_bulk_views_test.py
+          python3 tests/r78_bulk_toolbar_test.py
+          python3 tests/r84_dashboard_test.py
+          python3 tests/r84_omni_projection_test.py
+          python3 tests/r86_current_roster_test.py
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R56OpenedUploadTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R56OpenedUploadTest
           python3 tests/r56_activity_wiring_test.py
@@ -203,14 +242,23 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - run: gradle --no-daemon :app:assembleDebug :app:assembleRelease
+      - run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+      - name: R81 JSON fixture test receipt
+        run: |
+          python3 - <<'PY'
+          import pathlib,xml.etree.ElementTree as ET
+          p=pathlib.Path('app/build/test-results/testDebugUnitTest/TEST-com.hmoobgod.bfrevivedsync.R81GridJsonTest.xml')
+          root=ET.parse(p).getroot()
+          assert int(root.attrib['tests'])==7 and int(root.attrib['failures'])==0 and int(root.attrib['errors'])==0
+          print('7 R81 raw GridData JSON fixture tests passed')
+          PY
       - name: APK receipt
         run: |
           sha256sum app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r69-owned-sphere-cards
+          name: bf-sync-r93-projection-readback
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
@@ -237,12 +285,12 @@ jobs:
 
       - name: Exact source backup
         run: |
-          git archive --format=zip --output="$RUNNER_TEMP/bf-sync-r69-source.zip" HEAD
-          git rev-parse HEAD > "$RUNNER_TEMP/bf-sync-r69-source-commit.txt"
+          git archive --format=zip --output="$RUNNER_TEMP/bf-sync-r93-source.zip" HEAD
+          git rev-parse HEAD > "$RUNNER_TEMP/bf-sync-r93-source-commit.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r69-source
+          name: bf-sync-r93-source
           path: |
-            ${{ runner.temp }}/bf-sync-r69-source.zip
-            ${{ runner.temp }}/bf-sync-r69-source-commit.txt
+            ${{ runner.temp }}/bf-sync-r93-source.zip
+            ${{ runner.temp }}/bf-sync-r93-source-commit.txt
           if-no-files-found: error
