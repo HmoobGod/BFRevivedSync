@@ -16,6 +16,13 @@ bash tests/android/isolate-emulator.sh | tee "$evidence/emulator.txt"
 adb logcat -c
 adb shell svc power stayon true
 adb shell locksettings set-disabled true
+# The Google launcher can show its own ANR over this disposable emulator's app.
+# Tests start the diagnostic activity explicitly and do not use the launcher.
+launcher=com.google.android.apps.nexuslauncher
+if adb shell pm path "$launcher" | grep -q '^package:'; then
+    adb shell am force-stop "$launcher"
+    adb shell pm disable-user --user 0 "$launcher"
+fi
 adb install app/build/outputs/apk/debug/app-debug.apk
 adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 
@@ -47,6 +54,7 @@ for method in "${test_methods[@]}"; do
         echo "FAIL $method"
         adb exec-out screencap -p > "$evidence/$method-failure.png" || true
         adb shell dumpsys window | sed -n '/mCurrentFocus=/p; /mFocusedApp=/p; /mShowingLockscreen=/p'             > "$evidence/$method-window.txt" || true
+        adb shell dumpsys activity lastanr > "$evidence/$method-last-anr.txt" || true
         failed=1
     fi
 done

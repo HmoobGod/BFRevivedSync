@@ -98,6 +98,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: bash tests/android/run-instrumentation.sh
       - name: Stage the Android-generated fixture in the offline backend
+        if: ${{ !cancelled() && (success() || hashFiles('android-evidence/ai-export-fixture.json') != '') }}
         run: |
           set -o pipefail
           python3 offline/ai/verify_android_export.py android-evidence/ai-export-fixture.json | tee android-evidence/ai-staged-integration.txt
