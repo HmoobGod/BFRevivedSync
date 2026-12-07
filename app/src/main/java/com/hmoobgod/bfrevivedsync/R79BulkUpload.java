@@ -82,6 +82,9 @@ final class R79BulkUpload {
             if(m.equals("Unexpected managed row shape or gap")||m.equals("Managed header mismatch")||m.equals("Unexpected non-text cell in owned tab"))
                 return "Managed tracker structure did not match the expected schema.";
             if(m.equals("Google authorization required"))return "Google authorization is required.";
+            if(m.equals("Workbook is not configured for AI publication")||m.equals("Managed AI pointer is missing")||
+                m.equals("Invalid AI publication pointer"))return "The workbook needs its AI publication marker and managed pointer.";
+            if(m.equals("Private acceptance workbook changed during the preflight"))return "The acceptance workbook changed during verification.";
         }
         return "Bulk upload interrupted or unconfirmed; exact remote error unavailable.";
     }

@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
 
 /** Strict in-process HTTP fixture. No URL is handed to the operating system for connection. */
 final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactory {
-    static final String TRACKER = R88Projection.APPROVED;
+    static final String TRACKER = TrackerBinding.APPROVED;
     private static final String SHEETS = "/v4/spreadsheets/" + TRACKER;
     private static final Pattern RANGE = Pattern.compile("'([^']+)'!A([1-9][0-9]*):([LI])([1-9][0-9]*)");
     enum Fault { NONE, SHEETS_429, UNCOMMITTED_TIMEOUT, CORRUPT_APPEND_READBACK }

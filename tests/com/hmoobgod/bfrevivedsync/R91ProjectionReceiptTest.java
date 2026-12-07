@@ -23,6 +23,7 @@ public final class R91ProjectionReceiptTest {
         check(R91ProjectionReceipt.decode(journal.bytes).proof.equals(receipt.proof),"round trip");
         int writes=io.writes;
         rejects(()->R91ProjectionReceipt.recover(journal,TRACKER,SCOPE,io));
+        rejects(()->R91ProjectionReceipt.recover(journal,"different-acceptance-workbook",SCOPE,io));
         check(journal.bytes!=null&&io.writes==writes&&journal.clears==0,"old table cannot authorize another write");
         rejects(()->R91ProjectionReceipt.recover(journal,TRACKER,SCOPE.replace('a','b'),io));
         io.replace(io.capacity(),next);

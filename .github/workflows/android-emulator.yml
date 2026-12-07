@@ -1,7 +1,7 @@
 name: Android emulator
 on:
   push:
-    branches: [main, r95-android-instrumentation, r96-android-sync, r97-android-staged, r97-simulated-staging-transport, r98-foreground-release]
+    branches: [main, r95-android-instrumentation, r96-android-sync, r97-android-staged, r97-simulated-staging-transport, r98-foreground-release, r98-private-acceptance]
     paths: ['app/**', 'tests/android/**', 'tests/com/**', 'offline/ai/**', '*.gradle', 'gradle.properties', '.github/workflows/android-emulator.yml']
   pull_request:
     branches: [main, r95-account-envelope]
@@ -80,6 +80,11 @@ jobs:
         env:
           BF_CI_CENTRAL_MIRROR: 'true'
         run: bash tests/android/build-apks.sh
+      - name: Build the private acceptance package with a fictional workbook binding
+        env:
+          BF_CI_CENTRAL_MIRROR: 'true'
+        run: |
+          gradle --no-daemon -PbfAcceptanceFixture=true :app:assemblePrivateAcceptance :app:assemblePrivateAcceptanceAndroidTest
       - name: Record APK and source receipts
         run: |
           mkdir -p android-evidence
@@ -99,7 +104,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash tests/android/run-instrumentation.sh
+          script: bash tests/android/run-instrumentation.sh && bash tests/android/run-instrumentation.sh privateAcceptance
       - name: Compare Android staging plans and journal byte for byte with Python
         if: ${{ !cancelled() && (success() || hashFiles('android-evidence/ai-export-fixture.json') != '') }}
         run: |

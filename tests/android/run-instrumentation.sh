@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-package=com.hmoobgod.bfrevivedsync.diagnostic
+variant=${1:-debug}
+case "$variant" in
+    debug) package=com.hmoobgod.bfrevivedsync.diagnostic; evidence=android-evidence ;;
+    privateAcceptance) package=com.hmoobgod.bfrevivedsync.acceptance; evidence=android-evidence/private-acceptance ;;
+    *) exit 2 ;;
+esac
 test_class=com.hmoobgod.bfrevivedsync.AndroidRuntimeTest
-evidence=android-evidence
 mkdir -p "$evidence"
 
 collect_evidence() {
@@ -25,8 +29,8 @@ adb shell svc power stayon true
 adb shell locksettings set-disabled true
 # Reset an unrelated launcher ANR on the disposable test guest.
 launcher=com.google.android.apps.nexuslauncher
-adb install app/build/outputs/apk/debug/app-debug.apk
-adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb install "app/build/outputs/apk/$variant/app-$variant.apk"
+adb install -t "app/build/outputs/apk/androidTest/$variant/app-$variant-androidTest.apk"
 
 test_methods=(
     bulkReviewUsesRealWebViewAndRejectsIncompleteProfile
@@ -43,6 +47,9 @@ test_methods=(
     seedPersistentSession
     retainsAndClearsSessionAfterProcessRestart
 )
+if [[ "$variant" == privateAcceptance ]]; then
+    test_methods=(privateAcceptanceRejectsOtherWorkbooksBeforeWrites)
+fi
 
 failed=0
 for method in "${test_methods[@]}"; do

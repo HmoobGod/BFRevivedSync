@@ -8,7 +8,7 @@ final class R91ProjectionReceipt {
     final String tracker,scope,proof;
     final int capacity;
     R91ProjectionReceipt(String tracker,String scope,int capacity,String proof)throws IOException{
-        if(!R88Projection.APPROVED.equals(tracker)||!R74BulkDelta.validScope(scope)||capacity<3||capacity>R88Projection.MAX_ROWS||proof==null||!proof.matches("[0-9a-f]{64}"))throw new IOException("projection receipt invalid");
+        if(!TrackerTarget.isId(tracker)||!R74BulkDelta.validScope(scope)||capacity<3||capacity>R88Projection.MAX_ROWS||proof==null||!proof.matches("[0-9a-f]{64}"))throw new IOException("projection receipt invalid");
         this.tracker=tracker;this.scope=scope;this.capacity=capacity;this.proof=proof;
     }
     static R91ProjectionReceipt create(String tracker,String scope,int capacity,List<List<String>> rows)throws IOException{

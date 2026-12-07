@@ -20,7 +20,7 @@ import android.widget.Toast;
 
 public final class MainActivity extends Activity {
     private static final String HOME = "https://bfrevive.net/my-summoner/";
-    private static final String BULK_TRACKER = "12sx7-_t9T0k2UdcNzR6ofUT4jUaHvh_mhGjFenxFoEo";
+    private static final String BULK_TRACKER = TrackerBinding.APPROVED;
     private static final String SYNC_ALL_LABEL = "Sync All";
     private static final String SCAN_PAGE_LABEL = "Scan page";
     private WebView web;
@@ -939,8 +939,8 @@ public final class MainActivity extends Activity {
     /** Open only the already approved tracker in a normal external browser. No OAuth token or game data is passed. */
     private void openMaterializedRoster(){
         if(!foreground||domFlow||categoryBusy||checkpointBusy||checkingSheets||STORE_WORK.get())return;
-        if(!R88Projection.APPROVED.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))){status.setText("Approve the designated tracker first.");return;}
-        try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://docs.google.com/spreadsheets/d/"+R88Projection.APPROVED+"/edit#gid="+R88Projection.ID)));}
+        if(!BULK_TRACKER.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))){status.setText("Approve the designated tracker first.");return;}
+        try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://docs.google.com/spreadsheets/d/"+BULK_TRACKER+"/edit#gid="+R88Projection.ID)));}
         catch(android.content.ActivityNotFoundException e){status.setText("No browser available to open the tracker.");}
     }
     private void openManagedRoster(){
@@ -2340,13 +2340,14 @@ public final class MainActivity extends Activity {
         pendingUploadAccount=null;pendingProvisional=null;pendingCategories=null;
         android.widget.EditText input=new android.widget.EditText(this);
         input.setSingleLine(true);input.setHint("Designated Google Sheets URL or ID");
-        input.setText(getPreferences(MODE_PRIVATE).getString("tracker",""));
+        input.setText(TrackerBinding.PRIVATE_ACCEPTANCE ? BULK_TRACKER : getPreferences(MODE_PRIVATE).getString("tracker",""));
         new AlertDialog.Builder(this).setTitle("Check designated tracker")
             .setMessage("Select the exact designated spreadsheet in Google’s file picker to grant per-file access. The app will only check the existing sync-tab header. No inventory will be sent.")
             .setView(input).setNegativeButton("Cancel",null)
             .setPositiveButton("Authorize",(d,w)->{
                 try{pendingTracker=TrackerTarget.parse(input.getText().toString());}
                 catch(IllegalArgumentException e){status.setText("Invalid tracker URL or ID.");return;}
+                if(!TrackerBinding.permits(pendingTracker)){finishCheck("Use the disposable acceptance workbook.");return;}
                 getPreferences(MODE_PRIVATE).edit().putString("tracker",pendingTracker).apply();
                 startSheetsAuth();
             }).show();
@@ -2386,6 +2387,7 @@ public final class MainActivity extends Activity {
     }
     private Runnable sheetsAuthorization=this::requestGoogleSheetsAuthorization;
     private void startSheetsAuth() {
+        if(!TrackerBinding.permits(pendingTracker)){finishCheck("Use the disposable acceptance workbook.");return;}
         try{GoogleSheetsTransport.checkQuota();}
         catch(SheetsRateLimit limited){finishCheck(limited.status());return;}
         checkingSheets=true;
@@ -2477,6 +2479,7 @@ public final class MainActivity extends Activity {
                 }
                 if(!SheetsSnapshot.HEADER.equals(transport.readHeader()))message="Sync tab header mismatch. Nothing sent.";
                 else {
+                transport.verifyPrivateDestination();
                 transport.recoverReceipt();
                 if(ai!=null)ai.resume();
                 if(categories!=null){

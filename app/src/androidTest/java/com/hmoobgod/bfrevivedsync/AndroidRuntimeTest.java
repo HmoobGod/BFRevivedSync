@@ -55,7 +55,7 @@ import static org.junit.Assert.assertTrue;
 
 @RunWith(AndroidJUnit4.class)
 public final class AndroidRuntimeTest {
-    private static final String PACKAGE = "com.hmoobgod.bfrevivedsync.diagnostic";
+    private static final String PACKAGE = BuildConfig.APPLICATION_ID;
     private static final String HOME = "https://bfrevive.net/my-summoner/";
     private static final String SESSION = "bf_fixture_session";
     private static final long UI_TIMEOUT = 20_000;
@@ -327,6 +327,42 @@ public final class AndroidRuntimeTest {
         assertEquals(reads, sheets.reads());
     }
 
+    @Test public void privateAcceptanceRejectsOtherWorkbooksBeforeWrites() throws Exception {
+        org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
+        assertEquals("com.hmoobgod.bfrevivedsync.acceptance", PACKAGE);
+        assertTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
+        assertEquals("BFRevivedAcceptanceFixture", SpreadsheetFixture.TRACKER);
+        org.junit.Assert.assertThrows(IllegalArgumentException.class,
+            () -> new GoogleSheetsTransport(R88Projection.APPROVED, () -> "synthetic-token"));
+        org.junit.Assert.assertThrows(IllegalArgumentException.class,
+            () -> new GoogleSheetsTransport("another-synthetic-workbook", () -> "synthetic-token"));
+        org.junit.Assert.assertThrows(java.io.IOException.class, () -> GoogleSheetsTransport.approvedForeground(
+            SpreadsheetFixture.TRACKER, "synthetic-token", Collections.singletonList(TrackerGrant.SCOPE),
+            R88Projection.APPROVED, true));
+
+        SpreadsheetFixture sheets = new SpreadsheetFixture(true);
+        launchFixture(200, 72, true, profile(72, 140));
+        Field authorization = MainActivity.class.getDeclaredField("sheetsAuthorization");
+        authorization.setAccessible(true);
+        instrumentation.runOnMainSync(() -> {
+            try { authorization.set(activity, (Runnable) () -> activity.syncAuthorizedSheets(sheets.transport())); }
+            catch (IllegalAccessException e) { throw new AssertionError(e); }
+        });
+        sheets.foregroundFault("no workbook approval");
+        sync("private-acceptance-unapproved", sheets, "Sync needs attention");
+        assertEquals("Unprepared destination blocks even the first ledger write", 0, sheets.writes());
+        assertEquals("", sheets.foregroundPointer());
+        click("Close");
+
+        sheets.foregroundFault("");
+        sync("private-acceptance-prepared", sheets, "All eight AI tables verified.");
+        assertForegroundTables(sheets, 72, 0);
+        assertForegroundMatchesPrivateExport(sheets);
+        int writes = sheets.writes();
+        sync("private-acceptance-unchanged", sheets, "AI tables unchanged and verified.");
+        assertEquals(writes, sheets.writes());
+    }
+
     @Test public void backgroundAiWorkerRunsWithoutAuthorizationWhenOff() throws Exception {
         Context context = instrumentation.getTargetContext();
         assertTrue(!AiBackgroundPublication.enabled(context, SpreadsheetFixture.TRACKER));
@@ -567,7 +603,7 @@ public final class AndroidRuntimeTest {
             instrumentation.runOnMainSync(() -> {
                 // Synthetic uploads use only the in-process Sheets connection.
                 assertTrue(activity.getPreferences(Context.MODE_PRIVATE).edit().putString("approved_tracker",
-                    "12sx7-_t9T0k2UdcNzR6ofUT4jUaHvh_mhGjFenxFoEo").commit());
+                    SpreadsheetFixture.TRACKER).commit());
                 web = findWebView(activity.findViewById(android.R.id.content));
             });
         }

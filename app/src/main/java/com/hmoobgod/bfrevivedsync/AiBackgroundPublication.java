@@ -37,11 +37,14 @@ public final class AiBackgroundPublication extends Worker {
     }
 
     static boolean enabled(Context context, String tracker) {
-        return R88Projection.APPROVED.equals(tracker) && tracker.equals(preferences(context).getString(APPROVED, ""));
+        return TrackerBinding.APPROVED.equals(tracker) && TrackerBinding.permits(tracker)
+            && tracker.equals(preferences(context).getString(APPROVED, ""));
     }
 
     static void enable(Context context, String tracker) {
-        if (R88Projection.APPROVED.equals(tracker)) preferences(context).edit().putString(APPROVED, tracker).apply();
+        if (TrackerBinding.APPROVED.equals(tracker) && TrackerBinding.permits(tracker)) {
+            preferences(context).edit().putString(APPROVED, tracker).apply();
+        }
     }
 
     static void disable(Context context) {
@@ -84,6 +87,7 @@ public final class AiBackgroundPublication extends Worker {
             GoogleSheetsTransport sheets = GoogleSheetsTransport.approvedForeground(tracker, auth.getAccessToken(),
                 auth.getGrantedScopes(), selected, false);
             if (!SheetsSnapshot.HEADER.equals(sheets.readHeader())) return Result.failure();
+            sheets.verifyPrivateDestination();
             new AiForegroundStage(context, sheets, tracker, scope).resume();
             return Result.success();
         } catch (SocketTimeoutException | TimeoutException | SheetsRateLimit | AiStagedPublisher.QuotaRejected

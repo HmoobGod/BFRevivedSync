@@ -160,7 +160,7 @@ final class AiForegroundStage {
         return names;
     }
 
-    private static int pointerId(List<AiStagePlan.Grid> grids) throws IOException {
+    static int pointerId(List<AiStagePlan.Grid> grids) throws IOException {
         int id = -1;
         for (AiStagePlan.Grid grid : grids) {
             if (!"pointer".equals(grid.owner)) continue;

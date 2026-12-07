@@ -94,7 +94,9 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
 
     GoogleSheetsTransport(String approvedTrackerId, AuthorizedToken auth, ConnectionFactory connections,
             R79BulkUpload.Pacer pacer, boolean foregroundAi) {
-        if(approvedTrackerId==null||!approvedTrackerId.matches("[A-Za-z0-9_-]{15,200}"))throw new IllegalArgumentException("Invalid approved tracker ID");
+        if (!TrackerTarget.isId(approvedTrackerId) || !TrackerBinding.permits(approvedTrackerId)) {
+            throw new IllegalArgumentException("Invalid approved tracker ID");
+        }
         this.auth=Objects.requireNonNull(auth);
         this.connections=Objects.requireNonNull(connections);
         this.pacer=Objects.requireNonNull(pacer);
@@ -106,7 +108,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     }
     static GoogleSheetsTransport approvedForeground(String tracker, String token, Collection<String> scopes,
             String picked, boolean picker) throws IOException {
-        if (!R88Projection.APPROVED.equals(tracker) || token == null || token.isEmpty()
+        if (!TrackerBinding.APPROVED.equals(tracker) || !TrackerBinding.permits(tracker) || token == null || token.isEmpty()
             || !TrackerGrant.allowed(tracker, scopes, picked, picker)) {
             throw new IOException("AI publication requires the designated tracker grant");
         }
@@ -146,6 +148,18 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     AiStageSheetsBackend foregroundStageBackend(String source) throws IOException {
         if (!foregroundAi) throw new IOException("Foreground AI publication is not authorized");
         return stageBackend(source, true);
+    }
+
+    void verifyPrivateDestination() throws IOException {
+        if (TrackerBinding.PRIVATE_ACCEPTANCE) {
+            AiStageSheetsBackend backend = stageBackend("", true);
+            AiStagedPublisher.Inspection workbook = backend.inspect();
+            int pointer = AiForegroundStage.pointerId(workbook.grids);
+            AiStagePlan.active(backend.pointer(pointer), workbook.grids);
+            if (backend.inspect().revision != workbook.revision) {
+                throw new IOException("Private acceptance workbook changed during the preflight");
+            }
+        }
     }
 
     private AiStageSheetsBackend stageBackend(String source, boolean foreground) {
@@ -305,7 +319,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         }catch(IOException|RuntimeException ignored){clearBulkIndex();deleteIndexFile();cacheAdmission="ledger proof failed";}
     }
     @Override public void recoverPendingProjection(R80BulkIndex index)throws IOException{
-        if(!R88Projection.APPROVED.equals(trackerId)||projectionJournal==null)return;
+        if(!TrackerBinding.APPROVED.equals(trackerId)||projectionJournal==null)return;
         if(R91ProjectionReceipt.recover(projectionJournal,trackerId,index.scope,new R88Projection.IO(){
             public int capacity()throws IOException{return projectionCapacity();}
             public long revision()throws IOException{return GoogleSheetsTransport.this.revision();}
@@ -315,7 +329,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         }))projectionReceiptState="previous write verified before append";
     }
     @Override public R80BulkIndex repairBeforeAccountAppend(R80BulkIndex index)throws IOException{
-        if(!R88Projection.APPROVED.equals(trackerId))return index;
+        if(!TrackerBinding.APPROVED.equals(trackerId))return index;
         String proof=R88Projection.digest(index.projection());
         if(index.canReuseProjection(proof,index.version())&&revision()==index.version()){
             preAppendProjection="already verified";
@@ -335,7 +349,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         return fresh;
     }
     @Override public String publishProjection(R80BulkIndex index){
-        if(!R88Projection.APPROVED.equals(trackerId))return "Spreadsheet roster: not enabled for this tracker.";
+        if(!TrackerBinding.APPROVED.equals(trackerId))return "Spreadsheet roster: not enabled for this tracker.";
         try{
             long started=System.nanoTime();
             final List<List<String>> rows=index.projection();

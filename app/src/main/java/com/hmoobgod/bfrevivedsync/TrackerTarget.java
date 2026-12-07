@@ -7,6 +7,7 @@ public final class TrackerTarget {
     private static final Pattern ID=Pattern.compile("[A-Za-z0-9_-]{15,200}");
     private static final Pattern URL=Pattern.compile("https://docs\\.google\\.com/spreadsheets/d/([A-Za-z0-9_-]{15,200})(?:/edit)?(?:\\?[^#\\s]*)?(?:#[^\\s]*)?");
     private TrackerTarget(){}
+    static boolean isId(String value) { return value != null && ID.matcher(value).matches(); }
     /** Managed view ID is reserved by the additive setup; never accept a caller-supplied URL or fragment. */
     public static String managedRosterUrl(String approvedId) {
         if(approvedId==null||!ID.matcher(approvedId).matches())throw new IllegalArgumentException("Approved tracker required");

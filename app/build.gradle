@@ -1,4 +1,18 @@
 plugins { id 'com.android.application' }
+
+def privateWorkbook = providers.environmentVariable('BF_ACCEPTANCE_WORKBOOK').getOrElse('')
+if (!privateWorkbook.isEmpty()) {
+    if (!(privateWorkbook ==~ /[A-Za-z0-9_-]{15,200}/) ||
+        privateWorkbook == '12sx7-_t9T0k2UdcNzR6ofUT4jUaHvh_mhGjFenxFoEo') {
+        throw new GradleException('A disposable acceptance workbook ID is required.')
+    }
+    if (providers.environmentVariable('CI').getOrElse('') == 'true') {
+        throw new GradleException('Private workbook binding is available only outside CI.')
+    }
+}
+def acceptanceFixture = providers.gradleProperty('bfAcceptanceFixture').getOrElse('false') == 'true'
+def acceptanceWorkbook = acceptanceFixture ? 'BFRevivedAcceptanceFixture' : privateWorkbook
+
 android {
     namespace 'com.hmoobgod.bfrevivedsync'
     compileSdk 34
@@ -9,8 +23,22 @@ android {
         versionCode 87
         versionName '0.87-foreground'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+        buildConfigField 'String', 'ACCEPTANCE_WORKBOOK', '""'
+        manifestPlaceholders = [appLabel: 'BF Sync Diagnostic']
     }
-    buildTypes { debug { applicationIdSuffix '.diagnostic' } }
+    buildFeatures { buildConfig true }
+    buildTypes {
+        debug { applicationIdSuffix '.diagnostic' }
+        if (!acceptanceWorkbook.isEmpty()) {
+            privateAcceptance {
+                initWith debug
+                applicationIdSuffix '.acceptance'
+                manifestPlaceholders = [appLabel: 'BF Sync Private Acceptance']
+                buildConfigField 'String', 'ACCEPTANCE_WORKBOOK', '"' + acceptanceWorkbook + '"'
+            }
+        }
+    }
+    if (acceptanceFixture) testBuildType 'privateAcceptance'
     compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
     sourceSets {
         main.java.srcDir rootProject.file('recovered/bf-sync-r01/src')
