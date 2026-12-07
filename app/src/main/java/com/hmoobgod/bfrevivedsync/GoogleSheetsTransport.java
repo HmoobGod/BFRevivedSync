@@ -173,7 +173,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         if(before<=0){cacheAdmission="revision unavailable";return;}
         try{
             R92Revision.Result result=R92Revision.reconcile(before,writes,this::revision,
-                ()->index.matchesTail(readRawRange("A"+index.lastRow()+":L")),
+                ()->index.matchesTail(readValues("A"+index.lastRow()+":L","UNFORMATTED_VALUE","cache tail",15000)),
                 ()->{
                     // Late Drive version visibility is not proof of our own write.
                     // Rebuild the exact literal ledger at the candidate revision and
