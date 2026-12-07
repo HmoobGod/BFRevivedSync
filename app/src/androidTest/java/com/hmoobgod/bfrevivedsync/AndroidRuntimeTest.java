@@ -6,6 +6,8 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.SystemClock;
+import android.os.Debug;
+import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
@@ -28,7 +30,9 @@ import org.junit.runner.RunWith;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.lang.reflect.Field;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -50,6 +54,7 @@ public final class AndroidRuntimeTest {
     private final Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
     private final UiDevice device = UiDevice.getInstance(instrumentation);
     private final AtomicInteger profileRequests = new AtomicInteger();
+    private MainActivity activity;
     private WebView web;
 
     @Test public void bulkReviewUsesRealWebViewAndRejectsIncompleteProfile() throws Exception {
@@ -101,6 +106,141 @@ public final class AndroidRuntimeTest {
 
     @Test public void sheetsPublicationUsesIndexedReadbackAndStopsOnErrors() throws Exception {
         R95PreAppendFlowTest.main(new String[0]);
+    }
+
+    @Test public void syncAllExercisesSheetsWireAndRecovers() throws Exception {
+        final int copies = 256;
+        final SpreadsheetFixture sheets = new SpreadsheetFixture();
+        launchFixture(200, copies, true, profile(copies, 140));
+        Field authorization = MainActivity.class.getDeclaredField("sheetsAuthorization");
+        authorization.setAccessible(true);
+        instrumentation.runOnMainSync(() -> {
+            try {
+                authorization.set(activity, (Runnable) () -> activity.syncAuthorizedSheets(sheets.transport()));
+            } catch (IllegalAccessException e) {
+                throw new AssertionError(e);
+            }
+        });
+
+        sync("initial-256-copies", sheets, "Bulk profile: written.");
+        assertTrue("Large inventory split into bounded field and membership writes", sheets.appends() > 1);
+        assertRoster(sheets, copies, "140");
+        assertLedgerField(sheets.ledger(), "bulk-1", "sphere_by_slot", "9001,empty");
+        assertLedgerField(sheets.ledger(), "bulk-1", "sp_skill_ids", "712,713");
+        assertLedgerField(sheets.ledger(), "bulk-1", "imp_hp", "100");
+        assertLedgerField(sheets.ledger(), "bulk-1", "omni_boost", "3");
+        assertLedgerField(sheets.ledger(), "bulk-1-1", "slot_1_copy_id", "1");
+        assertLedgerField(sheets.ledger(), "bulk-1-1", "slot_1_leader", "true");
+        screenshot("integrated-android-sync");
+
+        List<List<String>> original = sheets.ledger();
+        int writes = sheets.writes();
+        sync("unchanged", sheets, "Bulk profile: no changed fields.");
+        assertEquals("No POST for unchanged data", writes, sheets.writes());
+        assertEquals(original, sheets.ledger());
+
+        launchFixture(200, copies, true, profile(copies, 141));
+        int appends = sheets.appends();
+        sync("incremental", sheets, "Bulk profile: written.");
+        assertEquals(appends + 1, sheets.appends());
+        assertEquals(original, sheets.ledger().subList(0, original.size()));
+        assertSingleDelta(sheets, original.size(), "141");
+        assertRoster(sheets, copies, "141");
+
+        launchFixture(200, copies, true, profile(copies, 142));
+        sheets.fault(SpreadsheetFixture.Fault.CORRUPT_APPEND_READBACK);
+        int oldRows = sheets.ledger().size();
+        int oldProjectionWrites = sheets.rosterWrites();
+        sync("conflicting-readback", sheets, "Sync needs attention");
+        assertSingleDelta(sheets, oldRows, "142");
+        assertEquals("Projection remains untouched before exact confirmation", oldProjectionWrites, sheets.rosterWrites());
+        click("Close");
+        appends = sheets.appends();
+        sync("committed-recovery", sheets, "Bulk profile: no changed fields.");
+        assertEquals("Confirmed prior append was never replayed", appends, sheets.appends());
+        assertRoster(sheets, copies, "142");
+
+        launchFixture(200, copies, true, profile(copies, 143));
+        sheets.fault(SpreadsheetFixture.Fault.UNCOMMITTED_TIMEOUT);
+        oldRows = sheets.ledger().size();
+        sync("interrupted-before-commit", sheets, "Sync needs attention");
+        assertEquals(oldRows, sheets.ledger().size());
+        assertRoster(sheets, copies, "142");
+        click("Close");
+        sync("uncommitted-recovery", sheets, "Bulk profile: written.");
+        assertSingleDelta(sheets, oldRows, "143");
+        assertRoster(sheets, copies, "143");
+
+        launchFixture(200, copies, true, profile(copies, 144));
+        sheets.fault(SpreadsheetFixture.Fault.SHEETS_429);
+        oldRows = sheets.ledger().size();
+        sync("sheets-http-429", sheets, "Sync needs attention");
+        assertEquals("429 cannot commit observations", oldRows, sheets.ledger().size());
+        assertRoster(sheets, copies, "143");
+        click("Close");
+        SystemClock.sleep(1100);
+        sync("sheets-429-retry", sheets, "Bulk profile: written.");
+        assertSingleDelta(sheets, oldRows, "144");
+        assertRoster(sheets, copies, "144");
+
+        writes = sheets.writes();
+        launchFixture(401, copies, true);
+        click("Sync All");
+        visible("My Summoner sign-in is required");
+        assertEquals("Expired game session cannot reach Sheets", writes, sheets.writes());
+    }
+
+    private void sync(String phase, SpreadsheetFixture sheets, String expected) {
+        int reads = sheets.reads(), writes = sheets.writes();
+        long start = SystemClock.elapsedRealtime();
+        click("Sync All");
+        visible("Review bulk Sync All");
+        click("Upload bulk");
+        visible(expected);
+        long elapsed = SystemClock.elapsedRealtime() - start;
+        Debug.MemoryInfo memory = new Debug.MemoryInfo();
+        Debug.getMemoryInfo(memory);
+        Log.i("BF-Sync-Benchmark", phase + " wall_ms=" + elapsed + " app_pss_kib=" + memory.getTotalPss()
+            + " simulated_gets=" + (sheets.reads() - reads) + " simulated_posts=" + (sheets.writes() - writes));
+    }
+
+    private static void assertSingleDelta(SpreadsheetFixture sheets, int offset, String level) {
+        List<List<String>> rows = sheets.ledger();
+        List<List<String>> appended = rows.subList(offset, rows.size());
+        assertEquals("Only one changed data field", 1,
+            appended.stream().filter(row -> "PROVISIONAL_FIELD".equals(row.get(11))).count());
+        assertLedgerField(appended, "bulk-1", "level", level);
+    }
+
+    private static void assertLedgerField(List<List<String>> rows, String record, String field, String value) {
+        assertTrue("Missing expected literal field " + field,
+            rows.stream().anyMatch(row -> record.equals(row.get(5)) && field.equals(row.get(7)) && value.equals(row.get(8))));
+    }
+
+    private static void assertRoster(SpreadsheetFixture sheets, int copies, String level) throws Exception {
+        List<List<String>> rows = sheets.roster();
+        assertEquals(copies + 2, rows.size());
+        assertEquals(rows, R88Projection.validate(rows, rows.get(0).get(1)));
+        assertEquals("1", rows.get(2).get(0));
+        assertEquals(level, rows.get(2).get(5));
+        assertEquals(R88Projection.CURRENT, rows.get(2).get(8));
+    }
+
+    private static String profile(int copies, int level) {
+        StringBuilder units = new StringBuilder();
+        for (int id = 1; id <= copies; id++) {
+            if (id > 1) units.append(',');
+            units.append("{\"user_unit_id\":").append(id)
+                .append(",\"unit_id\":100,\"name\":\"Synthetic unit\",\"level\":")
+                .append(id == 1 ? level : 140);
+            if (id == 1) units.append(",\"omni_level\":3,\"imps\":{\"hp\":100},"
+                + "\"sp\":{\"spent\":60,\"options\":[{\"skills\":[712,713]}]},\"sphere_by_slot\":[9001,null]");
+            units.append('}');
+        }
+        return "{\"ok\":true,\"data\":{\"units\":[" + units + "],"
+            + "\"items\":[{\"item_id\":9001,\"name\":\"Synthetic sphere\",\"type\":3,\"owned\":2,\"stock\":1,\"worn\":1}],"
+            + "\"squads\":[{\"deck_type\":1,\"number\":1,\"slots\":[{\"user_unit_id\":1,\"leader\":true}]}],"
+            + "\"player\":{\"friend_id\":1234567,\"unit_box\":{\"used\":" + copies + ",\"capacity\":5000}}}}";
     }
 
     @Test public void offlineNavigationKeepsFailureStatus() {
@@ -155,10 +295,14 @@ public final class AndroidRuntimeTest {
     }
 
     private void launchFixture(int profileStatus, int declaredCopies, boolean signedIn) {
+        launchFixture(profileStatus, declaredCopies, signedIn, null);
+    }
+
+    private void launchFixture(int profileStatus, int declaredCopies, boolean signedIn, String profileBody) {
         if (web == null) {
-            MainActivity activity = launchActivity();
+            activity = launchActivity();
             instrumentation.runOnMainSync(() -> {
-                // This flag drives the UI review only. Every test stops before live Google authorization.
+                // Synthetic uploads use only the in-process Sheets connection.
                 assertTrue(activity.getPreferences(Context.MODE_PRIVATE).edit().putString("approved_tracker",
                     "12sx7-_t9T0k2UdcNzR6ofUT4jUaHvh_mhGjFenxFoEo").commit());
                 web = findWebView(activity.findViewById(android.R.id.content));
@@ -169,7 +313,7 @@ public final class AndroidRuntimeTest {
             web.stopLoading();
             WebViewClient original = web.getWebViewClient();
             if (original instanceof FixtureClient) original = ((FixtureClient) original).production;
-            web.setWebViewClient(new FixtureClient(original, profileStatus, declaredCopies, signedIn));
+            web.setWebViewClient(new FixtureClient(original, profileStatus, declaredCopies, signedIn, profileBody));
             // The tests replace a previously installed fixture in the same activity once.
             // Cache-Control on all fixture responses keeps that switch deterministic.
             web.loadUrl(HOME);
@@ -233,12 +377,14 @@ public final class AndroidRuntimeTest {
         private final WebViewClient production;
         private final int profileStatus, declaredCopies;
         private final boolean signedIn;
+        private final String profileBody;
 
-        FixtureClient(WebViewClient production, int profileStatus, int declaredCopies, boolean signedIn) {
+        FixtureClient(WebViewClient production, int profileStatus, int declaredCopies, boolean signedIn, String profileBody) {
             this.production = production;
             this.profileStatus = profileStatus;
             this.declaredCopies = declaredCopies;
             this.signedIn = signedIn;
+            this.profileBody = profileBody;
         }
 
         @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -259,6 +405,7 @@ public final class AndroidRuntimeTest {
                     profileRequests.incrementAndGet();
                     if (profileStatus != 200) return response("application/json", profileStatus,
                         profileStatus == 429 ? "Too Many Requests" : "Unauthorized", "{}");
+                    if (profileBody != null) return response("application/json", 200, "OK", profileBody);
                     return response("application/json", 200, "OK", "{\"ok\":true,\"data\":{"
                         + "\"units\":[{\"user_unit_id\":1,\"unit_id\":100,\"level\":150,\"omni_level\":3},"
                         + "{\"user_unit_id\":2,\"unit_id\":100,\"level\":150}],"

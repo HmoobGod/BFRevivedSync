@@ -78,10 +78,18 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         for(Map.Entry<String,long[]> entry:stages.entrySet()){long[] s=entry.getValue();summary.append("\n").append(entry.getKey()).append(": ").append(s[0]).append(" requests, ").append(s[1]/1000000).append(" ms, ").append(s[2]).append(" failed.");}
         return summary.toString();
     }
+    interface ConnectionFactory { HttpsURLConnection open(URL url) throws IOException; }
     private final AuthorizedToken auth;
+    private final ConnectionFactory connections;
+    private final R79BulkUpload.Pacer pacer;
     public GoogleSheetsTransport(String approvedTrackerId, AuthorizedToken auth){
+        this(approvedTrackerId,auth,url->(HttpsURLConnection)url.openConnection(),PACER);
+    }
+    GoogleSheetsTransport(String approvedTrackerId,AuthorizedToken auth,ConnectionFactory connections,R79BulkUpload.Pacer pacer){
         if(approvedTrackerId==null||!approvedTrackerId.matches("[A-Za-z0-9_-]{15,200}"))throw new IllegalArgumentException("Invalid approved tracker ID");
         this.auth=Objects.requireNonNull(auth);
+        this.connections=Objects.requireNonNull(connections);
+        this.pacer=Objects.requireNonNull(pacer);
         trackerId=approvedTrackerId;
         spreadsheet="https://sheets.googleapis.com/v4/spreadsheets/"+approvedTrackerId;
         driveFile="https://www.googleapis.com/drive/v3/files/"+approvedTrackerId+"?fields=id%2Cversion%2Ctrashed";
@@ -96,6 +104,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         return R83HeaderCheck.read(cells->readRawRange(cells,true),
             cells->R81RawReadback.alternate(readValues(cells,"FORMULA","alternate header",R81RawReadback.ALTERNATE_TIMEOUT_MS)));
     }
+    boolean targets(String id){return trackerId.equals(id);}
     boolean attemptedWrite(){return posts>0;
     }
     @Override public List<List<String>> readOwnedTab()throws IOException{
@@ -446,11 +455,11 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         boolean success=false;
         if(writing)posts++;else gets++;
         checkQuota();
-        long waiting=System.nanoTime();PACER.await();pacingNanos+=System.nanoTime()-waiting;
+        long waiting=System.nanoTime();pacer.await();pacingNanos+=System.nanoTime()-waiting;
         checkQuota();
         if(body!=null&&body.length>EvidenceStore.LIMIT)throw new IOException("Sheets payload too large");
         String token=auth.accessToken();if(token==null||token.isEmpty()||token.indexOf('\r')>=0||token.indexOf('\n')>=0)throw new IOException("Google authorization required");
-        HttpsURLConnection c=(HttpsURLConnection)new URL(url).openConnection();
+        HttpsURLConnection c=connections.open(new URL(url));
         try{
             c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(timeout);c.setRequestMethod(method);
             c.setRequestProperty("Authorization","Bearer "+token);c.setRequestProperty("Accept","application/json");

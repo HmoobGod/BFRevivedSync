@@ -7,6 +7,7 @@ evidence=android-evidence
 mkdir -p "$evidence"
 
 collect_evidence() {
+    adb logcat -d -s -v brief BF-Sync-Benchmark:I > "$evidence/sync-benchmarks.txt" || true
     adb logcat -d -b crash -v brief > "$evidence/android-crashes.txt" || true
     adb pull "/sdcard/Android/data/$package/files/android-test/." "$evidence" >/dev/null 2>&1 || true
 }
@@ -24,6 +25,7 @@ test_methods=(
     rateLimitedGameSessionSuppressesRetry
     unsignedInPageRefusesSync
     sheetsPublicationUsesIndexedReadbackAndStopsOnErrors
+    syncAllExercisesSheetsWireAndRecovers
     offlineNavigationKeepsFailureStatus
     seedPersistentSession
     retainsAndClearsSessionAfterProcessRestart

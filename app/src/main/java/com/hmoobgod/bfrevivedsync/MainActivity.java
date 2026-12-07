@@ -2258,11 +2258,15 @@ public final class MainActivity extends Activity {
                 pendingTracker=target;pendingUploadAccount=account.key;pendingProvisional=null;pendingCategories=null;startSheetsAuth();
             }).show();
     }
+    private Runnable sheetsAuthorization=this::requestGoogleSheetsAuthorization;
     private void startSheetsAuth() {
         try{GoogleSheetsTransport.checkQuota();}
         catch(SheetsRateLimit limited){finishCheck(limited.status());return;}
         checkingSheets=true;
         status.setText("Requesting Google file authorization...");
+        sheetsAuthorization.run();
+    }
+    private void requestGoogleSheetsAuthorization() {
         com.google.android.gms.auth.api.identity.AuthorizationRequest.Builder builder=
             com.google.android.gms.auth.api.identity.AuthorizationRequest.builder()
             .setRequestedScopes(java.util.Collections.singletonList(new com.google.android.gms.common.api.Scope(DRIVE_FILE)))
@@ -2297,7 +2301,12 @@ public final class MainActivity extends Activity {
         android.os.Bundle params=result.getTokenResponseParams();
         String picked=params==null?null:params.getString("picked_file_ids");
         if(token==null||token.isEmpty()||!TrackerGrant.allowed(pendingTracker,result.getGrantedScopes(),picked,pendingUploadAccount==null&&pendingProvisional==null&&pendingCategories==null)){finishCheck("The designated file and exact drive.file scope were not confirmed. Nothing sent. Retry Check Sheets and select the specified tracker.");return;}
+        syncAuthorizedSheets(new GoogleSheetsTransport(pendingTracker,()->token));
+    }
+    void syncAuthorizedSheets(GoogleSheetsTransport transport){
+        if(!checkingSheets||destroyed)return;
         final String target=pendingTracker;
+        if(!transport.targets(target)){finishCheck("Approved tracker changed. Nothing sent.");return;}
         final String uploadAccount=pendingUploadAccount;
         final ProvisionalUnitSnapshot provisional=pendingProvisional;
         final java.util.List<ProvisionalCategorySnapshot> categories=pendingCategories;
@@ -2314,9 +2323,7 @@ public final class MainActivity extends Activity {
             final R79BulkUpload.Progress bulkProgress=new R79BulkUpload.Progress(update -> runOnUiThread(()->{
                 if(!destroyed){status.setText(update);getPreferences(MODE_PRIVATE).edit().putString("bulk_last_progress",update).apply();}
             }));
-            GoogleSheetsTransport transport=null;
             try{
-                transport=new GoogleSheetsTransport(target,()->token);
                 if(bulkOperation){
                     transport.indexCheckpoint(ProvisionalCheckpointFile.bulkIndex(getApplicationContext()));
                     final ProvisionalCheckpointFile receipt=ProvisionalCheckpointFile.projectionReceipt(getApplicationContext());
@@ -2380,9 +2387,9 @@ public final class MainActivity extends Activity {
                 }
                 }
             }catch(SheetsRateLimit limited){message=limited.status()+(bulkOperation?" "+bulkProgress.summary()+" Tap Sync All again after the pause to reconcile existing rows.":"");}
-            catch(java.io.IOException|RuntimeException e){message=bulkOperation?R79BulkUpload.failure(e,transport!=null&&transport.attemptedWrite())+" "+bulkProgress.summary()+(transport!=null&&transport.attemptedWrite()?" Committed rows retained. Tap Sync All to reconcile before any new append.":" Existing history retained. Tap Sync All to retry."):"Tracker operation failed or could not be confirmed. Saved history retained. Verify OAuth, per-file grant and Sheets API.";}
+            catch(java.io.IOException|RuntimeException e){message=bulkOperation?R79BulkUpload.failure(e,transport.attemptedWrite())+" "+bulkProgress.summary()+(transport.attemptedWrite()?" Committed rows retained. Tap Sync All to reconcile before any new append.":" Existing history retained. Tap Sync All to retry."):"Tracker operation failed or could not be confirmed. Saved history retained. Verify OAuth, per-file grant and Sheets API.";}
             finally{STORE_WORK.set(false);}
-            if(bulkOperation&&transport!=null)message+="\nCapture "+captureMs+" ms; authorization "+authorizationMs+" ms (review excluded).\n"+bulkProgress.timing()+"\n"+transport.metrics();
+            if(bulkOperation)message+="\nCapture "+captureMs+" ms; authorization "+authorizationMs+" ms (review excluded).\n"+bulkProgress.timing()+"\n"+transport.metrics();
             final String shown=message,brief=compact==null?message:compact;
             final boolean connected=verified,failed=problem;
             runOnUiThread(()->{

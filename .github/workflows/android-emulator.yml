@@ -1,7 +1,7 @@
 name: Android emulator
 on:
   push:
-    branches: [main, r95-android-instrumentation]
+    branches: [main, r95-android-instrumentation, r96-android-sync]
     paths: ['app/**', 'tests/android/**', 'tests/com/**', '.github/workflows/android-emulator.yml']
   pull_request:
     branches: [main, r95-account-envelope]
@@ -71,6 +71,14 @@ jobs:
           gradle-version: '8.7'
       - name: Build the diagnostic app and instrumentation APKs
         run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Record APK and source receipts
+        run: |
+          mkdir -p android-evidence
+          git rev-parse HEAD > android-evidence/source-commit.txt
+          git rev-parse 'HEAD^{tree}' > android-evidence/source-tree.txt
+          sha256sum app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk > android-evidence/apk-sha256.txt
+          git archive --format=zip HEAD > android-evidence/exact-source.zip
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk android-evidence/
       - name: Enable KVM
         run: sudo chmod a+rw /dev/kvm
       - name: Run synthetic account and simulated Sheets tests

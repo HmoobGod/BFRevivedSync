@@ -1,0 +1,256 @@
+package com.hmoobgod.bfrevivedsync;
+
+import android.net.Uri;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLPeerUnverifiedException;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.SocketTimeoutException;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.cert.Certificate;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Strict in-process HTTP fixture. No URL is handed to the operating system for connection. */
+final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactory {
+    static final String TRACKER = R88Projection.APPROVED;
+    private static final String SHEETS = "/v4/spreadsheets/" + TRACKER;
+    private static final Pattern RANGE = Pattern.compile("'([^']+)'!A([1-9][0-9]*):([LI])([1-9][0-9]*)");
+    enum Fault { NONE, SHEETS_429, UNCOMMITTED_TIMEOUT, CORRUPT_APPEND_READBACK }
+
+    private static final class Reply {
+        final int code;
+        final JSONObject body;
+        Reply(int code, JSONObject body) { this.code = code; this.body = body; }
+    }
+
+    private final List<List<String>> ledger = new ArrayList<>(Collections.singletonList(SheetsSnapshot.HEADER));
+    private List<List<String>> roster = Collections.emptyList();
+    private long revision = 1;
+    private int reads, writes, appends, rosterWrites;
+    private Fault nextAppend = Fault.NONE;
+    private String corruptRange;
+
+    synchronized void fault(Fault fault) { nextAppend = fault; }
+    synchronized int reads() { return reads; }
+    synchronized int writes() { return writes; }
+    synchronized int appends() { return appends; }
+    synchronized int rosterWrites() { return rosterWrites; }
+    synchronized List<List<String>> ledger() { return new ArrayList<>(ledger); }
+    synchronized List<List<String>> roster() { return new ArrayList<>(roster); }
+
+    GoogleSheetsTransport transport() {
+        // Advance the synthetic pacing clock without sleeping. The release constructor uses real pacing.
+        long[] ticks = {0L};
+        return new GoogleSheetsTransport(TRACKER, () -> "synthetic-token", this,
+            new R79BulkUpload.Pacer(() -> ticks[0], delay -> ticks[0] += delay));
+    }
+
+    @Override public HttpsURLConnection open(URL url) {
+        return new HttpsURLConnection(url) {
+            private final ByteArrayOutputStream body = new ByteArrayOutputStream();
+            private Reply reply;
+
+            @Override public int getResponseCode() throws IOException {
+                if (reply == null) reply = respond(url, getRequestMethod(), body.toByteArray());
+                return reply.code;
+            }
+            @Override public String getHeaderField(String name) {
+                return reply != null && reply.code == 429 && "Retry-After".equalsIgnoreCase(name) ? "1" : null;
+            }
+            @Override public InputStream getInputStream() throws IOException {
+                getResponseCode();
+                return new ByteArrayInputStream(reply.body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            @Override public OutputStream getOutputStream() { return body; }
+            @Override public void disconnect() {}
+            @Override public boolean usingProxy() { return false; }
+            @Override public void connect() { throw new AssertionError("Fixture must stay in-process"); }
+            @Override public String getCipherSuite() { return "fixture"; }
+            @Override public Certificate[] getLocalCertificates() { return null; }
+            @Override public Certificate[] getServerCertificates() throws SSLPeerUnverifiedException {
+                throw new SSLPeerUnverifiedException("In-process fixture");
+            }
+        };
+    }
+
+    private synchronized Reply respond(URL url, String method, byte[] payload) throws IOException {
+        Uri uri = Uri.parse(url.toString());
+        String path = uri.getPath();
+        if (!"https".equals(uri.getScheme()) || path == null) throw new AssertionError("Unexpected fixture URL");
+        try {
+            if ("GET".equals(method)) {
+                reads++;
+                if ("www.googleapis.com".equals(uri.getHost()) && path.equals("/drive/v3/files/" + TRACKER)) {
+                    return ok(new JSONObject().put("id", TRACKER).put("version", Long.toString(revision)).put("trashed", false));
+                }
+                require("sheets.googleapis.com".equals(uri.getHost()), "Unexpected fixture GET host");
+                if (path.equals(SHEETS)) {
+                    List<String> ranges = uri.getQueryParameters("ranges");
+                    return ok(ranges.isEmpty() ? metadata() : raw(ranges));
+                }
+                if (path.startsWith(SHEETS + "/values/")) {
+                    Matcher range = range(path.substring((SHEETS + "/values/").length()));
+                    require(SheetsSnapshot.TAB.equals(range.group(1)), "Unexpected alternate read sheet");
+                    return ok(new JSONObject().put("values", new JSONArray(page(ledger, first(range), last(range)))));
+                }
+            }
+            if ("POST".equals(method) && "sheets.googleapis.com".equals(uri.getHost())) {
+                writes++;
+                JSONObject data = new JSONObject(new String(payload, StandardCharsets.UTF_8));
+                if (path.equals(SHEETS + "/values/'" + SheetsSnapshot.TAB + "'!A:L:append")) {
+                    require("RAW".equals(uri.getQueryParameter("valueInputOption")), "Ledger must stay RAW");
+                    return append(data.getJSONArray("values"));
+                }
+                if (path.equals(SHEETS + ":batchUpdate")) return updateGrid(data);
+                if (path.equals(SHEETS + "/values:batchUpdateByDataFilter")) {
+                    require("RAW".equals(data.getString("valueInputOption")), "Roster must stay RAW");
+                    JSONArray entries = data.getJSONArray("data");
+                    require(entries.length() == 1, "Unexpected managed grid count");
+                    JSONObject entry = entries.getJSONObject(0);
+                    JSONObject target = entry.getJSONObject("dataFilter").getJSONObject("gridRange");
+                    require(target.getInt("sheetId") == R88Projection.ID && target.getInt("startRowIndex") == 0
+                        && target.getInt("endRowIndex") == roster.size(), "Wrong managed grid");
+                    roster = rows(entry.getJSONArray("values"), R88Projection.WIDTH, false);
+                    rosterWrites++;
+                    revision++;
+                    return ok(new JSONObject());
+                }
+            }
+            throw new AssertionError("Unmodeled simulated Sheets route: " + method + " " + path);
+        } catch (JSONException e) {
+            throw new AssertionError("Malformed simulated Sheets request or response", e);
+        }
+    }
+
+    private Reply append(JSONArray values) throws IOException, JSONException {
+        Fault fault = nextAppend;
+        nextAppend = Fault.NONE;
+        if (fault == Fault.SHEETS_429) return new Reply(429, new JSONObject());
+        if (fault == Fault.UNCOMMITTED_TIMEOUT) throw new SocketTimeoutException("Synthetic interruption before commit");
+        List<List<String>> batch = rows(values, 12, false);
+        require(!batch.isEmpty(), "Empty ledger append");
+        int start = ledger.size() + 1;
+        ledger.addAll(batch);
+        revision++;
+        appends++;
+        String cells = "A" + start + ":L" + ledger.size();
+        if (fault == Fault.CORRUPT_APPEND_READBACK) corruptRange = "'" + SheetsSnapshot.TAB + "'!" + cells;
+        return ok(new JSONObject().put("updates", new JSONObject()
+            .put("updatedRange", "'" + SheetsSnapshot.TAB + "'!" + cells).put("updatedRows", batch.size())));
+    }
+
+    private Reply updateGrid(JSONObject body) throws JSONException {
+        JSONArray requests = body.getJSONArray("requests");
+        for (int i = 0; i < requests.length(); i++) {
+            JSONObject request = requests.getJSONObject(i);
+            if (request.has("addSheet")) {
+                JSONObject properties = request.getJSONObject("addSheet").getJSONObject("properties");
+                require(roster.isEmpty() && properties.getInt("sheetId") == R88Projection.ID
+                    && R88Projection.TAB.equals(properties.getString("title")), "Invalid managed grid creation");
+            } else if (request.has("appendDimension")) {
+                JSONObject grow = request.getJSONObject("appendDimension");
+                require(grow.getInt("sheetId") == R88Projection.ID && !roster.isEmpty(), "Wrong grid expansion");
+                roster.addAll(Collections.nCopies(grow.getInt("length"), R88Projection.blank()));
+            } else if (request.has("updateCells")) {
+                JSONObject update = request.getJSONObject("updateCells");
+                require(update.getJSONObject("range").getInt("sheetId") == R88Projection.ID, "Wrong roster sheet");
+                JSONArray nativeRows = update.getJSONArray("rows");
+                JSONArray values = new JSONArray();
+                for (int j = 0; j < nativeRows.length(); j++) values.put(nativeRows.getJSONObject(j).getJSONArray("values"));
+                roster = rows(values, R88Projection.WIDTH, true);
+                rosterWrites++;
+            } else throw new AssertionError("Unmodeled roster request");
+        }
+        revision++;
+        return ok(new JSONObject());
+    }
+
+    private JSONObject metadata() throws JSONException {
+        JSONArray sheets = new JSONArray().put(new JSONObject().put("properties",
+            properties(SheetsSnapshot.TAB, 1, 12, Math.max(2000, ledger.size()))));
+        if (!roster.isEmpty()) sheets.put(new JSONObject().put("properties",
+            properties(R88Projection.TAB, R88Projection.ID, R88Projection.WIDTH, roster.size())));
+        return new JSONObject().put("spreadsheetId", TRACKER).put("sheets", sheets);
+    }
+
+    private JSONObject raw(List<String> ranges) throws JSONException {
+        String tab = range(ranges.get(0)).group(1);
+        boolean isLedger = SheetsSnapshot.TAB.equals(tab);
+        require(isLedger || R88Projection.TAB.equals(tab), "Unknown RAW grid");
+        JSONArray data = new JSONArray();
+        for (String cells : ranges) {
+            Matcher requested = range(cells);
+            require(tab.equals(requested.group(1)), "Mixed grid read");
+            List<List<String>> selected = page(isLedger ? ledger : roster, first(requested), last(requested));
+            if (cells.equals(corruptRange)) {
+                corruptRange = null;
+                List<String> corrupted = new ArrayList<>(selected.get(0));
+                corrupted.set(0, "synthetic mismatch");
+                selected.set(0, corrupted);
+            }
+            JSONArray nativeRows = new JSONArray();
+            for (List<String> row : selected) {
+                JSONArray values = new JSONArray();
+                for (String value : row) values.put(value.isEmpty() ? new JSONObject()
+                    : new JSONObject().put("userEnteredValue", new JSONObject().put("stringValue", value)));
+                nativeRows.put(new JSONObject().put("values", values));
+            }
+            data.put(new JSONObject().put("startRow", first(requested) - 1).put("startColumn", 0).put("rowData", nativeRows));
+        }
+        JSONObject sheet = new JSONObject().put("properties",
+            properties(tab, isLedger ? 1 : R88Projection.ID, isLedger ? 12 : R88Projection.WIDTH,
+                isLedger ? Math.max(2000, ledger.size()) : roster.size())).put("data", data);
+        return new JSONObject().put("spreadsheetId", TRACKER).put("sheets", new JSONArray().put(sheet));
+    }
+
+    private static JSONObject properties(String title, int id, int width, int height) throws JSONException {
+        return new JSONObject().put("title", title).put("sheetId", id).put("sheetType", "GRID")
+            .put("gridProperties", new JSONObject().put("rowCount", height).put("columnCount", width));
+    }
+
+    private static List<List<String>> rows(JSONArray input, int width, boolean nativeCells) throws JSONException {
+        List<List<String>> rows = new ArrayList<>();
+        for (int i = 0; i < input.length(); i++) {
+            JSONArray cells = input.getJSONArray(i);
+            require(cells.length() == width, "Wrong literal row width");
+            List<String> row = new ArrayList<>();
+            for (int j = 0; j < width; j++) {
+                Object value = nativeCells ? cells.getJSONObject(j).optJSONObject("userEnteredValue") : cells.get(j);
+                if (nativeCells) value = value == null ? "" : ((JSONObject) value).get("stringValue");
+                require(value instanceof String, "Unexpected nonliteral cell");
+                row.add((String) value);
+            }
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    private static Matcher range(String value) {
+        Matcher match = RANGE.matcher(value);
+        require(match.matches(), "Unexpected fixture range");
+        return match;
+    }
+
+    private static int first(Matcher range) { return Integer.parseInt(range.group(2)); }
+    private static int last(Matcher range) { return Integer.parseInt(range.group(4)); }
+    private static List<List<String>> page(List<List<String>> data, int start, int end) {
+        return start > data.size() ? Collections.emptyList()
+            : new ArrayList<>(data.subList(start - 1, Math.min(end, data.size())));
+    }
+    private static Reply ok(JSONObject body) { return new Reply(200, body); }
+    private static void require(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+}
