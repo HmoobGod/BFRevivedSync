@@ -8,7 +8,8 @@ public final class PublicItemCatalog {
  static {SECTIONS.put("/items/spheres/","Sphere");SECTIONS.put("/items/ls-spheres/","LS Sphere");SECTIONS.put("/items/materials/","Material");SECTIONS.put("/items/evolution-items/","Evolution item");SECTIONS.put("/items/boosters/","Booster");SECTIONS.put("/items/consumables/","Consumable");}
  static Set<String> sections(){return Collections.unmodifiableSet(SECTIONS.keySet());}
  static boolean id(String s){return s!=null&&s.matches("[1-9][0-9]{0,9}");}
- static boolean label(String s){return s!=null&&!s.trim().isEmpty()&&s.equals(s.trim())&&s.length()<=256&&!s.matches("(?is).*(?:https?:|www\\.|/my-summoner|[\\w.+-]+@[\\w.-]+\\.[a-z]{2,}|\\b(?:password|access token|refresh token|session token|authorization code|api key|cookie)\\b|[\\p{Cntrl}]).*");}
+ private static final java.util.regex.Pattern LABEL_DENY=java.util.regex.Pattern.compile("(?is).*(?:https?:|www\\.|/my-summoner|[\\w.+-]+@[\\w.-]+\\.[a-z]{2,}|\\b(?:password|access token|refresh token|session token|authorization code|api key|cookie)\\b|[\\p{Cntrl}]).*");
+ static boolean label(String s){return s!=null&&!s.trim().isEmpty()&&s.equals(s.trim())&&s.length()<=256&&!LABEL_DENY.matcher(s).matches();}
  static boolean item(String cat){return "ITEMS".equals(cat)||"SPHERES".equals(cat);}
  static boolean evidenceKey(String k){return Arrays.asList("catalog_item_id","catalog_match_source","catalog_label").contains(k);}
  static boolean validEvidence(String cat,Map<String,String> row,String k,String v){if(!item(cat))return false;if(k.equals("catalog_item_id"))return id(v);if(k.equals("catalog_match_source"))return LINK.equals(v)||EXACT.equals(v);return k.equals("catalog_label")&&label(v);}

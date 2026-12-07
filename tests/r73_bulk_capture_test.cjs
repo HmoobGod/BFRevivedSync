@@ -1,0 +1,172 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const fs = require('node:fs');
+const {webcrypto,createHash} = require('node:crypto');
+const settled = () => new Promise(resolve => setImmediate(resolve));
+
+const source = fs.readFileSync('app/src/main/assets/r73_bulk_capture.js','utf8');
+const url = 'https://bfrevive.net/companion/api/profile';
+
+function setup(pathname = '/my-summoner/items', key = '') {
+  class Response {
+    constructor(url, body, status = 200) {
+      this.url = url;
+      this.status = status;
+      this.promise = Promise.resolve(body);
+      this.headers = new Map([['Retry-After','180']]);
+    }
+    json() { return this.promise; }
+  }
+  let visible = true;
+  const root = {Response, crypto:webcrypto, location:{origin:'https://bfrevive.net',pathname,search:'',hash:''},
+    document:{getElementById:() => visible ? {textContent:'Items'} : null,querySelector:() => ({})}};
+  root.top = root;
+  const original = Response.prototype.json;
+  vm.runInNewContext(source.replace('__BF_INSTALL_KEY__',key),{window:root,URL,TextEncoder});
+  return { root, Response, original, hide:() => { visible = false; }, show:() => { visible = true; } };
+}
+
+function profile(units) {
+  return {ok:true,data:{
+    units, items:[{item_id:718, type:6, owned:4, stock:1, worn:3, name:'Example'}],
+    squads:[{deck_type:1,number:3,slots:[null,{user_unit_id:4,leader:true}]}],
+    player:{friend_id:'private-identity',unit_box:{used:units.length,capacity:5000}},
+    currencies:{gems:0,brave_points:{available:2},vortex_keys:[{id:3,count:9}]},
+    token:'do-not-capture'
+  }};
+}
+
+test('large profile keeps duplicate species separate and only transfers allowlisted fields',async () => {
+  const {root,Response,original} = setup();
+  const copies = Array.from({length:2882},(_,i) => ({user_unit_id:i+1,unit_id:100,
+    type:'Anima',level:150,locked:false,imps:{hp:0},sp:{spent:25,options:[{skills:[19,20]}]},
+    sphere_by_slot:[null,718],unknown:{password:'private'},session_id:'do-not-capture'}));
+  const res = new Response(url,profile(copies));
+  assert.equal(res.json(),res.promise);
+  await res.promise;
+  await settled();
+  const output = root.__bfBulkCapture.take();
+  assert.equal(output.code,'READY');
+  assert.equal(output.units.length,2882);
+  assert.equal(output.units[3].id,'4');
+  assert.equal(output.units[3].fields.unit_id,'100');
+  assert.equal(output.units[3].fields.imp_hp,'0');
+  assert.equal(output.units[3].fields.sp_skill_ids,'19,20');
+  assert.equal(output.units[3].fields.sphere_by_slot,'empty,718');
+  assert.equal(output.items[0].fields.stock,'1');
+  assert.equal(output.squads[0].fields.slot_2_copy_id,'4');
+  assert.equal(output.account.gems,'0');
+  assert.equal(output.account.vortex_keys,'3:9');
+  assert.doesNotMatch(JSON.stringify(output),/do-not-capture|private|friend_id|slot_1_copy_id/);
+  assert.equal(Response.prototype.json,original);
+});
+
+test('duplicate owned IDs or incomplete box count fail closed',async () => {
+  for (const [copies,expected,code] of [
+    [[{user_unit_id:4,unit_id:100},{user_unit_id:'4',unit_id:101}],2,'COPY_ID'],
+    [[{user_unit_id:4,unit_id:100}],2,'UNIT_COUNT']
+  ]) {
+    const {root,Response} = setup();
+    const body = profile(copies);
+    body.data.player.unit_box.used = expected;
+    await new Response(url,body).json();
+    assert.equal(root.__bfBulkCapture.take().code,code);
+  }
+});
+
+test('Items readiness, route and envelope are enforced',async () => {
+  const wrong = setup('/my-summoner/units');
+  assert.equal(wrong.root.__bfBulkCapture,undefined);
+  const {root,Response,hide,show} = setup();
+  hide();
+  await new Response(url + '?extra=1',profile([{user_unit_id:4,unit_id:100}])).json();
+  assert.equal(root.__bfBulkCapture.take(),null);
+  await new Response(url,profile([{user_unit_id:4,unit_id:100}])).json();
+  assert.equal(root.__bfBulkCapture.take(),null);
+  show();
+  await settled();
+  assert.equal(root.__bfBulkCapture.take().code,'READY');
+  const bad = setup();
+  await new bad.Response(url,{ok:false,data:profile([]).data}).json();
+  assert.equal(bad.root.__bfBulkCapture.take().code,'PROFILE_SHAPE');
+});
+
+test('429 on any companion read clears pending data and retains Retry-After',async () => {
+  const {root,Response,original} = setup();
+  await new Response(url,profile([{user_unit_id:4,unit_id:100}])).json();
+  await new Response('https://bfrevive.net/companion/api/home',{},429).json();
+  const result = root.__bfBulkCapture.take();
+  assert.equal(result.code,'HTTP_429');
+  assert.equal(result.retryAfter,'180');
+  assert.equal(result.units,undefined);
+  assert.equal(Response.prototype.json,original);
+});
+
+test('cancellation suppresses pending materialization and preserves the site parser',async () => {
+  const {root,Response,original} = setup();
+  const parsed = new Response(url,profile([{user_unit_id:4,unit_id:100}])).json();
+  root.__bfBulkCapture.stop();
+  await parsed;
+  assert.equal(root.__bfBulkCapture,undefined);
+  assert.equal(Response.prototype.json,original);
+});
+
+
+test('the opaque account scope uses the installation key and transfers no friend ID',async () => {
+  const key = 'a'.repeat(64), {root,Response} = setup('/my-summoner/items',key);
+  const data = profile([{user_unit_id:4,unit_id:100}]);
+  data.data.player.friend_id = 1234567;
+  await new Response(url,data).json();
+  let captured;
+  for (let i = 0; i < 40 && !captured; i++) {
+    await new Promise(resolve => setTimeout(resolve,5));
+    captured = root.__bfBulkCapture.take();
+  }
+  assert.equal(captured.scope,'bulk-' + createHash('sha256').update('bf-revived-sync-account-v1:' + key + ':1234567').digest('hex'));
+  assert.doesNotMatch(JSON.stringify(captured),/1234567|friend_id/);
+});
+
+
+test('server-schema candidates report only allowlisted presence counts, never raw values',async () => {
+  const {root,Response} = setup();
+  const data = profile([{user_unit_id:4,unit_id:100,omni_level:3,fe_sp:0,fe_used_sp:100,fe_skill_info:'private-candidate',extra_passive_skill_id2:null,add_extra_passive_skill_id:0}]);
+  await new Response(url,data).json();await settled();
+  const output=root.__bfBulkCapture.take();
+  assert.equal(output.candidateCounts.omni_level,1);
+  assert.equal(output.candidateCounts.fe_sp,1);
+  assert.equal(output.candidateCounts.extra_passive_skill_id2,0);
+  assert.equal(output.candidateCounts.add_extra_passive_skill_id,1);
+  assert.equal(output.units[0].fields.omni_boost,'3');
+  assert.doesNotMatch(JSON.stringify(output),/private-candidate/);
+});
+
+
+test('R83 maps validated Omni levels, rejects conflicts and never invents zero',async () => {
+  const {root,Response}=setup();
+  const variants=[{omni_level:0},{omni_level:1},{omni_level:'2'},{omni_level:3},{omni_level:3,omni_boost:'3'},{omni_level:3,omni_boost:2},{omni_level:4},{omni_level:-1},{omni_level:1.5},{omni_level:'03'},{omni_level:true},{omni_level:null,omni_boost:3},{},{omni_boost:2}];
+  await new Response(url,profile(variants.map((v,i)=>({user_unit_id:i+1,unit_id:100,...v})))).json();await settled();
+  const output=root.__bfBulkCapture.take();
+  assert.deepEqual(Array.from(output.units,u=>u.fields.omni_boost),['0','1','2','3','3',undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,'2']);
+});
+
+
+test('R85 detail diagnostics count only candidate shapes and never export their values',async()=>{
+  const {root,Response}=setup();
+  const copies=[{user_unit_id:1,unit_id:100,elgif:{secret:'private-elgif'},extra_skill_id:7,sp:{options:[{skills:[{id:5,secret:'private-skill'}]}]}},
+    {user_unit_id:2,unit_id:100,sp:{options:[{skills:[1,2]}]}}];
+  await new Response(url,profile(copies)).json();await settled();
+  const out=root.__bfBulkCapture.take();
+  assert.equal(out.detailCounts.elgif,1);
+  assert.equal(out.detailCounts.extra_skill_id,1);
+  assert.equal(out.detailCounts.sp_object,2);
+  assert.equal(out.detailCounts.sp_options_array,2);
+  assert.equal(out.detailCounts.sp_skill_objects,1);
+  assert.equal(out.detailCounts.sp_skill_scalar_ids,1);
+  assert.equal(out.units[0].fields.elgif_id,undefined);
+  assert.equal(out.units[0].fields.sp_skill_ids,undefined);
+  assert.equal(out.units[1].fields.sp_skill_ids,'1,2');
+  assert.doesNotMatch(JSON.stringify(out),/private-elgif|private-skill/);
+});
