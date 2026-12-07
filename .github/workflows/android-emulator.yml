@@ -1,0 +1,45 @@
+name: Android emulator
+on:
+  push:
+    branches: [r95-android-instrumentation]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  r95-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Recover the exact debug-signed R95 APK
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: bf-sync-r95-account-envelope
+          run-id: 47861168782
+          github-token: ${{ github.token }}
+          path: r95-apk
+      - name: Verify the R95 APK and enable KVM
+        run: |
+          mkdir -p android-evidence
+          sha256sum r95-apk/app-debug.apk | tee android-evidence/r95-sha256.txt
+          sha256sum -c <<< 'b55a87c426fc5e3d149725ce39fe2ef6641f813d5699a1c76f084e1d98c99ac0  r95-apk/app-debug.apk'
+          sudo chmod a+rw /dev/kvm
+      - name: Install and exercise the recovered APK offline
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash tests/android/run-r95-smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r95-android-apk-evidence
+          path: android-evidence/
+          if-no-files-found: warn
