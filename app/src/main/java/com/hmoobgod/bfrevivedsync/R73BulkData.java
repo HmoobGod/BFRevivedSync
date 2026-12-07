@@ -62,7 +62,7 @@ final class R73BulkData {
         return new HashSet<>(Arrays.asList(names.split(" ")));
     }
 
-    private static boolean validField(String category, String key, String value) {
+    static boolean validField(String category, String key, String value) {
         if (value == null || value.length() > 4500) return false;
         switch (category) {
             case "UNITS":

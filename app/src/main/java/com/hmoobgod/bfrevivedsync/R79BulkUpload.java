@@ -48,6 +48,7 @@ final class R79BulkUpload {
         void confirm(int count){confirmed++;confirmedRows+=count;emit();}
         void unchanged(){reconciled=System.nanoTime();stage="All observed fields already present";emit();}
         void audit(String value){audit=value;}
+        void projecting(){stage="Verifying spreadsheet roster projection";emit();}
         String timing(){
             long end=System.nanoTime(),split=reconciled==0?end:reconciled;
             return "History/plan "+((split-start)/1000000)+" ms; publish/finalize "+((end-split)/1000000)+" ms; total "+((end-start)/1000000)+" ms."+(audit.isEmpty()?"":"\n"+audit);

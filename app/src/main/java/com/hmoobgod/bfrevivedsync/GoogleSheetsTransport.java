@@ -154,6 +154,38 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             index.version(after);rememberIndex(index);cacheAdmission="retained verified append";
         }catch(IOException ignored){clearBulkIndex();cacheAdmission="optional check failed";}
     }
+    @Override public String publishProjection(R80BulkIndex index){
+        if(!R88Projection.APPROVED.equals(trackerId))return "Spreadsheet roster: not enabled for this tracker.";
+        try{
+            return R88Projection.publish(index.scope,index.projection(),new R88Projection.IO(){
+                public int capacity()throws IOException{return projectionCapacity();}
+                public long revision()throws IOException{return GoogleSheetsTransport.this.revision();}
+                public List<List<String>> read(int first,int last)throws IOException{return readProjection(first,last);}
+                public void replace(int capacity,List<List<String>> rows)throws IOException{
+                    byte[] body=R88ProjectionJson.payload(capacity,rows);
+                    clearBulkIndex();
+                    try{request("POST",spreadsheet+":batchUpdate",body,"roster projection write",30000);}
+                    catch(JSONException e){throw new IOException("projection response",e);}
+                }
+            });
+        }catch(IOException|RuntimeException e){
+            clearBulkIndex();
+            return "Spreadsheet roster: not confirmed; ledger verified. Existing manual tabs and history retained. Retry Sync All; "+(e instanceof SheetsRateLimit?"rate limited.":"projection could be stale or edited.");
+        }
+    }
+    private int projectionCapacity()throws IOException{
+        try{
+            JSONObject meta=request("GET",spreadsheet+"?fields="+encode("spreadsheetId,sheets(properties(sheetId,title,sheetType,gridProperties(rowCount,columnCount)))"),null,"roster metadata",15000);
+            return R88ProjectionJson.capacity(meta,trackerId);
+        }catch(JSONException e){throw new IOException("projection metadata",e);}
+    }
+    private List<List<String>> readProjection(int first,int last)throws IOException{
+        try{
+            String cells="'"+R88Projection.TAB+"'!A"+first+":I"+last;
+            JSONObject result=request("GET",spreadsheet+"?ranges="+encode(cells)+"&fields="+encode("spreadsheetId,sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(userEnteredValue,note,dataValidation))))"),null,"roster raw readback",15000);
+            return R88ProjectionJson.parse(result,trackerId,first,last);
+        }catch(JSONException e){throw new IOException("projection raw response",e);}
+    }
     private int gridRows()throws IOException{
         try{
             JSONObject meta=request("GET",spreadsheet+"?fields=sheets%28properties%28title%2CgridProperties%28rowCount%2CcolumnCount%29%29%29",null);

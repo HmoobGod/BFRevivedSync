@@ -15,6 +15,7 @@ final class R80BulkIndex {
         void appendIndexed(R80BulkIndex index,List<List<String>> rows)throws IOException;
         void finishBulkIndex(R80BulkIndex index)throws IOException;
         default boolean membershipEnabled(){return false;}
+        default String publishProjection(R80BulkIndex index){return "";}
     }
     interface AppendIO {
         String append(List<List<String>> rows)throws IOException;
@@ -95,6 +96,17 @@ final class R80BulkIndex {
         if(units!=snapshot.details)throw new IOException("Captured field audit mismatch");
         return "Ledger audit: "+fieldsChecked+" captured fields matched; "+units+" unique owned copies; "+boosts+" Omni boost values.";
     }
+    List<List<String>> projection()throws IOException{
+        Map<String,Map<String,String>> units=new TreeMap<>();
+        for(Map.Entry<String,Prior> entry:fields.entrySet()){
+            String[] k=entry.getKey().split(":",3);Prior p=entry.getValue();
+            if(k.length!=3||!"UNITS".equals(k[0])||!k[1].matches("bulk-[1-9][0-9]{0,31}")||!R88Projection.KEYS.contains(k[2]))continue;
+            String id=k[1].substring(5);
+            Map<String,String> unit=units.computeIfAbsent(id,v->new TreeMap<>());
+            if(!p.invalid&&!p.conflict&&p.value!=null)unit.put(k[2],p.value);
+        }
+        return R88Projection.make(membership.latest,units);
+    }
     void preflight(ProvisionalUnitSnapshot changed,List<List<List<String>>> parts)throws IOException{
         if(ids.contains(changed.id()))throw new IOException("bulk snapshot ID conflict");
         Set<String> planned=new HashSet<>();
@@ -150,6 +162,11 @@ final class R80BulkIndex {
         }
         progress.audit(audit);
         backend.finishBulkIndex(index);
+        if(manifest!=null){
+            progress.projecting();
+            String projection=backend.publishProjection(index);
+            if(!projection.isEmpty())progress.audit(audit+"\n"+projection);
+        }
         return plan.isEmpty()?SheetsWriter.Outcome.ALREADY_PRESENT:SheetsWriter.Outcome.WRITTEN;
     }
     /** A POST is never blindly repeated. A known ledger tail lets a lost receipt

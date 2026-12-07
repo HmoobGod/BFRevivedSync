@@ -307,8 +307,8 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(title).setItems(names,(d,i)->dispatchAction(names[i],actions[i])).setNegativeButton("Close",null).show();
     }
     private void dashboardCollection(){
-        dashboardMenu("Collection",new String[]{"Current verified roster","Historical synced roster","Open synced equipment","Last bulk coverage","Guided collection","Unit ability reference","Public item catalog"},
-            this::showCurrentRoster,this::openManagedRoster,this::openManagedEquipment,this::showBulkCoverage,this::collectionMenu,this::openAbilityReference,this::openPublicCatalog);
+        dashboardMenu("Collection",new String[]{"Current verified roster","Current and historical spreadsheet roster","Historical synced roster","Open synced equipment","Last bulk coverage","Guided collection","Unit ability reference","Public item catalog"},
+            this::showCurrentRoster,this::openMaterializedRoster,this::openManagedRoster,this::openManagedEquipment,this::showBulkCoverage,this::collectionMenu,this::openAbilityReference,this::openPublicCatalog);
     }
     private void showCurrentRoster(){
         if(currentVerifiedRoster==null){
@@ -797,6 +797,12 @@ public final class MainActivity extends Activity {
             }).setNegativeButton("Close",null).show();
     }
     /** Open only the already approved tracker in a normal external browser. No OAuth token or game data is passed. */
+    private void openMaterializedRoster(){
+        if(!foreground||domFlow||categoryBusy||checkpointBusy||checkingSheets||STORE_WORK.get())return;
+        if(!R88Projection.APPROVED.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))){status.setText("Approve the designated tracker first.");return;}
+        try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://docs.google.com/spreadsheets/d/"+R88Projection.APPROVED+"/edit#gid="+R88Projection.ID)));}
+        catch(android.content.ActivityNotFoundException e){status.setText("No browser available to open the tracker.");}
+    }
     private void openManagedRoster(){
         if(!foreground||domFlow||categoryBusy||checkpointBusy||checkingSheets||STORE_WORK.get())return;
         String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
@@ -1579,7 +1585,7 @@ public final class MainActivity extends Activity {
         TextView body=new TextView(this);
         int padding=(int)(20*getResources().getDisplayMetrics().density);
         body.setPadding(padding,padding,padding,0);
-        body.setText(summary+"\nConfirm you are signed into the intended Revived account. A complete owned-copy membership manifest is also saved after field verification. "+
+        body.setText(summary+"\nConfirm you are signed into the intended Revived account. A complete owned-copy membership manifest and an additive current/historical spreadsheet roster are saved after field verification. "+
             "Upload bulk sends the reviewed fields directly to BF Sync Observations v1 in the approved tracker. "+
             "Use Scan page for displayed details the profile did not supply.");
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
