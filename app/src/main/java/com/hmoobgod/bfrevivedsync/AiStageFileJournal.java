@@ -73,7 +73,7 @@ final class AiStageFileJournal implements AiStagedPublisher.Journal {
                 stream.getFD().sync();
             }
             Os.rename(temp.getPath(), file.getAbsolutePath());
-            FileDescriptor dir = Os.open(parent.getPath(), OsConstants.O_RDONLY | OsConstants.O_DIRECTORY, 0);
+            FileDescriptor dir = Os.open(parent.getPath(), OsConstants.O_RDONLY, 0);
             try {
                 Os.fsync(dir);
             } finally {

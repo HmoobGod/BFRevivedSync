@@ -35,12 +35,12 @@ final class AndroidStageProtocol {
     static void run(Context context) throws Exception {
         File evidence = context.getExternalFilesDir("android-test");
         assertNotNull(evidence);
+        replayBoundaries(plan(fixture(3), "new", hex('a'), REVISION, true), context, evidence);
         byte[] exported = readFile(new File(evidence, "ai-export-fixture.json"));
         Map<String, List<List<String>>> tables = decode(exported);
         long revision = Long.parseLong(tables.get("Metadata").stream()
             .filter(row -> row.get(0).equals("final_revision")).findFirst().get().get(1));
         AiStagePlan exportedPlan = plan(tables, "android-fixture", AiStageJson.digest(exported), revision, false);
-        replayBoundaries(plan(fixture(3), "new", hex('a'), REVISION, true), context, evidence);
         successfulRestart(exportedPlan);
         try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(new File(evidence, "ai-java-plan.zip")))) {
             evidence(out, "picker", exportedPlan);
