@@ -47,6 +47,7 @@ public final class MainActivity extends Activity {
     private String currentBulkSummary="";
     private boolean clearing;
     private long navigation;
+    private long bulkFailureNavigation=-1;
     private boolean loaded;
     private boolean mainFrameLoadFailed;
     private String pendingTracker;
@@ -146,6 +147,7 @@ public final class MainActivity extends Activity {
             @Override public void stopped(String message){
                 setDomScanLayout(false);
                 categorySignalSuspended=false;
+                bulkFailureNavigation=navigation;
                 if(!destroyed)status.setText(message);
             }
         });
@@ -200,7 +202,8 @@ public final class MainActivity extends Activity {
                         return;
                     }
                     if(bulkCapture.rateLimited())status.setText("My Summoner is rate limiting requests. Wait for Retry-After.");
-                    else status.setText("Revived page loaded. Confirm login visually; account status unverified.");
+                    else if(bulkFailureNavigation!=navigation)
+                        status.setText("Revived page loaded. Confirm login visually; account status unverified.");
                     scheduleCollectionCapture();schedulePassiveUnitWindow();updateUnitWindowSignals();updateCategoryWindowSignals();schedulePassiveCategoryCapture();
                 }
             }

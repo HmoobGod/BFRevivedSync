@@ -465,7 +465,9 @@ public final class AndroidRuntimeTest {
                     return response("text/html", 200, "OK", "<!doctype html><h1 id='bfc-pane-title'>Items</h1>"
                         + "<a href='/my-summoner/items'>Fixture Items</a>"
                         + "<main class='bfc-items'>Synthetic Items</main>"
-                        + "<script>fetch('/companion/api/profile').then(r => r.json());</script>");
+                        // Make the expired response arrive before the page finishes. The 401 status must survive it.
+                        + (profileStatus == 401 ? "<script src='/companion/api/profile'></script>"
+                            : "<script>fetch('/companion/api/profile').then(r => r.json());</script>"));
                 }
                 if ("/companion/api/profile".equals(path)) {
                     profileRequests.incrementAndGet();
