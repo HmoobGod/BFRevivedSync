@@ -37,7 +37,9 @@ for method in "${test_methods[@]}"; do
     adb shell input keyevent KEYCODE_WAKEUP
     adb shell wm dismiss-keyguard
     # Each method runs in a fresh app process. The last two share only persisted app data.
-    if timeout 90s adb shell am instrument -w -e class "$test_class#$method" \
+    limit=90
+    if [[ "$method" == syncAllExercisesSheetsWireAndRecovers ]]; then limit=200; fi
+    if timeout "${limit}s" adb shell am instrument -w -e class "$test_class#$method" \
         "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$evidence/$method.txt" &&
         grep -Eq '^OK \(1 test\)[[:space:]]*$' "$evidence/$method.txt"; then
         echo "PASS $method"

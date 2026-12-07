@@ -240,7 +240,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             final List<List<String>> rows=index.projection();
             final String proof=R88Projection.digest(rows);
             projectionBuildNanos+=System.nanoTime()-started;
-            if(!projectionReady||index.version()<=0||revision()!=index.version())throw new IOException("projection concurrent edit");
+            if(!projectionReady||index.version()<=0)throw new IOException("projection concurrent edit");
             if(projectionJournal==null)throw new IOException("projection receipt unavailable");
             final R88Projection.IO projectionIO=new R88Projection.IO(){
                 public int capacity()throws IOException{return projectionCapacity();}
@@ -250,7 +250,8 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                 public void replace(int capacity,List<List<String>> rows)throws IOException{throw new IOException("projection receipt pending");}
             };
             if(R91ProjectionReceipt.recover(projectionJournal,trackerId,index.scope,projectionIO))projectionReceiptState="previous write verified";
-            if(index.canReuseProjection(proof,index.version())&&index.canReuseProjection(proof,revision())){
+            if(index.canReuseProjection(proof,index.version())){
+                if(revision()!=index.version())throw new IOException("projection concurrent edit");
                 return "Spreadsheet roster: unchanged; prior exact readback at identical revision.";
             }
             final long projectionBase=index.version();
@@ -258,6 +259,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             final boolean[] cleanExpansion={true};
             final long[] writtenRevision={-1};
             final boolean[] cleanWrite={false};
+            // The publisher performs the fresh revision check against projectionBase.
             String status=R88Projection.publish(index.scope,rows,new R88Projection.IO(){
                 public int capacity()throws IOException{return projectionCapacity();}
                 public long revision()throws IOException{return GoogleSheetsTransport.this.revision();}

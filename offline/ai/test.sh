@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+echo 'e56e8d285061dccb0a5c788e6ffb4c2d65859ef5422321f8c87e148d25816b5f  vendor/bf-revived-sync-r01-addon.zip' | sha256sum -c -
+unzip -q vendor/bf-revived-sync-r01-addon.zip -d "$tmp/vendor"
+mkdir "$tmp/classes"
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiTablesTest.java
+java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiTablesTest
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai" -cp "$tmp/classes" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiBuildViewTest.java
+java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiBuildViewTest

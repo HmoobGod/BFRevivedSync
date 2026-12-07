@@ -2,10 +2,10 @@ name: Android emulator
 on:
   push:
     branches: [main, r95-android-instrumentation, r96-android-sync]
-    paths: ['app/**', 'tests/android/**', 'tests/com/**', '.github/workflows/android-emulator.yml']
+    paths: ['app/**', 'tests/android/**', 'tests/com/**', 'offline/ai/**', '.github/workflows/android-emulator.yml']
   pull_request:
     branches: [main, r95-account-envelope]
-    paths: ['app/**', 'tests/android/**', 'tests/com/**', '.github/workflows/android-emulator.yml']
+    paths: ['app/**', 'tests/android/**', 'tests/com/**', 'offline/ai/**', '.github/workflows/android-emulator.yml']
   workflow_dispatch:
     inputs:
       verify_r95_apk:
@@ -69,6 +69,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+      - name: Verify the reused offline Java and Python engine
+        run: |
+          mkdir -p android-evidence
+          set -o pipefail
+          bash offline/ai/test.sh | tee android-evidence/ai-java-regressions.txt
+          python3 -m unittest discover -s offline/ai -p test_staged.py 2>&1 | tee android-evidence/ai-python-regressions.txt
       - name: Build the diagnostic app and instrumentation APKs
         run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Record APK and source receipts
@@ -91,6 +97,10 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: bash tests/android/run-instrumentation.sh
+      - name: Stage the Android-generated fixture in the offline backend
+        run: |
+          set -o pipefail
+          python3 offline/ai/verify_android_export.py android-evidence/ai-export-fixture.json | tee android-evidence/ai-staged-integration.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

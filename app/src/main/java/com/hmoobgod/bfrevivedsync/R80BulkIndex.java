@@ -72,6 +72,14 @@ final class R80BulkIndex {
     long version(){return version;}
     void version(long value){version=value;}
     int fieldCount(){return fields.size();}
+    // Offline projections reuse this index without exposing mutable history.
+    interface FieldVisitor {void accept(String key,long at,String value,boolean invalid,boolean conflict);}
+    void visitLatestFields(FieldVisitor visitor){
+        for(Map.Entry<String,Prior> e:fields.entrySet()){
+            Prior p=e.getValue();visitor.accept(e.getKey(),p.at,p.value,p.invalid,p.conflict);
+        }
+    }
+    boolean completeMembershipAvailable(){return membership.latest!=null&&membership.cacheable();}
     private static String key(List<String> row){return row.get(2)+":"+row.get(5)+":"+row.get(7);}
     void observe(List<String> row)throws IOException{
         if(row==null||row.size()!=SheetsSnapshot.HEADER.size()||row.get(0)==null||row.get(0).isEmpty())throw new IOException("Unexpected managed row shape or gap");
@@ -170,11 +178,21 @@ final class R80BulkIndex {
         out.write(EvidenceStore.hash(buffer.toByteArray()));out.flush();return buffer.toByteArray();
     }
     static R80BulkIndex decodeCheckpoint(byte[] bytes,String tracker,String scope,long version)throws IOException{
-        if(bytes==null||bytes.length<36||bytes.length>CHECKPOINT_LIMIT||version<=0)throw new IOException("index checkpoint size");
+        if(version<=0)throw new IOException("index checkpoint revision");
+        return readCheckpoint(bytes,tracker,scope,version);
+    }
+    /** Private export uses saved revision evidence and makes no freshness claim. */
+    static R80BulkIndex decodeLocalCheckpoint(byte[] bytes,String tracker,String scope)throws IOException{
+        return readCheckpoint(bytes,tracker,scope,0);
+    }
+    private static R80BulkIndex readCheckpoint(byte[] bytes,String tracker,String scope,long expectedVersion)throws IOException{
+        if(bytes==null||bytes.length<36||bytes.length>CHECKPOINT_LIMIT)throw new IOException("index checkpoint size");
         byte[] payload=Arrays.copyOf(bytes,bytes.length-32);
         if(!MessageDigest.isEqual(EvidenceStore.hash(payload),Arrays.copyOfRange(bytes,bytes.length-32,bytes.length)))throw new IOException("index checkpoint checksum");
         DataInputStream in=new DataInputStream(new ByteArrayInputStream(payload));
-        if(in.readInt()!=0x4246493A||!tracker.equals(in.readUTF())||!scope.equals(in.readUTF())||version!=in.readLong())throw new IOException("index checkpoint scope or revision");
+        if(in.readInt()!=0x4246493A||!tracker.equals(in.readUTF())||!scope.equals(in.readUTF()))throw new IOException("index checkpoint scope");
+        long version=in.readLong();
+        if(version<=0||expectedVersion>0&&version!=expectedVersion)throw new IOException("index checkpoint revision");
         R80BulkIndex index=new R80BulkIndex(scope);index.version=version;index.last=in.readInt();
         if(index.last<1||index.last>PagedSheetRead.MAX_ROWS)throw new IOException("index checkpoint count");
         index.projectionProof=in.readUTF();if(!index.projectionProof.isEmpty()&&!index.projectionProof.matches("[0-9a-f]{64}"))throw new IOException("index checkpoint proof");

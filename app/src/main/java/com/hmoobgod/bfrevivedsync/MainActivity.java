@@ -87,7 +87,9 @@ public final class MainActivity extends Activity {
     private long unitWriteEpoch;
     private long categoryEpoch;
     private static final java.util.concurrent.atomic.AtomicBoolean STORE_WORK=new java.util.concurrent.atomic.AtomicBoolean();
-    private static final int AUTH_REQUEST=604, COMPANION_REQUEST=605;
+    private static final int AUTH_REQUEST=604, COMPANION_REQUEST=605, AI_EXPORT_REQUEST=606;
+    private java.io.File pendingAiExport;
+    private String pendingAiMarker;
     private CompanionReference companionReference;
     private R63AbilityIndex abilityReference;
     private boolean companionBusy;
@@ -102,6 +104,10 @@ public final class MainActivity extends Activity {
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if(!STORE_WORK.get()){
+            java.io.File[] abandoned=getCacheDir().listFiles((dir,name)->name.startsWith("bf-ai-export-")&&name.endsWith(".json"));
+            if(abandoned!=null)for(java.io.File file:abandoned)file.delete();
+        }
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         dashboardHeader=new LinearLayout(this);
@@ -319,9 +325,88 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(title).setItems(names,(d,i)->dispatchAction(names[i],actions[i])).setNegativeButton("Close",null).show();
     }
     private void dashboardCollection(){
-        dashboardMenu("Collection",new String[]{"Current verified roster","Current and historical spreadsheet roster","Historical synced roster","Open synced equipment","Last bulk coverage","Guided collection","Unit ability reference","Public item catalog"},
-            this::showCurrentRoster,this::openMaterializedRoster,this::openManagedRoster,this::openManagedEquipment,this::showBulkCoverage,this::collectionMenu,this::openAbilityReference,this::openPublicCatalog);
+        dashboardMenu("Collection",new String[]{"Current verified roster","Export AI inventory","Current and historical spreadsheet roster","Historical synced roster","Open synced equipment","Last bulk coverage","Guided collection","Unit ability reference","Public item catalog"},
+            this::showCurrentRoster,this::prepareAiExport,this::openMaterializedRoster,this::openManagedRoster,this::openManagedEquipment,this::showBulkCoverage,this::collectionMenu,this::openAbilityReference,this::openPublicCatalog);
     }
+    private void prepareAiExport(){
+        final String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
+        final String marker=getPreferences(MODE_PRIVATE).getString("r87_roster_marker","");
+        if(!BULK_TRACKER.equals(target)||marker.isEmpty()){
+            status.setText("Run Sync All to save a verified inventory before exporting.");
+            return;
+        }
+        if(pendingAiExport!=null||!STORE_WORK.compareAndSet(false,true))return;
+        status.setText("Preparing an AI inventory from saved observations...");
+        new Thread(()->{
+            java.io.File staged=null;
+            boolean ready=false;
+            try{
+                staged=java.io.File.createTempFile("bf-ai-export-", ".json", getCacheDir());
+                try(java.io.OutputStream out=new java.io.FileOutputStream(staged)){
+                    AiInventorySnapshot.write(ProvisionalCheckpointFile.bulkIndex(getApplicationContext()).read(),
+                        ProvisionalCheckpointFile.verifiedRoster(getApplicationContext()).read(),target,marker,out);
+                }
+                ready=true;
+            }catch(java.io.IOException|RuntimeException unavailable){/* keep the incomplete file private */}
+            final java.io.File file=staged;
+            final boolean complete=ready;
+            runOnUiThread(()->{
+                STORE_WORK.set(false);
+                if(!complete||destroyed||!foreground||!marker.equals(getPreferences(MODE_PRIVATE).getString("r87_roster_marker",""))){
+                    if(file!=null)file.delete();
+                    if(!destroyed)status.setText("The verified local inventory is unavailable. Run Sync All and retry.");
+                    return;
+                }
+                pendingAiExport=file;
+                pendingAiMarker=marker;
+                Intent destination=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/json").putExtra(Intent.EXTRA_TITLE,"BF Revived inventory.json");
+                status.setText("Choose where to save your private inventory JSON.");
+                try{startActivityForResult(destination,AI_EXPORT_REQUEST);}
+                catch(android.content.ActivityNotFoundException unavailable){
+                    discardAiExport();
+                    status.setText("No document picker is available to save the export.");
+                }
+            });
+        },"ai-export-prepare").start();
+    }
+
+    private void finishAiExport(Uri destination){
+        final java.io.File file=pendingAiExport;
+        final String marker=pendingAiMarker;
+        pendingAiExport=null;
+        pendingAiMarker=null;
+        if(file==null){if(destination!=null)status.setText("The prepared export expired. Open Export AI inventory again.");return;}
+        if(destination==null){file.delete();status.setText("AI inventory export canceled.");return;}
+        if(marker==null||!marker.equals(getPreferences(MODE_PRIVATE).getString("r87_roster_marker",""))||
+            !STORE_WORK.compareAndSet(false,true)){
+            file.delete();status.setText("The saved inventory changed. Open Export AI inventory again.");return;
+        }
+        new Thread(()->{
+            boolean saved=false;
+            try(java.io.InputStream in=new java.io.FileInputStream(file);
+                java.io.OutputStream out=getContentResolver().openOutputStream(destination,"wt")){
+                if(out==null)throw new java.io.IOException("Missing export destination");
+                byte[] buffer=new byte[16384];
+                for(int count;(count=in.read(buffer))!=-1;)out.write(buffer,0,count);
+                out.flush();
+                saved=true;
+            }catch(java.io.IOException|RuntimeException unavailable){saved=false;}
+            finally{file.delete();}
+            final boolean complete=saved;
+            runOnUiThread(()->{
+                STORE_WORK.set(false);
+                if(!destroyed)status.setText(complete?"AI inventory JSON saved.":"AI inventory save failed. Check the selected file and retry.");
+            });
+        },"ai-export-save").start();
+    }
+
+    private void discardAiExport(){
+        if(pendingAiExport!=null)pendingAiExport.delete();
+        pendingAiExport=null;
+        pendingAiMarker=null;
+    }
+
     private void showCurrentRoster(){
         if(currentVerifiedRoster==null){
             if(!STORE_WORK.compareAndSet(false,true))return;
@@ -426,6 +511,7 @@ public final class MainActivity extends Activity {
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Clear", (d,w) -> {
                 GoogleSheetsTransport.clearBulkIndex();
+                discardAiExport();
                 currentProfileObserved=false;currentVerifiedRoster=null;currentBulkSummary="";lastUploadDetails="";
                 revokeSavedRoster();
                 getPreferences(MODE_PRIVATE).edit().remove("bulk_last_progress").remove("bulk_one_click").remove("bulk_last_coverage").remove("r84_confirmed_counts").remove("r84_confirmed_at").apply();
@@ -2291,6 +2377,7 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request==COMPANION_REQUEST){if(result==RESULT_OK&&data!=null)importCompanion(data.getData());return;}
+        if(request==AI_EXPORT_REQUEST){finishAiExport(result==RESULT_OK&&data!=null?data.getData():null);return;}
         if(request!=AUTH_REQUEST)return;
         if(result!=RESULT_OK||data==null||pendingTracker==null||!checkingSheets){finishCheck("Google authorization canceled; no data sent.");return;}
         try{checkHeader(com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data));}
@@ -2415,6 +2502,7 @@ public final class MainActivity extends Activity {
     }
     private void finishCheck(String message){pendingTracker=null;pendingUploadAccount=null;pendingProvisional=null;pendingCategories=null;checkingSheets=false;if(!destroyed)status.setText(message);}
     @Override protected void onDestroy() {
+        discardAiExport();
         bulkCapture.stop();stopBulkProbe();cancelDomFlow();if(domHost!=null)domHost.close();stopCategoryWindowSignals(true);discardCollection(); destroyed=true; pendingTracker=null; pendingUploadAccount=null; pendingProvisional=null; pendingCategories=null; categoryDrafts.clear(); checkingSheets=false; previousDetailPath=null; navigation++;
         if (web != null) { web.stopLoading(); web.destroy(); }
         super.onDestroy();

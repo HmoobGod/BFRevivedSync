@@ -1,6 +1,10 @@
 package com.hmoobgod.bfrevivedsync;
 
 import android.app.Instrumentation;
+import org.json.JSONObject;
+import org.json.JSONArray;
+import java.io.ByteArrayOutputStream;
+import java.io.FileOutputStream;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -183,11 +187,69 @@ public final class AndroidRuntimeTest {
         assertSingleDelta(sheets, oldRows, "144");
         assertRoster(sheets, copies, "144");
 
+        launchFixture(200, copies - 1, true, profile(copies - 1, 144));
+        sync("membership-change-255-copies", sheets, "Bulk profile: written.");
+        List<List<String>> history = sheets.roster();
+        assertEquals(copies + 2, history.size());
+        assertEquals(Integer.toString(copies - 1), history.get(0).get(3));
+        assertEquals(R88Projection.HISTORICAL, history.get(history.size() - 1).get(8));
+        verifyAiExport(copies - 1, copies);
+
         writes = sheets.writes();
         launchFixture(401, copies, true);
         click("Sync All");
         visible("My Summoner sign-in is required");
         assertEquals("Expired game session cannot reach Sheets", writes, sheets.writes());
+    }
+
+    private void verifyAiExport(int current, int historicalCopy) throws Exception {
+        Context context = instrumentation.getTargetContext();
+        String marker = activity.getPreferences(Context.MODE_PRIVATE).getString("r87_roster_marker", "");
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        long start = SystemClock.elapsedRealtime();
+        String digest = AiInventorySnapshot.write(ProvisionalCheckpointFile.bulkIndex(context).read(),
+            ProvisionalCheckpointFile.verifiedRoster(context).read(), SpreadsheetFixture.TRACKER, marker, bytes);
+        assertTrue(digest.matches("[a-f0-9]{64}"));
+        JSONObject document = new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
+        assertEquals("Eight AI-readable tables", 8, document.length());
+        JSONArray builds = document.getJSONArray("Unit builds");
+        assertEquals(current + 1, builds.length());
+        assertEquals(68, builds.getJSONArray(0).length());
+        JSONArray metadata = document.getJSONArray("Metadata");
+        assertAiCell(metadata, "comparison_status", "OFFLINE_FINAL_COMPARISON_MATCH");
+        assertAiCell(metadata, "historical_copy_count", "1");
+        JSONArray details = document.getJSONArray("Unit details");
+        assertTrue("Historical copy remains in the details table", hasHistoricalField(details, historicalCopy));
+        File directory = context.getExternalFilesDir("android-test");
+        assertNotNull(directory);
+        try (FileOutputStream output = new FileOutputStream(new File(directory, "ai-export-fixture.json"))) {
+            bytes.writeTo(output);
+        }
+        Debug.MemoryInfo memory = new Debug.MemoryInfo();
+        Debug.getMemoryInfo(memory);
+        Log.i("BF-Sync-Benchmark", "private-ai-projection-255-copies wall_ms="
+            + (SystemClock.elapsedRealtime() - start) + " app_pss_kib=" + memory.getTotalPss()
+            + " json_bytes=" + bytes.size());
+    }
+
+    private static void assertAiCell(JSONArray rows, String key, String value) throws Exception {
+        for (int i = 1; i < rows.length(); i++) {
+            JSONArray row = rows.getJSONArray(i);
+            if (key.equals(row.getString(0))) {
+                assertEquals(value, row.getString(1));
+                return;
+            }
+        }
+        throw new AssertionError("Missing AI metadata field " + key);
+    }
+
+    private static boolean hasHistoricalField(JSONArray rows, int copy) throws Exception {
+        for (int i = 1; i < rows.length(); i++) {
+            JSONArray row = rows.getJSONArray(i);
+            if (Integer.toString(copy).equals(row.getString(0)) && "level".equals(row.getString(1))
+                && "HISTORICAL_LAST_RECORDED".equals(row.getString(3))) return true;
+        }
+        return false;
     }
 
     private void sync(String phase, SpreadsheetFixture sheets, String expected) {
@@ -357,7 +419,10 @@ public final class AndroidRuntimeTest {
 
     private UiObject2 visible(String text) {
         UiObject2 found = device.wait(Until.findObject(By.textContains(text)), UI_TIMEOUT);
-        assertNotNull("Expected Android text: " + text, found);
+        if (found == null) {
+            screenshot("failure-before-instrumentation-exit");
+            assertNotNull("Expected Android text: " + text, found);
+        }
         return found;
     }
 
@@ -398,6 +463,7 @@ public final class AndroidRuntimeTest {
                 }
                 if ("/my-summoner/items".equals(path)) {
                     return response("text/html", 200, "OK", "<!doctype html><h1 id='bfc-pane-title'>Items</h1>"
+                        + "<a href='/my-summoner/items'>Fixture Items</a>"
                         + "<main class='bfc-items'>Synthetic Items</main>"
                         + "<script>fetch('/companion/api/profile').then(r => r.json());</script>");
                 }
