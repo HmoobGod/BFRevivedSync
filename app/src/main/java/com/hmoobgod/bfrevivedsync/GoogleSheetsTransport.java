@@ -10,14 +10,53 @@ import org.json.*;
 /** Android REST transport, only for the owner's explicitly selected tracker and owned tab.
  * Obtain access tokens from supported Google authorization, never a password or pasted token.
  * Call off the UI thread; caller must prevent concurrent writers to the same sheet. */
-public final class GoogleSheetsTransport implements SheetsWriter.Transport {
+public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80BulkIndex.Backend {
+    private static final SheetsRateLimit.Window QUOTA = new SheetsRateLimit.Window(
+        android.os.SystemClock::elapsedRealtime, System::currentTimeMillis);
+    private static final R79BulkUpload.Pacer PACER = new R79BulkUpload.Pacer(android.os.SystemClock::elapsedRealtime,Thread::sleep);
+    static void checkQuota() throws SheetsRateLimit { QUOTA.check(); }
     public interface AuthorizedToken { String accessToken() throws IOException; }
-    private final String base, spreadsheet;
+    private final String base, spreadsheet, driveFile, trackerId;
+    private R81RawReadback.Journal journal;
+    private final Map<String,long[]> stages=new LinkedHashMap<>();
+    private String receiptRecovery="none";
+    void receiptJournal(R81RawReadback.Journal value){journal=value;}
+    void recoverReceipt()throws IOException{
+        if(journal!=null&&R81RawReadback.recover(journal,this::readRawRange,this::readAlternateRange))receiptRecovery="verified previous receipt";
+    }
+    // Single process, one scope/tracker. Detached before use so failed operations
+    // cannot leave a stale index eligible for future publication.
+    private static R80BulkIndex cachedIndex;
+    private static String cachedTracker;
+    private boolean revisionUnavailable;
+    private int gets,posts;
+    private long getNanos,postNanos,maxNanos;
+    private String indexMode="not used",cacheAdmission="not checked",cacheLookup="not checked";
+    static synchronized void clearBulkIndex(){cachedIndex=null;cachedTracker=null;}
+    private synchronized R80BulkIndex takeIndex(String scope,long version){
+        synchronized(GoogleSheetsTransport.class){
+            R80BulkIndex index=cachedIndex;
+            cacheLookup=R82SyncPolicy.lookup(index!=null,spreadsheet.equals(cachedTracker),index!=null&&scope.equals(index.scope),index==null?-1:index.version(),version);
+            clearBulkIndex();
+            return "candidate".equals(cacheLookup)?index:null;
+        }
+    }
+    private void rememberIndex(R80BulkIndex index){
+        synchronized(GoogleSheetsTransport.class){cachedIndex=index;cachedTracker=spreadsheet;}
+    }
+    String metrics(){
+        StringBuilder summary=new StringBuilder("History: "+indexMode+". Requests: "+gets+" GET / "+posts+" POST. GET "+(getNanos/1000000)+" ms; POST "+(postNanos/1000000)+" ms; slowest "+(maxNanos/1000000)+" ms. Receipt recovery: "+receiptRecovery+".");
+        summary.append("\nCache lookup: ").append(cacheLookup).append("; admission: ").append(cacheAdmission).append(".");
+        for(Map.Entry<String,long[]> entry:stages.entrySet()){long[] s=entry.getValue();summary.append("\n").append(entry.getKey()).append(": ").append(s[0]).append(" requests, ").append(s[1]/1000000).append(" ms, ").append(s[2]).append(" failed.");}
+        return summary.toString();
+    }
     private final AuthorizedToken auth;
     public GoogleSheetsTransport(String approvedTrackerId, AuthorizedToken auth){
         if(approvedTrackerId==null||!approvedTrackerId.matches("[A-Za-z0-9_-]{15,200}"))throw new IllegalArgumentException("Invalid approved tracker ID");
         this.auth=Objects.requireNonNull(auth);
+        trackerId=approvedTrackerId;
         spreadsheet="https://sheets.googleapis.com/v4/spreadsheets/"+approvedTrackerId;
+        driveFile="https://www.googleapis.com/drive/v3/files/"+approvedTrackerId+"?fields=id%2Cversion%2Ctrashed";
         base=rangeUrl("A:L");
     }
     private String rangeUrl(String cells){
@@ -26,8 +65,10 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport {
     }
     /** Bounded read-only connection check. */
     public List<String> readHeader()throws IOException{
-        List<List<String>> rows=readRange("A1:L1");
-        return rows.size()==1?rows.get(0):Collections.emptyList();
+        return R83HeaderCheck.read(cells->readRawRange(cells,true),
+            cells->R81RawReadback.alternate(readValues(cells,"FORMULA","alternate header",R81RawReadback.ALTERNATE_TIMEOUT_MS)));
+    }
+    boolean attemptedWrite(){return posts>0;
     }
     @Override public List<List<String>> readOwnedTab()throws IOException{
         List<List<String>> rows=readRange("A:L");
@@ -39,6 +80,78 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport {
     }
     @Override public void visitOwnedRows(PagedSheetRead.Visitor visitor)throws IOException{
         PagedSheetRead.visit(gridRows(),(start,end)->readRange("A"+start+":L"+end),visitor);
+    }
+    private long revision()throws IOException{
+        if(revisionUnavailable)return -1;
+        try{
+            JSONObject file=request("GET",driveFile,null);
+            if(file.optBoolean("trashed",true)||!driveFile.startsWith("https://www.googleapis.com/drive/v3/files/"+file.optString("id","")+"?"))throw new IOException("Tracker revision identity mismatch");
+            long version=Long.parseLong(file.optString("version",""));
+            if(version<=0)throw new IOException("Tracker revision unavailable");
+            return version;
+        }catch(SheetsRateLimit limited){throw limited;}
+        catch(IOException|JSONException|NumberFormatException unavailable){revisionUnavailable=true;return -1;}
+    }
+    @Override public R80BulkIndex readBulkIndex(String scope)throws IOException{
+        long before=revision();
+        R80BulkIndex cached=takeIndex(scope,before);
+        if(cached!=null){
+            try{
+                if(cached.matchesTail(readValues("A"+cached.lastRow()+":L","UNFORMATTED_VALUE","cache tail",15000))&&revision()==before){
+                    // New operation starts with a fresh write counter.
+                    cached.resetWrites();
+                    indexMode="revision-checked compact index";cacheLookup="hit";
+                    return cached;
+                }
+                cacheLookup="tail or revision changed";
+            }catch(SheetsRateLimit limited){throw limited;}
+            catch(IOException stale){cacheLookup="tail read failed";/* authoritative scan below */}
+            before=revision();
+        }
+        R80BulkIndex index=new R80BulkIndex(scope);
+        indexMode="full history scan";
+        PagedSheetRead.visit(gridRows(),R80BulkIndex.PAGE,(start,end)->R85HistoryRead.read(start,end,
+            (a,b)->readValues("A"+a+":L"+b,"UNFORMATTED_VALUE","history/header",R85HistoryRead.VALUE_TIMEOUT),
+            (a,b)->readRawRange("A"+a+":L"+b,false,true)),index::observe);
+        long after=revision();
+        if(before>0&&after>0&&before!=after)throw new IOException("Tracker changed during history scan");
+        index.version(before>0&&before==after?after:-1);
+        indexMode+=" ("+index.lastRow()+" rows, "+index.fieldCount()+" latest fields)";
+        return index;
+    }
+    @Override public void beginIndexedWrites(R80BulkIndex index)throws IOException{
+        if(index.version()>0&&revision()!=index.version())throw new IOException("Tracker changed before publication");
+    }
+    @Override public void appendIndexed(R80BulkIndex index,List<List<String>> rows)throws IOException{
+        final String predicted="A"+(index.lastRow()+1)+":L"+(index.lastRow()+rows.size());
+        R80BulkIndex.appendConfirmed(index,rows,new R80BulkIndex.AppendIO(){
+            public String append(List<List<String>> batch)throws IOException{
+                JSONObject updates=GoogleSheetsTransport.this.append(batch).optJSONObject("updates");
+                if(updates==null)return null;
+                String range=SheetsWriter.readbackCells(updates.optString("updatedRange"),batch.size());
+                if(range==null||updates.optInt("updatedRows",-1)!=batch.size())return null;
+                if(journal!=null&&predicted.equals(range))
+                    journal.save(new R81RawReadback.Receipt(range,R81RawReadback.digest(batch)).encode());
+                return range;
+            }
+            public List<List<String>> read(String cells)throws IOException{return readRawRange(cells);}
+            public List<List<String>> readRetry(String cells)throws IOException{return readAlternateRange(cells);}
+        });
+        if(journal!=null)journal.clear();
+    }
+    @Override public void finishBulkIndex(R80BulkIndex index)throws IOException{
+        // Cache is an optimization only. Once publication was independently
+        // confirmed, a failed optional cache refresh must not claim write failure.
+        if(index.version()<=0){cacheAdmission="revision unavailable";return;}
+        if(index.writes()==0){rememberIndex(index);cacheAdmission="retained verified scan";return;}
+        try{
+            long after=revision();
+            cacheAdmission=R82SyncPolicy.admission(index.version(),after,index.writes());
+            if(!"candidate".equals(cacheAdmission))return;
+            if(!index.matchesTail(readValues("A"+index.lastRow()+":L","UNFORMATTED_VALUE","cache tail",15000))){cacheAdmission="tail mismatch";return;}
+            if(revision()!=after){cacheAdmission="revision changed during tail check";return;}
+            index.version(after);rememberIndex(index);cacheAdmission="retained verified append";
+        }catch(IOException ignored){clearBulkIndex();cacheAdmission="optional check failed";}
     }
     private int gridRows()throws IOException{
         try{
@@ -55,9 +168,34 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport {
             return count;
         }catch(JSONException e){throw new IOException("Invalid Sheets grid metadata",e);}
     }
-    private List<List<String>> readRange(String cells)throws IOException{
+    private static String encode(String value){
+        try{return URLEncoder.encode(value,"UTF-8").replace("+","%20");}
+        catch(UnsupportedEncodingException e){throw new AssertionError(e);}
+    }
+    private List<List<String>> readRawRange(String cells)throws IOException{
+        return readRawRange(cells,false);
+    }
+    private List<List<String>> readRawRange(String cells,boolean header)throws IOException{
+        return readRawRange(cells,header,false);
+    }
+    private List<List<String>> readRawRange(String cells,boolean header,boolean history)throws IOException{
+        new R81RawReadback.Range(cells,header,history);
+        String fields="spreadsheetId,sheets(properties(title),data(startRow,startColumn,rowData(values(userEnteredValue))))";
         try{
-            JSONArray values=request("GET",rangeUrl(cells)+"?valueRenderOption=UNFORMATTED_VALUE",null).optJSONArray("values");
+            JSONObject result=request("GET",spreadsheet+"?ranges="+encode("'"+SheetsSnapshot.TAB+"'!"+cells)+"&fields="+encode(fields),null,history?"raw history fallback":header?"raw header":"raw readback",history?R85HistoryRead.RAW_TIMEOUT:R81RawReadback.RAW_TIMEOUT_MS);
+            return R81GridJson.parse(result,trackerId,cells,header,history);
+        }catch(JSONException e){throw new IOException("Invalid raw grid response",e);}
+    }
+    private List<List<String>> readAlternateRange(String cells)throws IOException{
+        new R81RawReadback.Range(cells);
+        return R81RawReadback.alternate(readValues(cells,"FORMULA","alternate readback",R81RawReadback.ALTERNATE_TIMEOUT_MS));
+    }
+    private List<List<String>> readRange(String cells)throws IOException{
+        return readValues(cells,"UNFORMATTED_VALUE","history/header",120000);
+    }
+    private List<List<String>> readValues(String cells,String render,String stage,int timeout)throws IOException{
+        try{
+            JSONArray values=request("GET",rangeUrl(cells)+"?valueRenderOption="+render+"&fields=values",null,stage,timeout).optJSONArray("values");
             List<List<String>> result=new ArrayList<>();if(values==null)return result;
             for(int i=0;i<values.length();i++){
                 JSONArray row=values.getJSONArray(i);List<String> items=new ArrayList<>();
@@ -66,25 +204,56 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport {
             }return result;
         }catch(JSONException e){throw new IOException("Invalid Sheets response",e);}
     }
-    @Override public void appendRaw(List<List<String>> rows)throws IOException {
+    @Override public void appendRaw(List<List<String>> rows)throws IOException { clearBulkIndex();append(rows); }
+
+    @Override public boolean appendRawAndVerifyRange(List<List<String>> rows)throws IOException {
+        clearBulkIndex();
+        JSONObject updates=append(rows).optJSONObject("updates");
+        if(updates==null||updates.optInt("updatedRows",-1)!=rows.size())return false;
+        String cells=SheetsWriter.readbackCells(updates.optString("updatedRange"),rows.size());
+        if(cells==null)return false;
+        return rows.equals(readRange(cells));
+    }
+
+    private JSONObject append(List<List<String>> rows)throws IOException {
         try{
             JSONArray values=new JSONArray();for(List<String> row:rows){if(row.size()!=SheetsSnapshot.HEADER.size())throw new IOException("Invalid export row");JSONArray cells=new JSONArray();for(String s:row)cells.put(s);values.put(cells);}
             JSONObject body=new JSONObject();body.put("majorDimension","ROWS");body.put("values",values);
-            request("POST",base+":append?valueInputOption=RAW&insertDataOption=INSERT_ROWS",body.toString().getBytes(StandardCharsets.UTF_8));
+            return request("POST",base+":append?valueInputOption=RAW&insertDataOption=INSERT_ROWS",body.toString().getBytes(StandardCharsets.UTF_8));
         }catch(JSONException e){throw new IOException("Invalid export payload",e);}
     }
     private JSONObject request(String method,String url,byte[] body)throws IOException,JSONException {
+        String stage="POST".equals(method)?"append":url.equals(driveFile)?"revision":"metadata";
+        return request(method,url,body,stage,120000);
+    }
+    private JSONObject request(String method,String url,byte[] body,String stage,int timeout)throws IOException,JSONException {
+        final long started=System.nanoTime();
+        final boolean writing="POST".equals(method);
+        boolean success=false;
+        if(writing)posts++;else gets++;
+        checkQuota();
+        PACER.await();
+        checkQuota();
         if(body!=null&&body.length>EvidenceStore.LIMIT)throw new IOException("Sheets payload too large");
         String token=auth.accessToken();if(token==null||token.isEmpty()||token.indexOf('\r')>=0||token.indexOf('\n')>=0)throw new IOException("Google authorization required");
         HttpsURLConnection c=(HttpsURLConnection)new URL(url).openConnection();
         try{
-            c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(30000);c.setRequestMethod(method);
+            c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(timeout);c.setRequestMethod(method);
             c.setRequestProperty("Authorization","Bearer "+token);c.setRequestProperty("Accept","application/json");
+            c.setRequestProperty("Accept-Encoding","gzip");c.setRequestProperty("User-Agent","BFRevivedSync (gzip)");
             if(body!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json; charset=utf-8");c.setFixedLengthStreamingMode(body.length);try(OutputStream out=c.getOutputStream()){out.write(body);}}
-            int code=c.getResponseCode();if(code<200||code>=300)throw new IOException("Sheets request failed (HTTP "+code+")");
-            try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
-                byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>EvidenceStore.LIMIT)throw new PagedSheetRead.TooLarge();out.write(buf,0,n);}return new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));
+            int code=c.getResponseCode();
+            if(code==429)throw QUOTA.record(c.getHeaderField("Retry-After"));
+            if(code<200||code>=300)throw new IOException("Sheets request failed (HTTP "+code+")");
+            try(InputStream raw=c.getInputStream();InputStream in="gzip".equalsIgnoreCase(c.getContentEncoding())?new java.util.zip.GZIPInputStream(raw):raw;ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>EvidenceStore.LIMIT)throw new PagedSheetRead.TooLarge();out.write(buf,0,n);}JSONObject result=new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));success=true;return result;
             }
-        }finally{c.disconnect();}
+        }finally{
+            c.disconnect();
+            long elapsed=System.nanoTime()-started;
+            if(writing)postNanos+=elapsed;else getNanos+=elapsed;
+            maxNanos=Math.max(maxNanos,elapsed);
+            long[] stats=stages.computeIfAbsent(stage,k->new long[3]);stats[0]++;stats[1]+=elapsed;if(!success)stats[2]++;
+        }
     }
 }

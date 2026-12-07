@@ -1,7 +1,7 @@
 from pathlib import Path
 s=Path('app/src/main/java/com/hmoobgod/bfrevivedsync/MainActivity.java').read_text()
 checks={
- 'batch control': 'add(syncBar,"Upload batch",this::syncCategories)' in s,
+ 'batch control': 'dashboardMenu("Recovery",new String[]{"Upload saved","Upload batch","Saved categories"}' in s and 'this::chooseSavedAccount,this::syncCategories,this::categoryMenu' in s,
  'private save only': 'if(mode==CaptureMode.RENDERED_CATEGORY_SYNC){showBatchSaved(snapshot,true);return;}' in s and 'if(mode==CaptureMode.RENDERED_CATEGORY_SYNC&&validCategoryView(ticket,gen,url))showBatchSaved(snapshot,false);' in s,
  'save after disk readback': s.index('disk.write(data);ok=true')<s.index('showBatchSaved(snapshot,false)'),
  'quiet completion': 'Open next tab or Upload batch.' in s,
