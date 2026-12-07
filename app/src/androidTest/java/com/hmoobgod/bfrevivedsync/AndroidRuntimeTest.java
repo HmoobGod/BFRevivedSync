@@ -53,6 +53,7 @@ import static org.junit.Assert.assertTrue;
 public final class AndroidRuntimeTest {
     private static final String PACKAGE = "com.hmoobgod.bfrevivedsync.diagnostic";
     private static final String HOME = "https://bfrevive.net/my-summoner/";
+    private static final String FIXTURE_HOME = HOME + "?bf_fixture=home";
     private static final String SESSION = "bf_fixture_session";
     private static final long UI_TIMEOUT = 20_000;
     private final Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
@@ -363,6 +364,10 @@ public final class AndroidRuntimeTest {
     private void launchFixture(int profileStatus, int declaredCopies, boolean signedIn, String profileBody) {
         if (web == null) {
             activity = launchActivity();
+            // The app's initial origin load is blocked by the emulator firewall.
+            // Let that navigation finish before changing the serving client.
+            visible("Page failed to load");
+            visible("Webpage not available");
             instrumentation.runOnMainSync(() -> {
                 // Synthetic uploads use only the in-process Sheets connection.
                 assertTrue(activity.getPreferences(Context.MODE_PRIVATE).edit().putString("approved_tracker",
@@ -378,7 +383,7 @@ public final class AndroidRuntimeTest {
             web.setWebViewClient(new FixtureClient(original, profileStatus, declaredCopies, signedIn, profileBody));
             // The tests replace a previously installed fixture in the same activity once.
             // Cache-Control on all fixture responses keeps that switch deterministic.
-            web.loadUrl(HOME);
+            web.loadUrl(FIXTURE_HOME);
         });
         visible(signedIn ? "Fixture Items" : "Synthetic sign-in page");
         visible("Revived page loaded");
@@ -454,7 +459,8 @@ public final class AndroidRuntimeTest {
 
         @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             Uri url = request.getUrl();
-            if ("GET".equals(request.getMethod()) && MainActivity.trusted(url) && url.getQuery() == null) {
+            if ("GET".equals(request.getMethod()) && MainActivity.trusted(url)
+                && (url.getQuery() == null || FIXTURE_HOME.equals(url.toString()))) {
                 String path = url.getPath();
                 if ("/my-summoner/".equals(path)) {
                     return response("text/html", 200, "OK", signedIn

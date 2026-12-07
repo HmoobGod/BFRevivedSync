@@ -16,13 +16,8 @@ bash tests/android/isolate-emulator.sh | tee "$evidence/emulator.txt"
 adb logcat -c
 adb shell svc power stayon true
 adb shell locksettings set-disabled true
-# The Google launcher can show its own ANR over this disposable emulator's app.
-# Tests start the diagnostic activity explicitly and do not use the launcher.
+# Reset an unrelated launcher ANR on the disposable test guest.
 launcher=com.google.android.apps.nexuslauncher
-if adb shell pm path "$launcher" | grep -q '^package:'; then
-    adb shell am force-stop "$launcher"
-    adb shell pm disable-user --user 0 "$launcher"
-fi
 adb install app/build/outputs/apk/debug/app-debug.apk
 adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 
@@ -43,6 +38,7 @@ for method in "${test_methods[@]}"; do
     adb shell am force-stop "$package"
     adb shell input keyevent KEYCODE_WAKEUP
     adb shell wm dismiss-keyguard
+    adb shell am force-stop "$launcher"
     # Each method runs in a fresh app process. The last two share only persisted app data.
     limit=90
     if [[ "$method" == syncAllExercisesSheetsWireAndRecovers ]]; then limit=200; fi
