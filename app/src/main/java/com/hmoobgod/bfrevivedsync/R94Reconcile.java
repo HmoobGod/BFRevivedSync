@@ -8,7 +8,18 @@ final class R94Reconcile {
     static final int PAGE=1000;
     static boolean accountOnly(List<List<String>> rows){
         if(rows==null||rows.isEmpty())return false;
-        for(List<String> row:rows)if(row==null||row.size()!=12||!"ACCOUNT".equals(row.get(2)))return false;
+        int first=0;
+        List<String> marker=rows.get(0);
+        if(marker!=null&&marker.size()==12&&"PROVISIONAL_SNAPSHOT".equals(marker.get(11))){
+            if(!"UNITS".equals(marker.get(2))||!"bulk_count_evidence".equals(marker.get(7))||
+                !R73BulkData.SOURCE.equals(marker.get(10)))return false;
+            first=1;
+        }
+        if(first==rows.size())return false;
+        for(int i=first;i<rows.size();i++){
+            List<String> row=rows.get(i);
+            if(row==null||row.size()!=12||!"ACCOUNT".equals(row.get(2)))return false;
+        }
         return true;
     }
     static boolean tail(int last,int capacity,List<String> expected,PagedSheetRead.Reader raw)throws IOException{
