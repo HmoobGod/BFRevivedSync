@@ -36,6 +36,9 @@ final class R80BulkIndex {
     private String projectionProof="";
     String projectionProof(){return projectionProof;}
     void projectionProof(String digest){projectionProof=digest;}
+    boolean canReuseProjection(String digest,long verifiedRevision){
+        return writes==0&&version>0&&verifiedRevision==version&&digest!=null&&!projectionProof.isEmpty()&&projectionProof.equals(digest);
+    }
     static final int CHECKPOINT_LIMIT=16*1024*1024;
     R80BulkIndex(String scope)throws IOException {
         if(!R74BulkDelta.validScope(scope))throw new IOException("bulk scope");

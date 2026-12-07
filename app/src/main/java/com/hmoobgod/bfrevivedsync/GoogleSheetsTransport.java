@@ -187,7 +187,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             final List<List<String>> rows=index.projection();
             final String proof=R88Projection.digest(rows);
             projectionBuildNanos+=System.nanoTime()-started;
-            if(index.writes()==0&&index.version()>0&&proof.equals(index.projectionProof())&&revision()==index.version()){
+            if(index.canReuseProjection(proof,index.version())&&index.canReuseProjection(proof,revision())){
                 return "Spreadsheet roster: unchanged; prior exact readback at identical revision.";
             }
             String status=R88Projection.publish(index.scope,rows,new R88Projection.IO(){
@@ -231,6 +231,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             for(int i=0;i<ranges.size();i++){
                 JSONObject value=values.getJSONObject(i);
                 if(!ranges.get(i).matches(value.getString("range"),SheetsSnapshot.TAB,"L"))throw new IOException("Invalid grouped range identity");
+                if(value.has("values")&&!(value.opt("values") instanceof JSONArray))throw new IOException("Invalid grouped range values");
                 pages.add(parseValues(value.optJSONArray("values")));
             }
             R89ReadBatch.checkShape(ranges,pages,false);return pages;
