@@ -70,7 +70,8 @@ final class R88Projection {
             for(R89ReadBatch.Range r:ranges)pages.add(read(r.first,r.last));
             return pages;
         }
-        default void verifiedUnchanged(long revision){} 
+        default void verifiedUnchanged(long revision){}
+        default void verifiedWrite(long revision,boolean cleanAcknowledgement){}
         void replace(int capacity,List<List<String>> rows)throws IOException;
         default void replaceDelta(int capacity,List<List<String>> prior,List<List<String>> rows)throws IOException{replace(capacity,rows);}
     }
@@ -98,10 +99,12 @@ final class R88Projection {
         // One atomic Sheets batchUpdate. Never blindly repeat a failed write.
         IOException uncertain=null;
         try{io.replaceDelta(capacity,prior,rows);}catch(SheetsRateLimit limited){throw limited;}catch(IOException e){uncertain=e;}
+        final long verifiedRevision;
         try{
-            int actual=io.capacity();
-            if(actual!=Math.max(capacity,rows.size())||!validate(readAll(io,actual),scope).equals(rows))throw new IOException("projection readback mismatch");
-        }catch(IOException verify){if(uncertain!=null)throw uncertain;throw verify;}
+            verifiedRevision=R93ProjectionReadback.verify(io,scope,rows,Math.max(capacity,rows.size()));
+        }catch(SheetsRateLimit limited){throw limited;}
+        catch(IOException verify){if(uncertain!=null)throw uncertain;throw verify;}
+        io.verifiedWrite(verifiedRevision,uncertain==null);
         return "Spreadsheet roster: verified; "+rows.get(0).get(3)+" current, "+(Integer.parseInt(rows.get(0).get(6))-Integer.parseInt(rows.get(0).get(3)))+" historical.";
     }
     static List<List<String>> readAll(IO io,int n)throws IOException{

@@ -34,7 +34,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     private long pacingNanos,projectionBuildNanos,checkpointNanos;
     private ProvisionalCheckpointFile indexFile;
     private R91ProjectionReceipt.Journal projectionJournal;
-    private String projectionReceiptState="none",projectionPlan="not used";
+    private String projectionReceiptState="none",projectionPlan="not used",projectionCache="not used";
     void projectionJournal(R91ProjectionReceipt.Journal journal){projectionJournal=journal;}
     private String diskState="not used";
     void indexCheckpoint(ProvisionalCheckpointFile file){indexFile=file;}
@@ -74,7 +74,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         summary.append("\nCache lookup: ").append(cacheLookup).append("; admission: ").append(cacheAdmission).append(".");
         summary.append("\nRevision samples: ").append(revisions).append("; write accounting: ").append(revisionAccounting).append(".");
         summary.append("\nPacing wait ").append(pacingNanos/1000000).append(" ms; projection construction ").append(projectionBuildNanos/1000000).append(" ms; local checkpoint ").append(checkpointNanos/1000000).append(" ms (").append(diskState).append(").");
-        summary.append("\nProjection plan: ").append(projectionPlan).append("; receipt: ").append(projectionReceiptState).append(".");
+        summary.append("\nProjection plan: ").append(projectionPlan).append("; receipt: ").append(projectionReceiptState).append("; post-publication cache: ").append(projectionCache).append(".");
         for(Map.Entry<String,long[]> entry:stages.entrySet()){long[] s=entry.getValue();summary.append("\n").append(entry.getKey()).append(": ").append(s[0]).append(" requests, ").append(s[1]/1000000).append(" ms, ").append(s[2]).append(" failed.");}
         return summary.toString();
     }
@@ -210,6 +210,11 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             if(index.canReuseProjection(proof,index.version())&&index.canReuseProjection(proof,revision())){
                 return "Spreadsheet roster: unchanged; prior exact readback at identical revision.";
             }
+            final long projectionBase=index.version();
+            final int[] expansionWrites={0};
+            final boolean[] cleanExpansion={true};
+            final long[] writtenRevision={-1};
+            final boolean[] cleanWrite={false};
             String status=R88Projection.publish(index.scope,rows,new R88Projection.IO(){
                 public int capacity()throws IOException{return projectionCapacity();}
                 public long revision()throws IOException{return GoogleSheetsTransport.this.revision();}
@@ -217,6 +222,9 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                 public List<List<List<String>>> readPages(List<R89ReadBatch.Range> ranges)throws IOException{return readProjectionPages(ranges);}
                 public void verifiedUnchanged(long verifiedRevision){
                     if(index.writes()==0&&index.version()==verifiedRevision)index.projectionProof(proof);
+                }
+                public void verifiedWrite(long verifiedRevision,boolean cleanAcknowledgement){
+                    writtenRevision[0]=verifiedRevision;cleanWrite[0]=cleanAcknowledgement;
                 }
                 public void replace(int capacity,List<List<String>> rows)throws IOException{replaceDelta(capacity,null,rows);}
                 public void replaceDelta(int capacity,List<List<String>> prior,List<List<String>> rows)throws IOException{
@@ -234,11 +242,12 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                             clearBulkIndex();deleteIndexFile();
                             try{request("POST",spreadsheet+":batchUpdate",R91ProjectionJson.expansion(capacity,needed),"roster grid expansion",120000);}
                             catch(SheetsRateLimit e){throw e;}
-                            catch(IOException|JSONException uncertain){/* verify outcome; no repeat */}
+                            catch(IOException|JSONException uncertain){cleanExpansion[0]=false;/* verify outcome; no repeat */}
                             long expandedRevision=revision();
                             if(expandedRevision<=0||projectionCapacity()!=needed||
                                 !R88Projection.validate(R88Projection.readAll(projectionIO,needed),index.scope).equals(prior)||
                                 revision()!=expandedRevision)throw new IOException("projection expansion unconfirmed");
+                            expansionWrites[0]=1;
                         }
                     }
                     clearBulkIndex();deleteIndexFile();
@@ -250,7 +259,19 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                 }
             },index.version());
             if(projectionJournal.load()!=null){projectionJournal.clear();projectionReceiptState="write verified";}
-            if(index.writes()==0&&proof.equals(index.projectionProof()))saveIndexFile(index);
+            if(writtenRevision[0]>0){
+                // Optional cache only. A verified roster remains successful even if
+                // the provider's version is stale or the optional check fails.
+                projectionCache="not retained: revision or acknowledgement";
+                if(cleanWrite[0]&&cleanExpansion[0]&&R93ProjectionReadback.canRetain(projectionBase,writtenRevision[0],1+expansionWrites[0])){
+                    try{
+                        if(index.matchesTail(readValues("A"+index.lastRow()+":L","UNFORMATTED_VALUE","cache tail",15000))&&revision()==writtenRevision[0]){
+                            index.version(writtenRevision[0]);index.projectionProof(proof);
+                            rememberIndex(index);saveIndexFile(index);projectionCache="retained exact revision and projection";
+                        }else projectionCache="not retained: tail or revision changed";
+                    }catch(IOException|RuntimeException ignored){clearBulkIndex();deleteIndexFile();projectionCache="not retained: optional check failed";}
+                }
+            }else if(index.writes()==0&&proof.equals(index.projectionProof()))saveIndexFile(index);
             return status;
         }catch(IOException|RuntimeException e){
             clearBulkIndex();deleteIndexFile();
