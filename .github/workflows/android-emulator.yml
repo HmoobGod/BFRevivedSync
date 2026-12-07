@@ -101,6 +101,7 @@ jobs:
         if: ${{ !cancelled() && (success() || hashFiles('android-evidence/ai-export-fixture.json') != '') }}
         run: |
           set -o pipefail
+          (cd android-evidence && sha256sum -c ai-system-picker-sha256.txt)
           python3 offline/ai/verify_android_export.py android-evidence/ai-export-fixture.json \
             android-evidence/ai-java-plan.zip android-evidence/ai-stage-file-journal.json \
             | tee android-evidence/ai-staged-integration.txt

@@ -10,6 +10,13 @@ collect_evidence() {
     adb logcat -d -s -v brief BF-Sync-Benchmark:I > "$evidence/sync-benchmarks.txt" || true
     adb logcat -d -b crash -v brief > "$evidence/android-crashes.txt" || true
     adb pull "/sdcard/Android/data/$package/files/android-test/." "$evidence" >/dev/null 2>&1 || true
+    local downloaded="$evidence/ai-export-downloads.json"
+    if [[ -f "$evidence/ai-export-fixture.json" ]] &&
+        adb pull '/sdcard/Download/BF Revived inventory.json' "$downloaded" >/dev/null 2>&1 &&
+        cmp -s "$downloaded" "$evidence/ai-export-fixture.json"; then
+        (cd "$evidence" && sha256sum ai-export-fixture.json) > "$evidence/ai-system-picker-sha256.txt"
+        rm "$downloaded"
+    fi
 }
 trap collect_evidence EXIT
 bash tests/android/isolate-emulator.sh | tee "$evidence/emulator.txt"
