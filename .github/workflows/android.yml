@@ -192,6 +192,8 @@ jobs:
           java -Xmx512m -cp "$out" com.hmoobgod.bfrevivedsync.R89PerformanceTest
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R90RawFirstTest.java
           java -Xmx512m -cp "$out" com.hmoobgod.bfrevivedsync.R90RawFirstTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R91ProjectionReceiptTest.java
+          java -Xmx512m -cp "$out" com.hmoobgod.bfrevivedsync.R91ProjectionReceiptTest
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R69SphereCardsTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R69SphereCardsTest
           python3 tests/r54_activity_wiring_test.py
