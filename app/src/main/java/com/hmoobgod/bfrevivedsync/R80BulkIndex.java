@@ -72,6 +72,14 @@ final class R80BulkIndex {
     long version(){return version;}
     void version(long value){version=value;}
     int fieldCount(){return fields.size();}
+    // Offline projections reuse this index without exposing mutable history.
+    interface FieldVisitor {void accept(String key,long at,String value,boolean invalid,boolean conflict);}
+    void visitLatestFields(FieldVisitor visitor){
+        for(Map.Entry<String,Prior> e:fields.entrySet()){
+            Prior p=e.getValue();visitor.accept(e.getKey(),p.at,p.value,p.invalid,p.conflict);
+        }
+    }
+    boolean completeMembershipAvailable(){return membership.latest!=null&&membership.cacheable();}
     private static String key(List<String> row){return row.get(2)+":"+row.get(5)+":"+row.get(7);}
     void observe(List<String> row)throws IOException{
         if(row==null||row.size()!=SheetsSnapshot.HEADER.size()||row.get(0)==null||row.get(0).isEmpty())throw new IOException("Unexpected managed row shape or gap");
