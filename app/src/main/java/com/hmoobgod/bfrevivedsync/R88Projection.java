@@ -72,14 +72,16 @@ final class R88Projection {
         }
         default void verifiedUnchanged(long revision){} 
         void replace(int capacity,List<List<String>> rows)throws IOException;
+        default void replaceDelta(int capacity,List<List<String>> prior,List<List<String>> rows)throws IOException{replace(capacity,rows);}
     }
     static String publish(String scope,List<List<String>> rows,IO io)throws IOException{
         validate(rows,scope);
         long before=io.revision();if(before<=0)throw new IOException("projection revision unavailable");
         int capacity=io.capacity();
         if(capacity!=-1&&(capacity<3||capacity>MAX_ROWS))throw new IOException("projection capacity");
+        List<List<String>> prior=null;
         if(capacity>0){
-            List<List<String>> prior=validate(readAll(io,capacity),scope);
+            prior=validate(readAll(io,capacity),scope);
             long oldAt=Long.parseLong(prior.get(0).get(2)),newAt=Long.parseLong(rows.get(0).get(2));
             if(oldAt>newAt||oldAt==newAt&&!prior.get(0).get(4).equals(rows.get(0).get(4)))throw new IOException("projection newer or conflicting membership");
             if(prior.equals(rows)){
@@ -91,7 +93,7 @@ final class R88Projection {
         if(io.revision()!=before)throw new IOException("projection concurrent edit");
         // One atomic Sheets batchUpdate. Never blindly repeat a failed write.
         IOException uncertain=null;
-        try{io.replace(capacity,rows);}catch(SheetsRateLimit limited){throw limited;}catch(IOException e){uncertain=e;}
+        try{io.replaceDelta(capacity,prior,rows);}catch(SheetsRateLimit limited){throw limited;}catch(IOException e){uncertain=e;}
         try{
             int actual=io.capacity();
             if(actual!=Math.max(capacity,rows.size())||!validate(readAll(io,actual),scope).equals(rows))throw new IOException("projection readback mismatch");

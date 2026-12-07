@@ -65,6 +65,37 @@ final class R88ProjectionJson {
         }
         return pages;
     }
+    /** One atomic update of changed contiguous spans, with bounded full fallback. */
+    static byte[] deltaPayload(int capacity,List<List<String>> prior,List<List<String>> rows)throws IOException{
+        if(capacity<0||prior==null)return payload(capacity,rows);
+        try{
+            int end=Math.max(capacity,rows.size());
+            if(end>R88Projection.MAX_ROWS||prior.size()>capacity)throw new IOException("projection capacity");
+            JSONArray requests=new JSONArray();
+            if(end>capacity)requests.put(new JSONObject().put("appendDimension",new JSONObject().put("sheetId",R88Projection.ID).put("dimension","ROWS").put("length",end-capacity)));
+            List<R90ProjectionDelta.Span> spans=R90ProjectionDelta.spans(prior,rows);
+            if(spans.size()>128)return payload(capacity,rows);
+            for(R90ProjectionDelta.Span span:spans){
+                JSONArray data=new JSONArray();
+                for(int i=span.first;i<span.end;i++){
+                    List<String> row=i<rows.size()?rows.get(i):R88Projection.blank();
+                    JSONArray cells=new JSONArray();
+                    for(int j=span.left;j<span.right;j++){
+                        String v=row.get(j);cells.put(v.isEmpty()?new JSONObject():new JSONObject().put("userEnteredValue",new JSONObject().put("stringValue",v)));
+                    }
+                    data.put(new JSONObject().put("values",cells));
+                }
+                JSONObject range=new JSONObject().put("sheetId",R88Projection.ID).put("startRowIndex",span.first).put("endRowIndex",span.end).put("startColumnIndex",span.left).put("endColumnIndex",span.right);
+                requests.put(new JSONObject().put("updateCells",new JSONObject().put("range",range).put("rows",data).put("fields","userEnteredValue")));
+            }
+            byte[] delta=new JSONObject().put("requests",requests).toString().getBytes(StandardCharsets.UTF_8);
+            if(delta.length>R88Projection.MAX_BYTES)return payload(capacity,rows);
+            if(R90ProjectionDelta.cells(spans)>Math.max(prior.size(),rows.size())*R88Projection.WIDTH*3/4){
+                byte[] full=payload(capacity,rows);return delta.length<full.length?delta:full;
+            }
+            return delta;
+        }catch(JSONException e){throw new IOException("projection delta payload",e);}
+    }
     static byte[] payload(int capacity,List<List<String>> rows)throws IOException{
         try{
             int end=Math.max(capacity,rows.size());

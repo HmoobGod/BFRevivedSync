@@ -196,10 +196,11 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                 public void verifiedUnchanged(long verifiedRevision){
                     if(index.writes()==0&&index.version()==verifiedRevision)index.projectionProof(proof);
                 }
-                public void replace(int capacity,List<List<String>> rows)throws IOException{
-                    byte[] body=R88ProjectionJson.payload(capacity,rows);
+                public void replace(int capacity,List<List<String>> rows)throws IOException{replaceDelta(capacity,null,rows);}
+                public void replaceDelta(int capacity,List<List<String>> prior,List<List<String>> rows)throws IOException{
+                    byte[] body=R88ProjectionJson.deltaPayload(capacity,prior,rows);
                     clearBulkIndex();deleteIndexFile();
-                    try{request("POST",spreadsheet+":batchUpdate",body,"roster projection write",30000);}
+                    try{request("POST",spreadsheet+":batchUpdate",body,"roster projection write",120000);}
                     catch(JSONException e){throw new IOException("projection response",e);}
                 }
             });
