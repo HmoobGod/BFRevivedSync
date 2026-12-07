@@ -182,6 +182,8 @@ jobs:
           java -cp "$out" com.hmoobgod.bfrevivedsync.R84DashboardTest
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R85HistoryAuditTest.java
           java -Xmx512m -cp "$out" com.hmoobgod.bfrevivedsync.R85HistoryAuditTest
+          javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R86MembershipTest.java
+          java -Xmx512m -cp "$out" com.hmoobgod.bfrevivedsync.R86MembershipTest
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R69SphereCardsTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R69SphereCardsTest
           python3 tests/r54_activity_wiring_test.py
@@ -193,6 +195,7 @@ jobs:
           python3 tests/r78_bulk_toolbar_test.py
           python3 tests/r84_dashboard_test.py
           python3 tests/r84_omni_projection_test.py
+          python3 tests/r86_current_roster_test.py
           javac --release 8 -sourcepath app/src/main/java:/tmp/r01/bf-sync-r01/src -cp "$out" -d "$out" tests/com/hmoobgod/bfrevivedsync/R56OpenedUploadTest.java
           java -cp "$out" com.hmoobgod.bfrevivedsync.R56OpenedUploadTest
           python3 tests/r56_activity_wiring_test.py
