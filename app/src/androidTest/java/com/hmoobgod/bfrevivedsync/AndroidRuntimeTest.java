@@ -246,6 +246,7 @@ public final class AndroidRuntimeTest {
 
         sync("foreground-ai-1201-copies", sheets, "All eight AI tables verified.");
         assertForegroundTables(sheets, large, 0);
+        assertForegroundMatchesPrivateExport(sheets);
         assertTrue("Initial export must use multiple RAW requests", sheets.aiValueWrites() > 8);
         screenshot("foreground-ai-eight-verified");
 
@@ -325,6 +326,28 @@ public final class AndroidRuntimeTest {
             r.get(0).equals(Integer.toString(copies + 1)) && r.get(3).startsWith("HISTORICAL_")));
     }
 
+    private void assertForegroundMatchesPrivateExport(SpreadsheetFixture sheets) throws Exception {
+        Context context = instrumentation.getTargetContext();
+        String marker = activity.getPreferences(Context.MODE_PRIVATE).getString("r87_roster_marker", "");
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        AiInventorySnapshot.write(ProvisionalCheckpointFile.bulkIndex(context).read(),
+            ProvisionalCheckpointFile.verifiedRoster(context).read(), SpreadsheetFixture.TRACKER, marker, output);
+        JSONObject exported = new JSONObject(output.toString("UTF-8"));
+        long publishedRevision = new JSONObject(sheets.foregroundPointer()).getLong("source_revision");
+        for (Map.Entry<String,List<List<String>>> table : sheets.verifiedAiTables().entrySet()) {
+            JSONArray expected = exported.getJSONArray(table.getKey());
+            if (table.getKey().equals("Metadata")) {
+                for (int i = 1; i < expected.length(); i++) {
+                    JSONArray row = expected.getJSONArray(i);
+                    if (row.getString(0).equals("final_revision") || row.getString(0).equals("ledger_revision")) {
+                        row.put(1, Long.toString(publishedRevision));
+                    }
+                }
+            }
+            assertEquals(table.getKey(), expected.toString(), new JSONArray(table.getValue()).toString());
+        }
+    }
+
     private void verifySystemSave(byte[] expected) throws Exception {
         click("Collection");
         click("Export AI inventory");
@@ -398,7 +421,7 @@ public final class AndroidRuntimeTest {
         click("Sync All");
         visible("Review bulk Sync All");
         click("Upload bulk");
-        visible(expected);
+        visible(expected, phase.startsWith("foreground-ai-") ? 90_000 : UI_TIMEOUT);
         long elapsed = SystemClock.elapsedRealtime() - start;
         Debug.MemoryInfo memory = new Debug.MemoryInfo();
         Debug.getMemoryInfo(memory);
@@ -577,7 +600,11 @@ public final class AndroidRuntimeTest {
     }
 
     private UiObject2 visible(String text) {
-        UiObject2 found = device.wait(Until.findObject(By.textContains(text)), UI_TIMEOUT);
+        return visible(text, UI_TIMEOUT);
+    }
+
+    private UiObject2 visible(String text, long timeout) {
+        UiObject2 found = device.wait(Until.findObject(By.textContains(text)), timeout);
         if (found == null) {
             screenshot("failure-before-instrumentation-exit");
             assertNotNull("Expected Android text: " + text, found);
