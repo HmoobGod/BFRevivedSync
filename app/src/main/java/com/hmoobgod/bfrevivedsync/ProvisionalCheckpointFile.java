@@ -11,6 +11,8 @@ final class ProvisionalCheckpointFile {
     private final int limit;
     ProvisionalCheckpointFile(Context context){this(context,false);}
     ProvisionalCheckpointFile(Context context,boolean categories){file=new AtomicFile(new File(context.getNoBackupFilesDir(),categories?"categories-provisional-v1.bin":"guided-provisional-v1.bin"));limit=categories?CategoryDraftArchive.LIMIT:GuidedUnitCollection.MAX_CHECKPOINT;}
+    static ProvisionalCheckpointFile verifiedRoster(Context context){return new ProvisionalCheckpointFile(context,"verified-roster-v1.bin",R87RosterCache.LIMIT);}
+    private ProvisionalCheckpointFile(Context context,String name,int max){file=new AtomicFile(new File(context.getNoBackupFilesDir(),name));limit=max;}
     byte[] read()throws IOException{
         if(!file.getBaseFile().exists()&&!new File(file.getBaseFile().getPath()+".bak").exists())return null;
         try(FileInputStream in=file.openRead();ByteArrayOutputStream out=new ByteArrayOutputStream()){
