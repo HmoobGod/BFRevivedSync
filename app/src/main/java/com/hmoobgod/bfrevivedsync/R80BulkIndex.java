@@ -1,6 +1,7 @@
 package com.hmoobgod.bfrevivedsync;
 
-import java.io.IOException;
+import java.io.*;
+import java.security.MessageDigest;
 import java.net.SocketTimeoutException;
 import java.util.*;
 
@@ -32,6 +33,10 @@ final class R80BulkIndex {
     private List<String> record,tail=SheetsSnapshot.HEADER;
     private int last=1, writes;
     private long version=-1;
+    private String projectionProof="";
+    String projectionProof(){return projectionProof;}
+    void projectionProof(String digest){projectionProof=digest;}
+    static final int CHECKPOINT_LIMIT=16*1024*1024;
     R80BulkIndex(String scope)throws IOException {
         if(!R74BulkDelta.validScope(scope))throw new IOException("bulk scope");
         this.scope=scope;membership=new R86Membership.Reader(scope);
@@ -118,7 +123,59 @@ final class R80BulkIndex {
         }
         if(end>PagedSheetRead.MAX_ROWS)throw new IOException("Invalid managed grid row count");
     }
+    /** Exact-revision-only local checkpoint. Not eligible after uncertain revision advances.
+     * The full remote scan remains the fallback and no credentials are stored. */
+    byte[] encodeCheckpoint(String tracker)throws IOException{
+        if(version<=0||writes!=0||!membership.cacheable())throw new IOException("index checkpoint not eligible");
+        ByteArrayOutputStream buffer=new ByteArrayOutputStream();DataOutputStream out=new DataOutputStream(buffer);
+        out.writeInt(0x42464939);out.writeUTF(tracker);out.writeUTF(scope);out.writeLong(version);out.writeInt(last);out.writeUTF(projectionProof);
+        writeRow(out,tail);out.writeBoolean(record!=null);if(record!=null)writeRow(out,record);
+        out.writeInt(ids.size());for(String id:ids){out.writeUTF(id);if(buffer.size()>CHECKPOINT_LIMIT-32)throw new IOException("index checkpoint limit");}
+        out.writeInt(fields.size());for(Map.Entry<String,Prior> e:fields.entrySet()){
+            Prior p=e.getValue();out.writeUTF(e.getKey());out.writeLong(p.at);out.writeBoolean(p.invalid);out.writeBoolean(p.conflict);out.writeBoolean(p.value!=null);if(p.value!=null)out.writeUTF(p.value);
+            if(buffer.size()>CHECKPOINT_LIMIT-32)throw new IOException("index checkpoint limit");
+        }
+        out.writeBoolean(membership.latest!=null);if(membership.latest!=null){
+            R86Membership m=membership.latest;out.writeLong(m.at);out.writeUTF(m.hash);out.writeInt(m.copies.size());for(String id:m.copies)out.writeUTF(id);
+        }
+        out.flush();if(buffer.size()>CHECKPOINT_LIMIT-32)throw new IOException("index checkpoint limit");
+        out.write(EvidenceStore.hash(buffer.toByteArray()));out.flush();return buffer.toByteArray();
+    }
+    static R80BulkIndex decodeCheckpoint(byte[] bytes,String tracker,String scope,long version)throws IOException{
+        if(bytes==null||bytes.length<36||bytes.length>CHECKPOINT_LIMIT||version<=0)throw new IOException("index checkpoint size");
+        byte[] payload=Arrays.copyOf(bytes,bytes.length-32);
+        if(!MessageDigest.isEqual(EvidenceStore.hash(payload),Arrays.copyOfRange(bytes,bytes.length-32,bytes.length)))throw new IOException("index checkpoint checksum");
+        DataInputStream in=new DataInputStream(new ByteArrayInputStream(payload));
+        if(in.readInt()!=0x42464939||!tracker.equals(in.readUTF())||!scope.equals(in.readUTF())||version!=in.readLong())throw new IOException("index checkpoint scope or revision");
+        R80BulkIndex index=new R80BulkIndex(scope);index.version=version;index.last=in.readInt();
+        if(index.last<1||index.last>PagedSheetRead.MAX_ROWS)throw new IOException("index checkpoint count");
+        index.projectionProof=in.readUTF();if(!index.projectionProof.isEmpty()&&!index.projectionProof.matches("[0-9a-f]{64}"))throw new IOException("index checkpoint proof");
+        index.tail=readRow(in);if(in.readBoolean())index.record=readRow(in);
+        int n=in.readInt();if(n<0||n>=index.last)throw new IOException("index checkpoint ids");
+        for(int i=0;i<n;i++){String id=in.readUTF();if(id.isEmpty()||!index.ids.add(id))throw new IOException("index checkpoint duplicate");}
+        if(index.last==1?!SheetsSnapshot.HEADER.equals(index.tail):!index.ids.contains(index.tail.get(0)))throw new IOException("index checkpoint tail");
+        n=in.readInt();if(n<0||n>=index.last)throw new IOException("index checkpoint fields");
+        for(int i=0;i<n;i++){String k=in.readUTF();Prior p=new Prior();p.at=in.readLong();p.invalid=in.readBoolean();p.conflict=in.readBoolean();if(in.readBoolean())p.value=in.readUTF();
+            if(k.isEmpty()||p.at<0||(!p.invalid&&(p.at<=0||p.value==null))||index.fields.put(k,p)!=null)throw new IOException("index checkpoint field");
+        }
+        if(in.readBoolean()){
+            long at=in.readLong();String hash=in.readUTF();n=in.readInt();if(n<1||n>R86Membership.MAX)throw new IOException("index checkpoint membership");
+            List<String> copies=new ArrayList<>();for(int i=0;i<n;i++)copies.add(in.readUTF());
+            R86Membership m=new R86Membership(scope,at,copies);
+            if(!m.hash.equals(hash)||!index.ids.contains(m.id))throw new IOException("index checkpoint membership");
+            index.membership.latest=m;
+        }
+        if(in.available()!=0)throw new IOException("index checkpoint trailing data");
+        return index;
+    }
+    private static void writeRow(DataOutputStream out,List<String> row)throws IOException{
+        if(row.size()!=12)throw new IOException("index checkpoint row");for(String s:row)out.writeUTF(s);
+    }
+    private static List<String> readRow(DataInputStream in)throws IOException{
+        List<String> row=new ArrayList<>();for(int i=0;i<12;i++)row.add(in.readUTF());return Collections.unmodifiableList(row);
+    }
     void committed(List<List<String>> rows)throws IOException{
+        projectionProof="";
         if(rows.isEmpty()||ids.contains(rows.get(0).get(0)))throw new IOException("bulk snapshot ID conflict");
         for(List<String> row:rows)observe(row);
         writes++;

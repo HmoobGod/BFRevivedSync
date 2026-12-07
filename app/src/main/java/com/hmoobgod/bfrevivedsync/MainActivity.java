@@ -402,6 +402,8 @@ public final class MainActivity extends Activity {
     }
     private void revokeSavedRoster(){
         getPreferences(MODE_PRIVATE).edit().remove("r87_roster_marker").commit();
+        GoogleSheetsTransport.clearBulkIndex();
+        try{ProvisionalCheckpointFile.bulkIndex(getApplicationContext()).delete();}catch(java.io.IOException|RuntimeException ignored){}
         try{ProvisionalCheckpointFile.verifiedRoster(getApplicationContext()).delete();}
         catch(java.io.IOException|RuntimeException ignored){}
     }
@@ -2303,6 +2305,7 @@ public final class MainActivity extends Activity {
             GoogleSheetsTransport transport=null;
             try{
                 transport=new GoogleSheetsTransport(target,()->token);
+                if(bulkOperation)transport.indexCheckpoint(ProvisionalCheckpointFile.bulkIndex(getApplicationContext()));
                 if(provisional!=null||categories!=null||uploadAccount!=null){
                     final android.content.SharedPreferences receipts=getSharedPreferences("bulk_append_receipts",MODE_PRIVATE);
                     final String receiptKey="receipt_"+target;

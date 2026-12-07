@@ -31,7 +31,18 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     private boolean revisionUnavailable;
     private final List<Long> revisions=new ArrayList<>();
     private String revisionAccounting="not checked";
-    private long pacingNanos,projectionBuildNanos;
+    private long pacingNanos,projectionBuildNanos,checkpointNanos;
+    private ProvisionalCheckpointFile indexFile;
+    private String diskState="not used";
+    void indexCheckpoint(ProvisionalCheckpointFile file){indexFile=file;}
+    private void deleteIndexFile(){if(indexFile!=null)try{indexFile.delete();}catch(IOException|RuntimeException ignored){}}
+    private void saveIndexFile(R80BulkIndex index){
+        if(indexFile==null||index.writes()!=0||index.version()<=0)return;
+        long start=System.nanoTime();
+        try{indexFile.write(index.encodeCheckpoint(trackerId));diskState="saved exact revision";}
+        catch(IOException|RuntimeException ignored){deleteIndexFile();diskState="optional save rejected";}
+        finally{checkpointNanos+=System.nanoTime()-start;}
+    }
     private int gets,posts;
     private long getNanos,postNanos,maxNanos;
     private String indexMode="not used",cacheAdmission="not checked",cacheLookup="not checked";
@@ -39,9 +50,17 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     private synchronized R80BulkIndex takeIndex(String scope,long version){
         synchronized(GoogleSheetsTransport.class){
             R80BulkIndex index=cachedIndex;
-            cacheLookup=R82SyncPolicy.lookup(index!=null,spreadsheet.equals(cachedTracker),index!=null&&scope.equals(index.scope),index==null?-1:index.version(),version);
+            boolean disk=false;
+            if(index==null&&indexFile!=null&&version>0){
+                long start=System.nanoTime();
+                try{byte[] bytes=indexFile.read();if(bytes!=null){index=R80BulkIndex.decodeCheckpoint(bytes,trackerId,scope,version);disk=true;diskState="candidate";}}
+                catch(IOException|RuntimeException rejected){deleteIndexFile();diskState="rejected scope, revision or checksum";}
+                finally{checkpointNanos+=System.nanoTime()-start;}
+            }
+            cacheLookup=R82SyncPolicy.lookup(index!=null,disk||spreadsheet.equals(cachedTracker),index!=null&&scope.equals(index.scope),index==null?-1:index.version(),version);
             clearBulkIndex();
-            return "candidate".equals(cacheLookup)?index:null;
+            if("candidate".equals(cacheLookup)){cacheLookup=disk?"candidate disk":"candidate memory";return index;}
+            return null;
         }
     }
     private void rememberIndex(R80BulkIndex index){
@@ -51,7 +70,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         StringBuilder summary=new StringBuilder("History: "+indexMode+". Requests: "+gets+" GET / "+posts+" POST. GET "+(getNanos/1000000)+" ms; POST "+(postNanos/1000000)+" ms; slowest "+(maxNanos/1000000)+" ms. Receipt recovery: "+receiptRecovery+".");
         summary.append("\nCache lookup: ").append(cacheLookup).append("; admission: ").append(cacheAdmission).append(".");
         summary.append("\nRevision samples: ").append(revisions).append("; write accounting: ").append(revisionAccounting).append(".");
-        summary.append("\nPacing wait ").append(pacingNanos/1000000).append(" ms; projection construction ").append(projectionBuildNanos/1000000).append(" ms.");
+        summary.append("\nPacing wait ").append(pacingNanos/1000000).append(" ms; projection construction ").append(projectionBuildNanos/1000000).append(" ms; local checkpoint ").append(checkpointNanos/1000000).append(" ms (").append(diskState).append(").");
         for(Map.Entry<String,long[]> entry:stages.entrySet()){long[] s=entry.getValue();summary.append("\n").append(entry.getKey()).append(": ").append(s[0]).append(" requests, ").append(s[1]/1000000).append(" ms, ").append(s[2]).append(" failed.");}
         return summary.toString();
     }
@@ -105,7 +124,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                 if(cached.matchesTail(readValues("A"+cached.lastRow()+":L","UNFORMATTED_VALUE","cache tail",15000))&&revision()==before){
                     // New operation starts with a fresh write counter.
                     cached.resetWrites();
-                    indexMode="revision-checked compact index";cacheLookup="hit";
+                    indexMode="revision-checked compact index";cacheLookup=cacheLookup.endsWith("disk")?"hit disk":"hit memory";
                     return cached;
                 }
                 cacheLookup="tail or revision changed";
@@ -129,6 +148,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         if(index.version()>0&&revision()!=index.version())throw new IOException("Tracker changed before publication");
     }
     @Override public void appendIndexed(R80BulkIndex index,List<List<String>> rows)throws IOException{
+        deleteIndexFile();
         final String predicted="A"+(index.lastRow()+1)+":L"+(index.lastRow()+rows.size());
         R80BulkIndex.appendConfirmed(index,rows,new R80BulkIndex.AppendIO(){
             public String append(List<List<String>> batch)throws IOException{
@@ -165,21 +185,30 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         try{
             long started=System.nanoTime();
             final List<List<String>> rows=index.projection();
+            final String proof=R88Projection.digest(rows);
             projectionBuildNanos+=System.nanoTime()-started;
-            return R88Projection.publish(index.scope,rows,new R88Projection.IO(){
+            if(index.writes()==0&&index.version()>0&&proof.equals(index.projectionProof())&&revision()==index.version()){
+                return "Spreadsheet roster: unchanged; prior exact readback at identical revision.";
+            }
+            String status=R88Projection.publish(index.scope,rows,new R88Projection.IO(){
                 public int capacity()throws IOException{return projectionCapacity();}
                 public long revision()throws IOException{return GoogleSheetsTransport.this.revision();}
                 public List<List<String>> read(int first,int last)throws IOException{return readProjection(first,last);}
                 public List<List<List<String>>> readPages(List<R89ReadBatch.Range> ranges)throws IOException{return readProjectionPages(ranges);}
+                public void verifiedUnchanged(long verifiedRevision){
+                    if(index.writes()==0&&index.version()==verifiedRevision)index.projectionProof(proof);
+                }
                 public void replace(int capacity,List<List<String>> rows)throws IOException{
                     byte[] body=R88ProjectionJson.payload(capacity,rows);
-                    clearBulkIndex();
+                    clearBulkIndex();deleteIndexFile();
                     try{request("POST",spreadsheet+":batchUpdate",body,"roster projection write",30000);}
                     catch(JSONException e){throw new IOException("projection response",e);}
                 }
             });
+            if(index.writes()==0&&proof.equals(index.projectionProof()))saveIndexFile(index);
+            return status;
         }catch(IOException|RuntimeException e){
-            clearBulkIndex();
+            clearBulkIndex();deleteIndexFile();
             return "Spreadsheet roster: not confirmed; ledger verified. Existing manual tabs and history retained. Retry Sync All; "+(e instanceof SheetsRateLimit?"rate limited.":"projection could be stale or edited.");
         }
     }

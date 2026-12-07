@@ -61,6 +61,7 @@ final class R86Membership {
         private final String scope;
         private final List<List<String>> pending=new ArrayList<>();
         R86Membership latest;
+        boolean cacheable(){return pending.isEmpty();}
         Reader(String scope){this.scope=scope;}
         void observe(List<String> row)throws IOException{
             if(!scope.equals(row.get(1))||!SOURCE.equals(row.get(10))){
