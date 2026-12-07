@@ -2,10 +2,10 @@ name: Android emulator
 on:
   push:
     branches: [main, r95-android-instrumentation, r96-android-sync, r97-android-staged]
-    paths: ['app/**', 'tests/android/**', 'tests/com/**', 'offline/ai/**', '.github/workflows/android-emulator.yml']
+    paths: ['app/**', 'tests/android/**', 'tests/com/**', 'offline/ai/**', '*.gradle', 'gradle.properties', '.github/workflows/android-emulator.yml']
   pull_request:
     branches: [main, r95-account-envelope]
-    paths: ['app/**', 'tests/android/**', 'tests/com/**', 'offline/ai/**', '.github/workflows/android-emulator.yml']
+    paths: ['app/**', 'tests/android/**', 'tests/com/**', 'offline/ai/**', '*.gradle', 'gradle.properties', '.github/workflows/android-emulator.yml']
   workflow_dispatch:
     inputs:
       verify_r95_apk:
@@ -69,6 +69,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+          cache-read-only: ${{ github.event_name != 'push' || (github.ref_name != github.event.repository.default_branch && github.ref_name != 'r97-android-staged') }}
       - name: Verify the reused offline Java and Python engine
         run: |
           mkdir -p android-evidence
@@ -76,7 +77,9 @@ jobs:
           bash offline/ai/test.sh | tee android-evidence/ai-java-regressions.txt
           python3 -m unittest discover -s offline/ai -p test_staged.py 2>&1 | tee android-evidence/ai-python-regressions.txt
       - name: Build the diagnostic app and instrumentation APKs
-        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+        env:
+          BF_CI_CENTRAL_MIRROR: 'true'
+        run: bash tests/android/build-apks.sh
       - name: Record APK and source receipts
         run: |
           mkdir -p android-evidence
