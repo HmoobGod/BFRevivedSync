@@ -1,0 +1,54 @@
+package com.hmoobgod.bfrevivedsync;
+import java.io.IOException;
+import java.util.List;
+
+/** Bounded literal tail reads. Optional cache admission is distinct from a
+ * stable exact ledger proof; neither permits an unverified write retry. */
+final class R94Reconcile {
+    static final int PAGE=1000;
+    static boolean accountOnly(List<List<String>> rows){
+        if(rows==null||rows.isEmpty())return false;
+        for(List<String> row:rows)if(row==null||row.size()!=12||!"ACCOUNT".equals(row.get(2)))return false;
+        return true;
+    }
+    static boolean tail(int last,int capacity,List<String> expected,PagedSheetRead.Reader raw)throws IOException{
+        if(last<1||capacity<last||capacity>PagedSheetRead.MAX_ROWS||expected==null||expected.size()!=12)
+            throw new IOException("Invalid managed grid row count");
+        // Include the complete trailing grid, not merely the next blank row.
+        // This preserves detection of a later append or a nonempty gap.
+        for(int a=last;a<=capacity;){
+            int b=Math.min(capacity,a+PAGE-1);
+            List<List<String>> rows=raw.read(a,b);
+            if(rows==null||rows.size()>b-a+1)throw new IOException("Invalid range response");
+            if(a==last&&(rows.isEmpty()||!expected.equals(rows.get(0))))return false;
+            for(int i=a==last?1:0;i<rows.size();i++){
+                List<String> row=rows.get(i);
+                if(row==null||row.size()!=12)throw new IOException("Invalid raw grid shape");
+                for(String cell:row)if(!"".equals(cell))return false;
+            }
+            a=b+1;
+        }
+        return true;
+    }
+    static final class Result {
+        final boolean publication,cache;final long revision;final String reason;
+        Result(boolean publication,boolean cache,long revision,String reason){
+            this.publication=publication;this.cache=cache;this.revision=revision;this.reason=reason;
+        }
+    }
+    static Result prove(long before,int writes,R92Revision.Version versions,R92Revision.Check tail,R92Revision.Check history)throws IOException{
+        if(before<=0||writes<0||before>Long.MAX_VALUE-writes)return new Result(false,false,-1,"revision unavailable");
+        try{
+            R92Revision.Result fast=R92Revision.reconcile(before,writes,versions,tail,history);
+            if(fast.accepted)return new Result(true,true,fast.observed,fast.reason);
+        }catch(SheetsRateLimit limited){throw limited;}
+        catch(IOException optional){/* exact ledger proof below, never retry POST */}
+        long candidate=versions.read();
+        if(candidate<before+writes||candidate<=0)return new Result(false,false,candidate,"revision not settled");
+        if(!history.read())return new Result(false,false,candidate,"literal ledger mismatch");
+        if(versions.read()!=candidate)return new Result(false,false,candidate,"revision changed during ledger proof");
+        // An exact stable history can authorize the roster even if write
+        // accounting or cache-tail checks failed. Do not retain that cache.
+        return new Result(true,false,candidate,"publication-only exact ledger proof; cache discarded");
+    }
+}
