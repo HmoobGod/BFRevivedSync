@@ -307,15 +307,32 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(title).setItems(names,(d,i)->dispatchAction(names[i],actions[i])).setNegativeButton("Close",null).show();
     }
     private void dashboardCollection(){
-        dashboardMenu("Collection",new String[]{"Current verified roster (this session)","Historical synced roster","Open synced equipment","Last bulk coverage","Guided collection","Unit ability reference","Public item catalog"},
+        dashboardMenu("Collection",new String[]{"Current verified roster","Historical synced roster","Open synced equipment","Last bulk coverage","Guided collection","Unit ability reference","Public item catalog"},
             this::showCurrentRoster,this::openManagedRoster,this::openManagedEquipment,this::showBulkCoverage,this::collectionMenu,this::openAbilityReference,this::openPublicCatalog);
     }
     private void showCurrentRoster(){
-        if(currentVerifiedRoster==null){showDashboardText("Current roster","No verified membership in this app session. Use Sync All.");return;}
-        final java.util.List<String> entries=R86Roster.rows(currentVerifiedRoster);
+        if(currentVerifiedRoster==null){
+            if(!STORE_WORK.compareAndSet(false,true))return;
+            final String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
+            final String marker=getPreferences(MODE_PRIVATE).getString("r87_roster_marker","");
+            if(!BULK_TRACKER.equals(target)||marker.isEmpty()){STORE_WORK.set(false);showDashboardText("Current roster","No saved verified roster. Use Sync All.");return;}
+            new Thread(()->{
+                R87RosterCache saved=null;
+                try{R87RosterCache candidate=R87RosterCache.decode(ProvisionalCheckpointFile.verifiedRoster(getApplicationContext()).read());if(candidate.approved(target,marker))saved=candidate;}
+                catch(java.io.IOException|RuntimeException ignored){}
+                final R87RosterCache result=saved;
+                runOnUiThread(()->{STORE_WORK.set(false);if(destroyed||clearing||!foreground)return;
+                    if(result==null||!result.approved(getPreferences(MODE_PRIVATE).getString("approved_tracker",""),getPreferences(MODE_PRIVATE).getString("r87_roster_marker",""))){showDashboardText("Current roster","Saved roster unavailable or invalid. Use Sync All.");return;}
+                    displayRoster(result.rows(),result.at,true);
+                });
+            },"verified-roster-read").start();return;
+        }
+        displayRoster(R86Roster.rows(currentVerifiedRoster),Long.parseLong(currentVerifiedRoster.rows().get(0).get(3)),false);
+    }
+    private void displayRoster(final java.util.List<String> entries,long at,boolean saved){
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(12),dp(8),dp(12),dp(8));
-        TextView count=new TextView(this);count.setText(entries.size()+" copies at last verified capture");panel.addView(count);
+        TextView count=new TextView(this);count.setText(entries.size()+" copies at last verified capture\n"+android.text.format.DateFormat.getDateFormat(this).format(new java.util.Date(at))+" "+android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date(at))+(saved?"\nSaved snapshot; not a new sign-in or live capture.":""));panel.addView(count);
         android.widget.EditText search=new android.widget.EditText(this);search.setSingleLine(true);search.setHint("Filter name, copy ID, unit ID or boost");panel.addView(search);
         android.widget.ListView list=new android.widget.ListView(this);
         android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<>(this,android.R.layout.simple_list_item_1,new java.util.ArrayList<>(entries));
@@ -383,6 +400,11 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, "No browser available", Toast.LENGTH_SHORT).show();
         }
     }
+    private void revokeSavedRoster(){
+        getPreferences(MODE_PRIVATE).edit().remove("r87_roster_marker").commit();
+        try{ProvisionalCheckpointFile.verifiedRoster(getApplicationContext()).delete();}
+        catch(java.io.IOException|RuntimeException ignored){}
+    }
     private void confirmClear() {
         if (clearing||checkingSheets||STORE_WORK.get()||categoryBusy) return;
         new AlertDialog.Builder(this).setTitle("Clear app session?")
@@ -391,6 +413,7 @@ public final class MainActivity extends Activity {
             .setPositiveButton("Clear", (d,w) -> {
                 GoogleSheetsTransport.clearBulkIndex();
                 currentProfileObserved=false;currentVerifiedRoster=null;currentBulkSummary="";lastUploadDetails="";
+                revokeSavedRoster();
                 getPreferences(MODE_PRIVATE).edit().remove("bulk_last_progress").remove("bulk_one_click").remove("bulk_last_coverage").remove("r84_confirmed_counts").remove("r84_confirmed_at").apply();
                 refreshDashboard();
                 bulkCapture.stop();stopBulkProbe();clearing = true; loaded=false; navigation++;if(domHost!=null)domHost.clearCheckpoints(); previousDetailPath=null; discardCollection(); deleteCategoryDrafts(); deleteCheckpoint();
@@ -1536,6 +1559,11 @@ public final class MainActivity extends Activity {
         bulkCaptureDurationMs=Math.max(0,android.os.SystemClock.elapsedRealtime()-bulkCaptureStartMs);
         final String scope=snapshot.rows().get(0).get(1);
         if(currentVerifiedRoster!=null&&!scope.equals(currentVerifiedRoster.rows().get(0).get(1)))currentVerifiedRoster=null;
+        String cachedMarker=getPreferences(MODE_PRIVATE).getString("r87_roster_marker","");
+        if(!cachedMarker.isEmpty()&&!cachedMarker.startsWith(target+":"+scope+":")){
+            revokeSavedRoster();
+            getPreferences(MODE_PRIVATE).edit().remove("r84_confirmed_counts").remove("r84_confirmed_at").apply();
+        }
         currentProfileObserved=R74BulkDelta.validScope(scope);
         currentBulkSummary=R84Dashboard.counts(snapshot);
         getPreferences(MODE_PRIVATE).edit().putString("bulk_last_coverage",summary).apply();
@@ -2296,6 +2324,16 @@ public final class MainActivity extends Activity {
                     String resultLabel=outcome==SheetsWriter.Outcome.WRITTEN?"written":bulk?"no changed fields":"already present";
                     problem=false;compact=(bulk?"Bulk profile: ":"Units: ")+resultLabel+". See History > Last upload result.";
                     message=(bulk?"Bulk profile confirmed by readback. Owned copies observed: ":"Provisional details confirmed by readback: ")+provisional.details+". Snapshot "+resultLabel+".";
+                    if(bulk){
+                        try{
+                            R87RosterCache saved=R87RosterCache.from(target,provisional);
+                            ProvisionalCheckpointFile.verifiedRoster(getApplicationContext()).write(saved.encode());
+                            if(!getPreferences(MODE_PRIVATE).edit().putString("r87_roster_marker",saved.marker()).commit())throw new java.io.IOException("roster marker");
+                            message+="\nLast verified roster saved privately for restart.";
+                        }catch(java.io.IOException|RuntimeException unavailable){
+                            revokeSavedRoster();message+="\nUpload verified; local roster save failed. Sync All can restore it.";
+                        }
+                    }
                 }
                 else if(uploadAccount==null){verified=true;problem=false;message="Tracker sync header verified. Use Sync captured units for provisional collection uploads.";}
                 else{
@@ -2320,7 +2358,10 @@ public final class MainActivity extends Activity {
             final boolean connected=verified,failed=problem;
             runOnUiThread(()->{
                 if(destroyed)return;
-                if(connected)getPreferences(MODE_PRIVATE).edit().putString("approved_tracker",target).apply();
+                if(connected){
+                    if(!target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))){currentVerifiedRoster=null;revokeSavedRoster();}
+                    getPreferences(MODE_PRIVATE).edit().putString("approved_tracker",target).apply();
+                }
                 if(uploadAccount!=null||provisional!=null||categories!=null)lastUploadDetails=shown;
                 if(bulkOperation){
                     android.content.SharedPreferences.Editor saved=getPreferences(MODE_PRIVATE).edit().putString("bulk_last_progress",shown);

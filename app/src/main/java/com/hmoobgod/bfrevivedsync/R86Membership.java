@@ -12,7 +12,7 @@ final class R86Membership {
     final String scope,hash,id;
     final long at;
     final SortedSet<String> copies;
-    private R86Membership(String scope,long at,Collection<String> values)throws IOException{
+    R86Membership(String scope,long at,Collection<String> values)throws IOException{
         if(scope==null||!R74BulkDelta.validScope(scope)||at<=0||values.isEmpty()||values.size()>MAX)throw new IOException("Invalid membership manifest");
         TreeSet<String> set=new TreeSet<>();
         for(String value:values)if(value==null||!value.matches("[1-9][0-9]{0,31}")||!set.add(value))throw new IOException("Invalid membership manifest");
