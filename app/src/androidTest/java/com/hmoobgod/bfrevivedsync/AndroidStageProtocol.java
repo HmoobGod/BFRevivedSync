@@ -86,9 +86,9 @@ final class AndroidStageProtocol {
         Memory normal = new Memory(plan);
         MemoryJournal journal = new MemoryJournal();
         publish(plan, normal, journal);
-        assertCompleted(plan, normal, journal);
         int backendCalls = normal.calls;
         int journalCalls = journal.calls;
+        assertCompleted(plan, normal, journal);
         for (int boundary = 1; boundary <= backendCalls; boundary++) {
             Memory backend = new Memory(plan);
             MemoryJournal progress = new MemoryJournal();
