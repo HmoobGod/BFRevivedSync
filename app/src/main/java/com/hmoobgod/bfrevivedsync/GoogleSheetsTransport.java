@@ -119,6 +119,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         indexMode+=" ("+index.lastRow()+" rows, "+index.fieldCount()+" latest fields)";
         return index;
     }
+    @Override public boolean membershipEnabled(){return true;}
     @Override public void beginIndexedWrites(R80BulkIndex index)throws IOException{
         if(index.version()>0&&revision()!=index.version())throw new IOException("Tracker changed before publication");
     }

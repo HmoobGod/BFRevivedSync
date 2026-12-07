@@ -241,7 +241,7 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r85-ledger-audit
+          name: bf-sync-r86-current-membership
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
@@ -268,12 +268,12 @@ jobs:
 
       - name: Exact source backup
         run: |
-          git archive --format=zip --output="$RUNNER_TEMP/bf-sync-r85-source.zip" HEAD
-          git rev-parse HEAD > "$RUNNER_TEMP/bf-sync-r85-source-commit.txt"
+          git archive --format=zip --output="$RUNNER_TEMP/bf-sync-r86-source.zip" HEAD
+          git rev-parse HEAD > "$RUNNER_TEMP/bf-sync-r86-source-commit.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: bf-sync-r85-source
+          name: bf-sync-r86-source
           path: |
-            ${{ runner.temp }}/bf-sync-r85-source.zip
-            ${{ runner.temp }}/bf-sync-r85-source-commit.txt
+            ${{ runner.temp }}/bf-sync-r86-source.zip
+            ${{ runner.temp }}/bf-sync-r86-source-commit.txt
           if-no-files-found: error

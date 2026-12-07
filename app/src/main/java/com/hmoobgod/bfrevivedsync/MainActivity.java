@@ -43,6 +43,7 @@ public final class MainActivity extends Activity {
     private TextView status, dashboardState, dashboardCounts, dashboardLast;
     private LinearLayout dashboardHeader;
     private boolean currentProfileObserved;
+    private ProvisionalUnitSnapshot currentVerifiedRoster;
     private String currentBulkSummary="";
     private boolean clearing;
     private long navigation;
@@ -306,8 +307,25 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(title).setItems(names,(d,i)->dispatchAction(names[i],actions[i])).setNegativeButton("Close",null).show();
     }
     private void dashboardCollection(){
-        dashboardMenu("Collection",new String[]{"Open synced roster","Open synced equipment","Last bulk coverage","Guided collection","Unit ability reference","Public item catalog"},
-            this::openManagedRoster,this::openManagedEquipment,this::showBulkCoverage,this::collectionMenu,this::openAbilityReference,this::openPublicCatalog);
+        dashboardMenu("Collection",new String[]{"Current verified roster (this session)","Historical synced roster","Open synced equipment","Last bulk coverage","Guided collection","Unit ability reference","Public item catalog"},
+            this::showCurrentRoster,this::openManagedRoster,this::openManagedEquipment,this::showBulkCoverage,this::collectionMenu,this::openAbilityReference,this::openPublicCatalog);
+    }
+    private void showCurrentRoster(){
+        if(currentVerifiedRoster==null){showDashboardText("Current roster","No verified membership in this app session. Use Sync All.");return;}
+        final java.util.List<String> entries=R86Roster.rows(currentVerifiedRoster);
+        LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(12),dp(8),dp(12),dp(8));
+        TextView count=new TextView(this);count.setText(entries.size()+" copies at last verified capture");panel.addView(count);
+        android.widget.EditText search=new android.widget.EditText(this);search.setSingleLine(true);search.setHint("Filter name, copy ID, unit ID or boost");panel.addView(search);
+        android.widget.ListView list=new android.widget.ListView(this);
+        android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<>(this,android.R.layout.simple_list_item_1,new java.util.ArrayList<>(entries));
+        list.setAdapter(adapter);panel.addView(list,new LinearLayout.LayoutParams(-1,dp(360)));
+        search.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){adapter.getFilter().filter(s);}
+            public void afterTextChanged(android.text.Editable s){}
+        });
+        new AlertDialog.Builder(this).setTitle("Current verified roster").setView(panel).setPositiveButton("Close",null).show();
     }
     private void showBulkCoverage(){
         showDashboardText("Last bulk coverage",getPreferences(MODE_PRIVATE).getString("bulk_last_coverage","No bulk coverage captured yet."));
@@ -372,7 +390,7 @@ public final class MainActivity extends Activity {
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Clear", (d,w) -> {
                 GoogleSheetsTransport.clearBulkIndex();
-                currentProfileObserved=false;currentBulkSummary="";lastUploadDetails="";
+                currentProfileObserved=false;currentVerifiedRoster=null;currentBulkSummary="";lastUploadDetails="";
                 getPreferences(MODE_PRIVATE).edit().remove("bulk_last_progress").remove("bulk_one_click").remove("bulk_last_coverage").remove("r84_confirmed_counts").remove("r84_confirmed_at").apply();
                 refreshDashboard();
                 bulkCapture.stop();stopBulkProbe();clearing = true; loaded=false; navigation++;if(domHost!=null)domHost.clearCheckpoints(); previousDetailPath=null; discardCollection(); deleteCategoryDrafts(); deleteCheckpoint();
@@ -1517,6 +1535,7 @@ public final class MainActivity extends Activity {
         if(!BULK_TRACKER.equals(target)){status.setText("The tracker approval changed. Use Check Sheets.");return;}
         bulkCaptureDurationMs=Math.max(0,android.os.SystemClock.elapsedRealtime()-bulkCaptureStartMs);
         final String scope=snapshot.rows().get(0).get(1);
+        if(currentVerifiedRoster!=null&&!scope.equals(currentVerifiedRoster.rows().get(0).get(1)))currentVerifiedRoster=null;
         currentProfileObserved=R74BulkDelta.validScope(scope);
         currentBulkSummary=R84Dashboard.counts(snapshot);
         getPreferences(MODE_PRIVATE).edit().putString("bulk_last_coverage",summary).apply();
@@ -1532,7 +1551,7 @@ public final class MainActivity extends Activity {
         TextView body=new TextView(this);
         int padding=(int)(20*getResources().getDisplayMetrics().density);
         body.setPadding(padding,padding,padding,0);
-        body.setText(summary+"\nConfirm you are signed into the intended Revived account. "+
+        body.setText(summary+"\nConfirm you are signed into the intended Revived account. A complete owned-copy membership manifest is also saved after field verification. "+
             "Upload bulk sends the reviewed fields directly to BF Sync Observations v1 in the approved tracker. "+
             "Use Scan page for displayed details the profile did not supply.");
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
@@ -2305,8 +2324,10 @@ public final class MainActivity extends Activity {
                 if(uploadAccount!=null||provisional!=null||categories!=null)lastUploadDetails=shown;
                 if(bulkOperation){
                     android.content.SharedPreferences.Editor saved=getPreferences(MODE_PRIVATE).edit().putString("bulk_last_progress",shown);
-                    if(!failed&&R74BulkDelta.validScope(provisional.rows().get(0).get(1))&&!capturedCounts.isEmpty())
+                    if(!failed&&R74BulkDelta.validScope(provisional.rows().get(0).get(1))&&!capturedCounts.isEmpty()){
+                        currentVerifiedRoster=provisional;
                         saved.putString("r84_confirmed_counts",capturedCounts).putLong("r84_confirmed_at",System.currentTimeMillis());
+                    }
                     saved.apply();
                 }
                 refreshDashboard();

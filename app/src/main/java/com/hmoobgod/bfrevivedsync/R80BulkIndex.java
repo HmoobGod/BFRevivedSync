@@ -14,6 +14,7 @@ final class R80BulkIndex {
         void beginIndexedWrites(R80BulkIndex index)throws IOException;
         void appendIndexed(R80BulkIndex index,List<List<String>> rows)throws IOException;
         void finishBulkIndex(R80BulkIndex index)throws IOException;
+        default boolean membershipEnabled(){return false;}
     }
     interface AppendIO {
         String append(List<List<String>> rows)throws IOException;
@@ -24,6 +25,7 @@ final class R80BulkIndex {
         long at; String value; boolean conflict,invalid;
     }
     final String scope;
+    private final R86Membership.Reader membership;
     private final Map<String,Prior> fields=new HashMap<>();
     private final Set<String> ids=new HashSet<>();
     private List<String> record,tail=SheetsSnapshot.HEADER;
@@ -31,7 +33,7 @@ final class R80BulkIndex {
     private long version=-1;
     R80BulkIndex(String scope)throws IOException {
         if(!R74BulkDelta.validScope(scope))throw new IOException("bulk scope");
-        this.scope=scope;
+        this.scope=scope;membership=new R86Membership.Reader(scope);
     }
     int lastRow(){return last;}
     int writes(){return writes;}
@@ -45,6 +47,7 @@ final class R80BulkIndex {
         if(row==null||row.size()!=SheetsSnapshot.HEADER.size()||row.get(0)==null||row.get(0).isEmpty())throw new IOException("Unexpected managed row shape or gap");
         if(last>=PagedSheetRead.MAX_ROWS)throw new IOException("Invalid managed grid row count");
         last++;tail=Collections.unmodifiableList(new ArrayList<>(row));ids.add(row.get(0));
+        membership.observe(row);
         if(!scope.equals(row.get(1))||!R73BulkData.SOURCE.equals(row.get(10))||
             !ProvisionalUnitSnapshot.COVERAGE.equals(row.get(4))){record=null;return;}
         if("PROVISIONAL_RECORD".equals(row.get(11))){record=row;return;}
@@ -118,19 +121,36 @@ final class R80BulkIndex {
     static SheetsWriter.Outcome publish(ProvisionalUnitSnapshot snapshot,R79BulkUpload.Progress progress,Backend backend)throws IOException{
         R80BulkIndex index=backend.readBulkIndex(snapshot.rows().get(0).get(1));
         ProvisionalUnitSnapshot changed=index.delta(snapshot);
-        if(changed==null){progress.unchanged();progress.audit(index.audit(snapshot));backend.finishBulkIndex(index);return SheetsWriter.Outcome.ALREADY_PRESENT;}
-        List<List<List<String>>> parts=ProvisionalUnitChunks.partition(changed,R79BulkUpload.MAX_BYTES,R79BulkUpload.MAX_ROWS);
-        progress.plan(parts);
-        index.preflight(changed,parts);
-        backend.beginIndexedWrites(index);
-        for(List<List<String>> part:parts){
+        R86Membership manifest=backend.membershipEnabled()?R86Membership.from(snapshot):null;
+        boolean membershipChanged=manifest!=null&&index.membership.changed(manifest);
+        List<List<List<String>>> fields=changed==null?Collections.emptyList():ProvisionalUnitChunks.partition(changed,R79BulkUpload.MAX_BYTES,R79BulkUpload.MAX_ROWS);
+        List<List<String>> manifestRows=membershipChanged?manifest.rows():Collections.emptyList();
+        List<List<List<String>>> plan=new ArrayList<>(fields);
+        if(membershipChanged)plan.add(manifestRows);
+        if(plan.isEmpty())progress.unchanged();else progress.plan(plan);
+        if(changed!=null)index.preflight(changed,fields);
+        if(membershipChanged&&(index.ids.contains(manifest.id)||index.lastRow()+(long)manifestRows.size()+fields.stream().mapToLong(List::size).sum()>PagedSheetRead.MAX_ROWS))
+            throw new IOException("Invalid membership manifest");
+        if(!plan.isEmpty())backend.beginIndexedWrites(index);
+        for(List<List<String>> part:fields){
             backend.appendIndexed(index,part);
             index.committed(part);
             progress.confirm(part.size());
         }
-        progress.audit(index.audit(snapshot));
+        String audit=index.audit(snapshot);
+        if(manifest!=null){
+            String membershipSummary=index.membership.summary(manifest);
+            if(membershipChanged){
+                backend.appendIndexed(index,manifestRows);
+                index.committed(manifestRows);
+                progress.confirm(manifestRows.size());
+            }
+            if(index.membership.latest==null||!manifest.hash.equals(index.membership.latest.hash))throw new IOException("Invalid membership manifest");
+            audit+="\n"+membershipSummary+(membershipChanged?" Manifest confirmed by readback.":" Identical manifest retained.");
+        }
+        progress.audit(audit);
         backend.finishBulkIndex(index);
-        return SheetsWriter.Outcome.WRITTEN;
+        return plan.isEmpty()?SheetsWriter.Outcome.ALREADY_PRESENT:SheetsWriter.Outcome.WRITTEN;
     }
     /** A POST is never blindly repeated. A known ledger tail lets a lost receipt
      * be reconciled by exact bounded GETs rather than re-reading the whole history.

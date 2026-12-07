@@ -67,6 +67,7 @@ final class R79BulkUpload {
             if(m==null)continue;
             Matcher http=HTTP.matcher(m);
             if(http.matches())return "Google Sheets returned HTTP "+http.group(1)+".";
+            if(m.equals("Invalid membership manifest")||m.equals("Conflicting membership history"))return "Current membership could not be verified. Last complete inventory and history retained.";
             if(m.equals("Captured field audit mismatch"))return "Captured fields could not all be reconciled with the verified ledger.";
             if(m.equals("Pending append receipt not confirmed"))return "Previous append receipt is not independently confirmed; no new writes sent.";
             if(m.equals("Pending receipt storage failed"))return "Local append receipt storage could not be confirmed.";

@@ -4,7 +4,7 @@ package com.hmoobgod.bfrevivedsync;
 final class R82SyncPolicy {
     static String consent(String tracker,String scope){
         if(tracker==null||!tracker.matches("[A-Za-z0-9_-]{15,200}")||scope==null||!R74BulkDelta.validScope(scope))return "";
-        return tracker+":"+scope+":omni-v1";
+        return tracker+":"+scope+":membership-v1";
     }
     static boolean permits(String saved,String tracker,String scope){
         String current=consent(tracker,scope);return !current.isEmpty()&&current.equals(saved);
