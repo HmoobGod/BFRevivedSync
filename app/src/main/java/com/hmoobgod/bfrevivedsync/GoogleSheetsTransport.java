@@ -28,7 +28,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     // cannot leave a stale index eligible for future publication.
     private static R80BulkIndex cachedIndex;
     private static String cachedTracker;
-    private boolean revisionUnavailable;
+    private boolean revisionUnavailable, projectionReady;
     private final List<Long> revisions=new ArrayList<>();
     private String revisionAccounting="not checked";
     private long pacingNanos,projectionBuildNanos,checkpointNanos;
@@ -168,19 +168,27 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         if(journal!=null)journal.clear();
     }
     @Override public void finishBulkIndex(R80BulkIndex index)throws IOException{
-        // Cache is an optimization only. Once publication was independently
-        // confirmed, a failed optional cache refresh must not claim write failure.
-        if(index.version()<=0){cacheAdmission="revision unavailable";return;}
-        if(index.writes()==0){rememberIndex(index);cacheAdmission="retained verified scan";return;}
+        projectionReady=false;
+        final long before=index.version();final int writes=index.writes();
+        if(before<=0){cacheAdmission="revision unavailable";return;}
         try{
-            long after=revision();
-            revisionAccounting="before "+index.version()+", after "+after+", confirmed appends "+index.writes();
-            cacheAdmission=R82SyncPolicy.admission(index.version(),after,index.writes());
-            if(!"candidate".equals(cacheAdmission))return;
-            if(!index.matchesTail(readValues("A"+index.lastRow()+":L","UNFORMATTED_VALUE","cache tail",15000))){cacheAdmission="tail mismatch";return;}
-            if(revision()!=after){cacheAdmission="revision changed during tail check";return;}
-            index.version(after);rememberIndex(index);cacheAdmission="retained verified append";
-        }catch(IOException ignored){clearBulkIndex();cacheAdmission="optional check failed";}
+            R92Revision.Result result=R92Revision.reconcile(before,writes,this::revision,
+                ()->index.matchesTail(readRawRange("A"+index.lastRow()+":L")),
+                ()->{
+                    // Late Drive version visibility is not proof of our own write.
+                    // Rebuild the exact literal ledger at the candidate revision and
+                    // compare every row (including other scopes and old observations).
+                    R80BulkIndex fresh=new R80BulkIndex(index.scope);
+                    PagedSheetRead.visit(gridRows(),R85HistoryRead.RAW_PAGE,
+                        (a,b)->readRawRange("A"+a+":L"+b,false,true),fresh::observe);
+                    return index.sameHistory(fresh);
+                });
+            revisionAccounting="before "+before+", after "+result.observed+", confirmed appends "+writes;
+            cacheAdmission=result.reason;
+            if(!result.accepted){clearBulkIndex();deleteIndexFile();return;}
+            index.version(result.observed);index.resetWrites();projectionReady=true;
+            rememberIndex(index);saveIndexFile(index);
+        }catch(IOException|RuntimeException ignored){clearBulkIndex();deleteIndexFile();cacheAdmission="optional check failed";}
     }
     @Override public String publishProjection(R80BulkIndex index){
         if(!R88Projection.APPROVED.equals(trackerId))return "Spreadsheet roster: not enabled for this tracker.";
@@ -189,6 +197,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             final List<List<String>> rows=index.projection();
             final String proof=R88Projection.digest(rows);
             projectionBuildNanos+=System.nanoTime()-started;
+            if(!projectionReady||index.version()<=0||revision()!=index.version())throw new IOException("projection concurrent edit");
             if(projectionJournal==null)throw new IOException("projection receipt unavailable");
             final R88Projection.IO projectionIO=new R88Projection.IO(){
                 public int capacity()throws IOException{return projectionCapacity();}
@@ -239,7 +248,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                     catch(SheetsRateLimit limited){projectionJournal.clear();projectionReceiptState="rate limited; no write";throw limited;}
                     catch(JSONException e){throw new IOException("projection response",e);}
                 }
-            });
+            },index.version());
             if(projectionJournal.load()!=null){projectionJournal.clear();projectionReceiptState="write verified";}
             if(index.writes()==0&&proof.equals(index.projectionProof()))saveIndexFile(index);
             return status;

@@ -75,8 +75,12 @@ final class R88Projection {
         default void replaceDelta(int capacity,List<List<String>> prior,List<List<String>> rows)throws IOException{replace(capacity,rows);}
     }
     static String publish(String scope,List<List<String>> rows,IO io)throws IOException{
+        return publish(scope,rows,io,-1);
+    }
+    static String publish(String scope,List<List<String>> rows,IO io,long expectedRevision)throws IOException{
         validate(rows,scope);
         long before=io.revision();if(before<=0)throw new IOException("projection revision unavailable");
+        if(expectedRevision>0&&before!=expectedRevision)throw new IOException("projection concurrent edit");
         int capacity=io.capacity();
         if(capacity!=-1&&(capacity<3||capacity>MAX_ROWS))throw new IOException("projection capacity");
         List<List<String>> prior=null;

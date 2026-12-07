@@ -2,6 +2,8 @@ package com.hmoobgod.bfrevivedsync;
 
 import java.io.*;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.nio.charset.StandardCharsets;
 import java.net.SocketTimeoutException;
 import java.util.*;
 
@@ -33,6 +35,23 @@ final class R80BulkIndex {
     private List<String> record,tail=SheetsSnapshot.HEADER;
     private int last=1, writes;
     private long version=-1;
+    private byte[] historyDigest=new byte[32];
+    private final MessageDigest historyHasher=newHistoryHasher();
+    private static MessageDigest newHistoryHasher(){
+        try{return MessageDigest.getInstance("SHA-256");}catch(NoSuchAlgorithmException e){throw new AssertionError(e);}
+    }
+    private void hashRow(List<String> row){
+        historyHasher.update(historyDigest);
+        for(String cell:row){
+            byte[] b=cell.getBytes(StandardCharsets.UTF_8);int n=b.length;
+            historyHasher.update((byte)(n>>>24));historyHasher.update((byte)(n>>>16));
+            historyHasher.update((byte)(n>>>8));historyHasher.update((byte)n);historyHasher.update(b);
+        }
+        historyDigest=historyHasher.digest();
+    }
+    boolean sameHistory(R80BulkIndex other){
+        return other!=null&&scope.equals(other.scope)&&last==other.last&&MessageDigest.isEqual(historyDigest,other.historyDigest);
+    }
     private String projectionProof="";
     String projectionProof(){return projectionProof;}
     void projectionProof(String digest){projectionProof=digest;}
@@ -55,6 +74,8 @@ final class R80BulkIndex {
     void observe(List<String> row)throws IOException{
         if(row==null||row.size()!=SheetsSnapshot.HEADER.size()||row.get(0)==null||row.get(0).isEmpty())throw new IOException("Unexpected managed row shape or gap");
         if(last>=PagedSheetRead.MAX_ROWS)throw new IOException("Invalid managed grid row count");
+        if(row.contains(null))throw new IOException("Unexpected managed row shape or gap");
+        hashRow(row);
         last++;tail=Collections.unmodifiableList(new ArrayList<>(row));ids.add(row.get(0));
         membership.observe(row);
         if(!scope.equals(row.get(1))||!R73BulkData.SOURCE.equals(row.get(10))||
@@ -133,7 +154,7 @@ final class R80BulkIndex {
     byte[] encodeCheckpoint(String tracker)throws IOException{
         if(version<=0||writes!=0||!membership.cacheable())throw new IOException("index checkpoint not eligible");
         ByteArrayOutputStream buffer=new ByteArrayOutputStream();DataOutputStream out=new DataOutputStream(buffer);
-        out.writeInt(0x42464939);out.writeUTF(tracker);out.writeUTF(scope);out.writeLong(version);out.writeInt(last);out.writeUTF(projectionProof);
+        out.writeInt(0x4246493A);out.writeUTF(tracker);out.writeUTF(scope);out.writeLong(version);out.writeInt(last);out.writeUTF(projectionProof);out.write(historyDigest);
         writeRow(out,tail);out.writeBoolean(record!=null);if(record!=null)writeRow(out,record);
         out.writeInt(ids.size());for(String id:ids){out.writeUTF(id);if(buffer.size()>CHECKPOINT_LIMIT-32)throw new IOException("index checkpoint limit");}
         out.writeInt(fields.size());for(Map.Entry<String,Prior> e:fields.entrySet()){
@@ -151,10 +172,11 @@ final class R80BulkIndex {
         byte[] payload=Arrays.copyOf(bytes,bytes.length-32);
         if(!MessageDigest.isEqual(EvidenceStore.hash(payload),Arrays.copyOfRange(bytes,bytes.length-32,bytes.length)))throw new IOException("index checkpoint checksum");
         DataInputStream in=new DataInputStream(new ByteArrayInputStream(payload));
-        if(in.readInt()!=0x42464939||!tracker.equals(in.readUTF())||!scope.equals(in.readUTF())||version!=in.readLong())throw new IOException("index checkpoint scope or revision");
+        if(in.readInt()!=0x4246493A||!tracker.equals(in.readUTF())||!scope.equals(in.readUTF())||version!=in.readLong())throw new IOException("index checkpoint scope or revision");
         R80BulkIndex index=new R80BulkIndex(scope);index.version=version;index.last=in.readInt();
         if(index.last<1||index.last>PagedSheetRead.MAX_ROWS)throw new IOException("index checkpoint count");
         index.projectionProof=in.readUTF();if(!index.projectionProof.isEmpty()&&!index.projectionProof.matches("[0-9a-f]{64}"))throw new IOException("index checkpoint proof");
+        in.readFully(index.historyDigest);
         index.tail=readRow(in);if(in.readBoolean())index.record=readRow(in);
         int n=in.readInt();if(n<0||n>=index.last)throw new IOException("index checkpoint ids");
         for(int i=0;i<n;i++){String id=in.readUTF();if(id.isEmpty()||!index.ids.add(id))throw new IOException("index checkpoint duplicate");}
