@@ -28,6 +28,7 @@ final class AiStagePlan {
     static final int MAX_CELLS = 20_000;
     private static final long BOOK_CELLS = 10_000_000;
     private static final String SCHEMA = "bf-ai-stage-v1";
+    private static final String INCREMENTAL_SCHEMA = "bf-ai-stage-v2";
     private static final Pattern COPY_ID = Pattern.compile("[1-9][0-9]{0,31}");
     static final List<String> NAMES = Collections.unmodifiableList(Arrays.asList(
         "Current roster", "Equipment", "Metadata", "Sphere availability", "Sphere catalog",
@@ -68,23 +69,25 @@ final class AiStagePlan {
         }
 
         int width() { return rows.get(0).size(); }
-        byte[] rawBytes() { return bytes.clone(); }
+        byte[] rawBytes() { return Objects.requireNonNull(bytes, "Read-only retained chunk").clone(); }
     }
 
     final String generation, source, oldPointer, fingerprint;
     final long revision;
     final List<Grid> grids;
     final List<Chunk> chunks;
+    final List<Chunk> retained;
     final Chunk pointer;
 
     private AiStagePlan(String generation, String source, long revision, List<Grid> grids,
-            String oldPointer, List<Chunk> chunks, Chunk pointer) {
+            String oldPointer, List<Chunk> chunks, List<Chunk> retained, Chunk pointer) {
         this.generation = generation;
         this.source = source;
         this.revision = revision;
         this.grids = Collections.unmodifiableList(grids);
         this.oldPointer = oldPointer;
         this.chunks = Collections.unmodifiableList(chunks);
+        this.retained = Collections.unmodifiableList(retained);
         this.pointer = pointer;
         List<List<Object>> allocation = new ArrayList<>();
         for (Grid grid : grids) allocation.add(Arrays.asList(grid.id, grid.rows, grid.cols, grid.owner));
@@ -97,8 +100,21 @@ final class AiStagePlan {
     static AiStagePlan create(Map<String, List<List<String>>> tables, List<Grid> grids,
             Map<String, Integer> targets, int pointerId, String oldPointer,
             String generation, String source, long revision) throws IOException {
+        return create(tables, grids, targets, pointerId, oldPointer, generation, source, revision, false);
+    }
+
+    static AiStagePlan incremental(Map<String, List<List<String>>> tables, List<Grid> grids,
+            Map<String, Integer> targets, int pointerId, String oldPointer,
+            String generation, String source, long revision) throws IOException {
+        return create(tables, grids, targets, pointerId, oldPointer, generation, source, revision, true);
+    }
+
+    private static AiStagePlan create(Map<String, List<List<String>>> tables, List<Grid> grids,
+            Map<String, Integer> targets, int pointerId, String oldPointer, String generation,
+            String source, long revision, boolean incremental) throws IOException {
         Set<String> names = new HashSet<>(NAMES);
-        require(tables.keySet().equals(names) && targets.keySet().equals(names), "eight table contract");
+        require(tables.keySet().equals(names) && (incremental ? names.containsAll(targets.keySet())
+            : targets.keySet().equals(names)), "eight table contract");
         require(generation != null && generation.matches("[A-Za-z0-9_-]{1,64}"), "generation ID");
         require(validHash(source) && revision > 0 && revision < Long.MAX_VALUE - 9_999, "source proof");
         require(literal(oldPointer), "old pointer shape");
@@ -113,11 +129,12 @@ final class AiStagePlan {
         }
         Set<Integer> destinations = new HashSet<>(targets.values());
         destinations.add(pointerId);
-        require(destinations.size() == 9 && !destinations.contains(null)
+        require(destinations.size() == targets.size() + 1 && !destinations.contains(null)
             && new Grid(pointerId, 1, 1, "pointer").equals(byId.get(pointerId)), "pointer grid ownership");
-        verifyActive(oldPointer, generation, byId, destinations);
+        Map<String, ActiveTable> prior = verifyActive(oldPointer, generation, byId, destinations, incremental);
 
         List<Chunk> chunks = new ArrayList<>();
+        List<Chunk> retained = new ArrayList<>();
         List<Map<String, Object>> manifest = new ArrayList<>();
         Map<String, List<List<String>>> clean = new HashMap<>();
         long cells = 0;
@@ -129,26 +146,38 @@ final class AiStagePlan {
             require(width > 0 && width <= 128, "table width");
             cells += (long) rows.size() * width;
             require(cells <= AiExport.MAX_CELLS, "export cell cap");
-            int sheet = targets.get(name);
-            require(new Grid(sheet, rows.size(), width, "stage:" + generation).equals(byId.get(sheet)),
-                "inactive exact grid ownership");
             List<List<String>> immutable = copyLiterals(rows, width);
             require(new HashSet<>(immutable.get(0)).size() == width && !immutable.get(0).contains(""),
                 "header shape");
             clean.put(name, immutable);
             exportBytes[0] += encode(name).length + 2L + rows.size();
-            String tableHash = split(sheet, immutable, chunks, exportBytes);
+            ActiveTable previous = incremental ? prior.get(name) : null;
+            List<Chunk> unchanged = new ArrayList<>();
+            boolean matchingShape = previous != null && previous.grid.rows == rows.size() && previous.grid.cols == width;
+            String tableHash = matchingShape ? split(previous.grid.id, immutable, unchanged, exportBytes, false) : null;
+            Grid destination;
+            if (matchingShape && previous.sha256.equals(tableHash)) {
+                destination = previous.grid;
+                retained.addAll(unchanged);
+            } else {
+                Integer sheet = targets.get(name);
+                require(sheet != null, "changed table needs an inactive grid");
+                destination = new Grid(sheet, rows.size(), width, "stage:" + generation);
+                require(destination.equals(byId.get(sheet)), "inactive exact grid ownership");
+                tableHash = split(sheet, immutable, chunks, matchingShape ? new long[]{0} : exportBytes, true);
+            }
             Map<String, Object> entry = new TreeMap<>();
             entry.put("name", name);
-            entry.put("sheetId", sheet);
+            entry.put("sheetId", destination.id);
             entry.put("rows", rows.size());
             entry.put("cols", width);
             entry.put("sha256", tableHash);
+            if (incremental) entry.put("owner", destination.owner);
             manifest.add(entry);
         }
         Map<String, String> proof = proof(clean, revision);
         Map<String, Object> pointerValue = new TreeMap<>();
-        pointerValue.put("schema", SCHEMA);
+        pointerValue.put("schema", incremental ? INCREMENTAL_SCHEMA : SCHEMA);
         pointerValue.put("generation", generation);
         pointerValue.put("source_sha256", source);
         pointerValue.put("source_revision", revision);
@@ -159,8 +188,8 @@ final class AiStagePlan {
         String value = new String(encode(pointerValue), StandardCharsets.UTF_8);
         require(literal(value), "pointer cell limit");
         List<Chunk> pointer = new ArrayList<>();
-        split(pointerId, Collections.singletonList(Collections.singletonList(value)), pointer, new long[]{0});
-        return new AiStagePlan(generation, source, revision, allocation, oldPointer, chunks, pointer.get(0));
+        split(pointerId, Collections.singletonList(Collections.singletonList(value)), pointer, new long[]{0}, true);
+        return new AiStagePlan(generation, source, revision, allocation, oldPointer, chunks, retained, pointer.get(0));
     }
 
     static List<Grid> sortedGrids(List<Grid> original) throws IOException {
@@ -175,9 +204,16 @@ final class AiStagePlan {
         return sorted;
     }
 
-    private static void verifyActive(String value, String generation, Map<Integer, Grid> byId,
-            Set<Integer> destinations) throws IOException {
-        if (value.isEmpty()) return;
+    private static final class ActiveTable {
+        final Grid grid;
+        final String sha256;
+
+        ActiveTable(Grid grid, String sha256) { this.grid = grid; this.sha256 = sha256; }
+    }
+
+    private static Map<String, ActiveTable> verifyActive(String value, String generation, Map<Integer, Grid> byId,
+            Set<Integer> destinations, boolean incremental) throws IOException {
+        if (value.isEmpty()) return Collections.emptyMap();
         String schema = null, activeGeneration = null;
         List<Map<String, Object>> manifest = new ArrayList<>();
         try (JsonReader in = new JsonReader(new StringReader(value))) {
@@ -203,23 +239,30 @@ final class AiStagePlan {
         } catch (IllegalStateException | StackOverflowError e) {
             throw new IOException("old pointer malformed", e);
         }
-        require(SCHEMA.equals(schema) && activeGeneration != null && !generation.equals(activeGeneration),
+        boolean mixed = incremental && INCREMENTAL_SCHEMA.equals(schema);
+        require((SCHEMA.equals(schema) || mixed) && activeGeneration != null && !generation.equals(activeGeneration),
             "active generation cannot be staged");
         require(manifest.size() == 8, "old pointer table manifest");
-        Set<String> names = new HashSet<>();
+        Map<String, ActiveTable> tables = new HashMap<>();
         Set<Integer> ids = new HashSet<>();
         for (Map<String, Object> table : manifest) {
             Integer sheet = (Integer) table.get("sheetId");
             Integer rows = (Integer) table.get("rows");
             Integer cols = (Integer) table.get("cols");
-            require(sheet != null && rows != null && cols != null && validHash((String) table.get("sha256")),
+            String name = (String) table.get("name"), sha = (String) table.get("sha256");
+            String owner = mixed ? (String) table.get("owner") : "stage:" + activeGeneration;
+            require(sheet != null && rows != null && cols != null && validHash(sha),
                 "old pointer table manifest");
-            require(names.add((String) table.get("name")) && ids.add(sheet), "old pointer table identity");
+            require(owner != null && (!mixed || (owner.matches("stage:[A-Za-z0-9_-]{1,64}")
+                && !owner.equals("stage:" + generation))), "old pointer table owner");
+            require(ids.add(sheet), "old pointer table identity");
             require(!destinations.contains(sheet), "active grid overlap");
-            require(new Grid(sheet, rows, cols, "stage:" + activeGeneration).equals(byId.get(sheet)),
-                "active grid ownership");
+            Grid grid = new Grid(sheet, rows, cols, owner);
+            require(grid.equals(byId.get(sheet)), "active grid ownership");
+            require(tables.put(name, new ActiveTable(grid, sha)) == null, "old pointer table identity");
         }
-        require(names.equals(new HashSet<>(NAMES)), "old pointer table identity");
+        require(tables.keySet().equals(new HashSet<>(NAMES)), "old pointer table identity");
+        return tables;
     }
 
     private static Map<String, Object> readTable(JsonReader in) throws IOException {
@@ -231,6 +274,10 @@ final class AiStagePlan {
                 case "name":
                 case "sha256":
                     table.put(key, readString(in));
+                    break;
+                case "owner":
+                    if (in.peek() == JsonToken.STRING) table.put(key, readString(in));
+                    else in.skipValue();
                     break;
                 case "sheetId":
                 case "rows":
@@ -261,7 +308,7 @@ final class AiStagePlan {
     }
 
     private static List<List<String>> copyLiterals(List<? extends List<?>> rows, int width) throws IOException {
-        List<List<String>> copy = new ArrayList<>();
+        List<List<String>> copy = new ArrayList<>(rows.size());
         for (List<?> row : rows) {
             require(row != null && row.size() == width, "literal table shape");
             List<String> values = new ArrayList<>(width);
@@ -315,36 +362,57 @@ final class AiStagePlan {
             + "}},\"majorDimension\":\"ROWS\",\"values\":[").getBytes(StandardCharsets.US_ASCII);
     }
 
-    private static String split(int sheet, List<List<String>> rows, List<Chunk> chunks, long[] exportBytes)
+    private static int decimalDigits(int number) {
+        int digits = 1;
+        while (number >= 10) {
+            number /= 10;
+            digits++;
+        }
+        return digits;
+    }
+
+    private static String split(int sheet, List<List<String>> rows, List<Chunk> chunks, long[] exportBytes,
+            boolean writable)
             throws IOException {
         MessageDigest hash = sha256();
         hash.update((byte) '[');
         int width = rows.get(0).size();
         int limit = Math.min(MAX_ROWS, MAX_CELLS / width);
+        ByteArrayOutputStream encoded = writable ? new ByteArrayOutputStream() : null;
         int start = 0;
         while (start < rows.size()) {
-            ByteArrayOutputStream encoded = new ByteArrayOutputStream();
+            if (encoded != null) encoded.reset();
+            // Only the decimal end row changes while this ASCII header is being sized.
+            int fixedBytes = rawPrefix(sheet, start, 0, width).length - 1 + RAW_SUFFIX.length;
             int end = start;
+            int length = 0;
             while (end < rows.size() && end - start < limit) {
                 byte[] row = encode(rows.get(end));
-                int size = rawPrefix(sheet, start, end + 1, width).length + encoded.size() + row.length
-                    + RAW_SUFFIX.length + (end == start ? 0 : 1);
+                int separator = end == start ? 0 : 1;
+                int size = fixedBytes + decimalDigits(end + 1) + length + row.length + separator;
                 if (size > MAX_BYTES) break;
                 exportBytes[0] += row.length;
                 require(exportBytes[0] <= AiExport.MAX_BYTES, "export byte cap");
-                if (end != start) encoded.write(',');
+                if (encoded != null) {
+                    if (separator != 0) encoded.write(',');
+                    encoded.write(row);
+                }
+                length += row.length + separator;
                 if (end != 0) hash.update((byte) ',');
-                encoded.write(row);
                 hash.update(row);
                 end++;
             }
             require(end > start, "single row exceeds RAW budget");
-            byte[] prefix = rawPrefix(sheet, start, end, width);
-            ByteArrayOutputStream raw = new ByteArrayOutputStream(prefix.length + encoded.size() + RAW_SUFFIX.length);
-            raw.write(prefix);
-            encoded.writeTo(raw);
-            raw.write(RAW_SUFFIX);
-            chunks.add(new Chunk(sheet, start, rows.subList(start, end), raw.toByteArray()));
+            byte[] bytes = null;
+            if (encoded != null) {
+                byte[] prefix = rawPrefix(sheet, start, end, width);
+                ByteArrayOutputStream raw = new ByteArrayOutputStream(prefix.length + length + RAW_SUFFIX.length);
+                raw.write(prefix);
+                encoded.writeTo(raw);
+                raw.write(RAW_SUFFIX);
+                bytes = raw.toByteArray();
+            }
+            chunks.add(new Chunk(sheet, start, rows.subList(start, end), bytes));
             start = end;
         }
         hash.update((byte) ']');

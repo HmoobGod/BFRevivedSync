@@ -17,8 +17,11 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.cert.Certificate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -41,6 +44,19 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private int reads, writes, appends, rosterWrites;
     private Fault nextAppend = Fault.NONE;
     private String corruptRange;
+    private final Stage stage;
+
+    SpreadsheetFixture() { stage = null; }
+
+    SpreadsheetFixture(AiStagePlan plan) {
+        stage = new Stage(plan);
+        revision = plan.revision;
+    }
+
+    synchronized void stageFault(String fault) { stage.fault = fault; }
+    synchronized int stageCommits() { return stage.commits; }
+    synchronized int stageMetadataReads() { return stage.metadataReads; }
+    synchronized String stagePointer() { return stage.pointer; }
 
     synchronized void fault(Fault fault) { nextAppend = fault; }
     synchronized int reads() { return reads; }
@@ -53,7 +69,8 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     GoogleSheetsTransport transport() {
         // Advance the synthetic pacing clock without sleeping. The release constructor uses real pacing.
         long[] ticks = {0L};
-        return new GoogleSheetsTransport(TRACKER, () -> "synthetic-token", this,
+        return new GoogleSheetsTransport(stage == null ? TRACKER : GoogleSheetsTransport.STAGED_TEST_WORKBOOK,
+            () -> "synthetic-token", this,
             new R79BulkUpload.Pacer(() -> ticks[0], delay -> ticks[0] += delay));
     }
 
@@ -90,6 +107,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         String path = uri.getPath();
         if (!"https".equals(uri.getScheme()) || path == null) throw new AssertionError("Unexpected fixture URL");
         try {
+            if (stage != null) return stage.respond(uri, path, method, payload);
             if ("GET".equals(method)) {
                 reads++;
                 if ("www.googleapis.com".equals(uri.getHost()) && path.equals("/drive/v3/files/" + TRACKER)) {
@@ -218,6 +236,117 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private static JSONObject properties(String title, int id, int width, int height) throws JSONException {
         return new JSONObject().put("title", title).put("sheetId", id).put("sheetType", "GRID")
             .put("gridProperties", new JSONObject().put("rowCount", height).put("columnCount", width));
+    }
+
+    private final class Stage {
+        private final String workbook = GoogleSheetsTransport.STAGED_TEST_WORKBOOK;
+        private final String workbookPath = "/v4/spreadsheets/" + workbook;
+        private final AiStagePlan plan;
+        private final List<AiStagePlan.Chunk> order;
+        private final Map<String, AiStagePlan.Chunk> ranges = new HashMap<>();
+        private final Map<AiStagePlan.Chunk, List<List<String>>> written = new HashMap<>();
+        int commits, metadataReads;
+        String pointer, fault = "";
+
+        Stage(AiStagePlan plan) {
+            this.plan = plan;
+            pointer = plan.oldPointer;
+            order = new ArrayList<>(plan.chunks);
+            order.add(plan.pointer);
+            List<AiStagePlan.Chunk> readable = new ArrayList<>(order);
+            readable.addAll(plan.retained);
+            for (AiStagePlan.Chunk chunk : plan.retained) written.put(chunk, chunk.rows);
+            for (AiStagePlan.Chunk chunk : readable) {
+                int width = chunk.width(), start = chunk.start + 1;
+                String column = width > 26 ? "" + (char) ('A' + (width - 1) / 26 - 1) : "";
+                column += (char) ('A' + (width - 1) % 26);
+                ranges.put("'AI''s " + chunk.sheet + "'!A" + start + ":" + column
+                    + (chunk.start + chunk.rows.size()), chunk);
+            }
+        }
+
+        Reply respond(Uri uri, String path, String method, byte[] payload) throws IOException, JSONException {
+            if (method.equals("GET")) {
+                reads++;
+                if ("www.googleapis.com".equals(uri.getHost()) && path.equals("/drive/v3/files/" + workbook)) {
+                    return ok(new JSONObject().put("id", workbook).put("version", Long.toString(revision))
+                        .put("trashed", false));
+                }
+                require("sheets.googleapis.com".equals(uri.getHost()) && path.equals(workbookPath), "Unexpected AI read endpoint");
+                String range = uri.getQueryParameter("ranges");
+                String fields = uri.getQueryParameter("fields");
+                if (range == null) {
+                    require(AiStageSheetsBackend.METADATA_FIELDS.equals(fields), "Unexpected AI metadata fields");
+                    metadataReads++;
+                    return ok(metadata());
+                }
+                require(AiStageSheetsBackend.READ_FIELDS.equals(fields), "Unexpected AI readback fields");
+                return ok(raw(range));
+            }
+            require("POST".equals(method) && "sheets.googleapis.com".equals(uri.getHost())
+                && path.equals(workbookPath + "/values:batchUpdateByDataFilter"), "Unexpected AI write endpoint");
+            writes++;
+            require(commits < order.size(), "Repeated AI write after completion");
+            AiStagePlan.Chunk next = order.get(commits);
+            require(Arrays.equals(next.rawBytes(), payload), "AI write bytes, bounds or order changed");
+            if (fault.equals("quota")) { fault = ""; return new Reply(429, new JSONObject()); }
+            written.put(next, next.rows);
+            if (next == plan.pointer) pointer = next.rows.get(0).get(0);
+            commits++;
+            revision++;
+            if (fault.equals("lost acknowledgement")) {
+                fault = "";
+                throw new SocketTimeoutException("Synthetic interruption after commit");
+            }
+            return ok(new JSONObject());
+        }
+
+        private JSONObject metadata() throws JSONException {
+            JSONArray tabs = new JSONArray();
+            for (AiStagePlan.Grid grid : plan.grids) {
+                JSONObject tab = new JSONObject().put("properties", properties("AI's " + grid.id, grid.id, grid.cols, grid.rows));
+                if (!grid.owner.equals("manual") && !(fault.equals("ownership") && grid.id == plan.pointer.sheet)) {
+                    tab.put("developerMetadata", new JSONArray().put(new JSONObject()
+                        .put("metadataKey", AiStageSheetsBackend.OWNER_KEY).put("metadataValue", grid.owner)
+                        .put("location", new JSONObject().put("sheetId", grid.id))));
+                }
+                tabs.put(tab);
+            }
+            return new JSONObject().put("spreadsheetId", workbook).put("sheets", tabs);
+        }
+
+        private JSONObject raw(String range) throws JSONException {
+            AiStagePlan.Chunk chunk = ranges.get(range);
+            require(chunk != null, "Unbounded staged read");
+            JSONArray nativeRows = new JSONArray();
+            if (chunk == plan.pointer || written.containsKey(chunk)) {
+                List<List<String>> selected = chunk == plan.pointer
+                    ? Collections.singletonList(Collections.singletonList(pointer)) : written.get(chunk);
+                for (List<String> row : selected) {
+                    JSONArray values = new JSONArray();
+                    for (String value : row) {
+                        JSONObject cell = new JSONObject();
+                        if (fault.equals("corrupt retained") && chunk == plan.retained.get(0)
+                            && nativeRows.length() == 0 && values.length() == 0) value = "external change";
+                        if (!value.isEmpty()) cell.put("userEnteredValue", new JSONObject().put("stringValue", value));
+                        values.put(cell);
+                    }
+                    nativeRows.put(new JSONObject().put("values", values));
+                }
+            }
+            if (chunk == plan.chunks.get(0) && fault.equals("annotated")) {
+                nativeRows.put(new JSONObject().put("values", new JSONArray().put(new JSONObject().put("note", "manual"))));
+            }
+            if (chunk == plan.chunks.get(0) && fault.equals("formula")) {
+                JSONObject formula = new JSONObject().put("userEnteredValue", new JSONObject().put("formulaValue", "=1"));
+                nativeRows.put(new JSONObject().put("values", new JSONArray().put(formula)));
+            }
+            JSONObject block = new JSONObject().put("startRow", chunk.start).put("startColumn", 0);
+            if (nativeRows.length() > 0) block.put("rowData", nativeRows);
+            JSONObject tab = new JSONObject().put("properties", new JSONObject().put("sheetId", chunk.sheet))
+                .put("data", new JSONArray().put(block));
+            return new JSONObject().put("spreadsheetId", workbook).put("sheets", new JSONArray().put(tab));
+        }
     }
 
     private static List<List<String>> rows(JSONArray input, int width, boolean nativeCells) throws JSONException {

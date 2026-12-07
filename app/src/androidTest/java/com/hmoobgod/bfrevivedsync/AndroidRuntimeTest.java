@@ -276,6 +276,10 @@ public final class AndroidRuntimeTest {
         AndroidStageProtocol.run(instrumentation.getTargetContext());
     }
 
+    @Test public void stagedPublicationUsesSimulatedSheetsTransport() throws Exception {
+        AndroidStageProtocol.runSheetsWire();
+    }
+
     private static void assertAiCell(JSONArray rows, String key, String value) throws Exception {
         for (int i = 1; i < rows.length(); i++) {
             JSONArray row = rows.getJSONArray(i);

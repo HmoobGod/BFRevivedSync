@@ -32,6 +32,119 @@ final class AndroidStageProtocol {
     private static final String LONG_ID = "12345678901234567890123456789012";
     private static final long REVISION = 221;
 
+    static void runSheetsWire() throws IOException {
+        AiStagePlan staged = plan(fixture(3), "new", hex('a'), REVISION, true);
+        GoogleSheetsTransport live = new GoogleSheetsTransport(GoogleSheetsTransport.STAGED_TEST_WORKBOOK,
+            () -> { throw new AssertionError("The live connection must be rejected before authorization"); });
+        assertThrows(IOException.class, () -> live.publishStagedAi(staged, new MemoryJournal()));
+        assertThrows(IOException.class, () -> new SpreadsheetFixture().transport()
+            .publishStagedAi(staged, new MemoryJournal()));
+
+        SpreadsheetFixture sheets = new SpreadsheetFixture(staged);
+        MemoryJournal journal = new MemoryJournal();
+        sheets.stageFault("lost acknowledgement");
+        assertThrows(java.net.SocketTimeoutException.class, () -> sheets.transport().publishStagedAi(staged, journal));
+        assertTrue(journal.progress.pending);
+        assertEquals(1, sheets.stageCommits());
+        assertEquals(staged.oldPointer, sheets.stagePointer());
+        int requestsBeforeResume = sheets.reads();
+        AiStagedPublisher.Receipt receipt = sheets.transport().publishStagedAi(staged, journal);
+        assertEquals("OFFLINE_SYNTHETIC_VERIFIED", receipt.status);
+        assertEquals(staged.pointer.rows.get(0).get(0), sheets.stagePointer());
+        assertEquals(staged.chunks.size() + 1, sheets.writes());
+        assertEquals(sheets.stageCommits(), sheets.writes());
+        int requestsBeforeReplay = sheets.reads();
+        assertEquals(receipt.revision, sheets.transport().publishStagedAi(staged, journal).revision);
+        assertEquals("Confirmed staged replay has no POST", staged.chunks.size() + 1, sheets.writes());
+        assertTrue("Metadata is reused across reads of the same revision", sheets.stageMetadataReads() < sheets.reads());
+        Log.i("BF-Sync-Benchmark", "staged-sheets-wire reads=" + sheets.reads() + " writes=" + sheets.writes()
+            + " metadata_reads=" + sheets.stageMetadataReads() + " reads_on_resume=" + (requestsBeforeReplay - requestsBeforeResume)
+            + " reads_on_confirmed_replay=" + (sheets.reads() - requestsBeforeReplay));
+
+        for (String fault : Arrays.asList("ownership", "annotated", "formula")) {
+            SpreadsheetFixture unsafe = new SpreadsheetFixture(staged);
+            unsafe.stageFault(fault);
+            assertThrows(IOException.class, () -> unsafe.transport().publishStagedAi(staged, new MemoryJournal()));
+            assertEquals(fault, 0, unsafe.writes());
+            assertEquals(fault, staged.oldPointer, unsafe.stagePointer());
+        }
+        verifyIncrementalSheets();
+        SpreadsheetFixture limited = new SpreadsheetFixture(staged);
+        limited.stageFault("quota");
+        MemoryJournal rejected = new MemoryJournal();
+        assertThrows(AiStagedPublisher.QuotaRejected.class, () -> limited.transport().publishStagedAi(staged, rejected));
+        assertFalse(rejected.progress.pending);
+        assertEquals(0, limited.stageCommits());
+    }
+
+    private static void verifyIncrementalSheets() throws IOException {
+        AiStagePlan original = plan(fixture(3), "old", hex('a'), REVISION, false);
+        long revision = original.revision + original.chunks.size() + 1;
+        Map<String, List<List<String>>> tables = fixture(3);
+        setStageRevision(tables, revision);
+        tables.get("Equipment").get(1).set(1, "=new literal equipment");
+        String oldPointer = original.pointer.rows.get(0).get(0);
+
+        List<AiStagePlan.Grid> fullGrids = new ArrayList<>(original.grids);
+        Map<String, Integer> fullTargets = new HashMap<>();
+        for (String name : NAMES) stageTarget(tables, fullGrids, fullTargets, name, 500 + fullTargets.size(), "full");
+        AiStagePlan full = AiStagePlan.create(tables, fullGrids, fullTargets, 99, oldPointer, "full", hex('c'), revision);
+        SpreadsheetFixture fullSheets = new SpreadsheetFixture(full);
+        fullSheets.transport().publishStagedAi(full, new MemoryJournal());
+
+        List<AiStagePlan.Grid> allocated = new ArrayList<>(original.grids);
+        Map<String, Integer> targets = new HashMap<>();
+        stageTarget(tables, allocated, targets, "Metadata", 200, "delta");
+        stageTarget(tables, allocated, targets, "Equipment", 201, "delta");
+        AiStagePlan delta = AiStagePlan.incremental(tables, allocated, targets, 99, oldPointer, "delta", hex('c'), revision);
+        assertEquals(2, delta.chunks.size());
+        assertEquals(6, delta.retained.size());
+        assertThrows(IOException.class, () -> AiStagePlan.incremental(tables, allocated,
+            Collections.singletonMap("Metadata", 200), 99, oldPointer, "delta", hex('c'), revision));
+
+        SpreadsheetFixture corrupted = new SpreadsheetFixture(delta);
+        corrupted.stageFault("corrupt retained");
+        assertThrows(IOException.class, () -> corrupted.transport().publishStagedAi(delta, new MemoryJournal()));
+        assertEquals("A changed retained tab is rejected before staging", 0, corrupted.writes());
+        assertEquals(oldPointer, corrupted.stagePointer());
+
+        SpreadsheetFixture sheets = new SpreadsheetFixture(delta);
+        AiStagedPublisher.Receipt receipt = sheets.transport().publishStagedAi(delta, new MemoryJournal());
+        assertEquals(9, fullSheets.writes());
+        assertEquals(3, sheets.writes());
+        assertTrue("Incremental stage must perform fewer reads", sheets.reads() < fullSheets.reads());
+        Log.i("BF-Sync-Benchmark", "staged-ai-incremental full_reads=" + fullSheets.reads() + " delta_reads="
+            + sheets.reads() + " full_writes=" + fullSheets.writes() + " delta_writes=" + sheets.writes());
+
+        setStageRevision(tables, receipt.revision);
+        tables.get("Sphere catalog").get(1).set(1, "=new literal sphere");
+        Map<String, Integer> nextTargets = new HashMap<>();
+        stageTarget(tables, allocated, nextTargets, "Metadata", 300, "next");
+        stageTarget(tables, allocated, nextTargets, "Sphere catalog", 301, "next");
+        AiStagePlan next = AiStagePlan.incremental(tables, allocated, nextTargets, 99, sheets.stagePointer(),
+            "next", hex('d'), receipt.revision);
+        assertEquals(6, next.retained.size());
+        assertTrue(next.retained.stream().anyMatch(chunk -> chunk.sheet == 201));
+        SpreadsheetFixture rotated = new SpreadsheetFixture(next);
+        rotated.transport().publishStagedAi(next, new MemoryJournal());
+        assertEquals(3, rotated.writes());
+    }
+
+    private static void setStageRevision(Map<String, List<List<String>>> tables, long revision) {
+        for (List<String> row : tables.get("Metadata")) {
+            if (row.get(0).equals("ledger_revision") || row.get(0).equals("final_revision")) {
+                row.set(1, Long.toString(revision));
+            }
+        }
+    }
+
+    private static void stageTarget(Map<String, List<List<String>>> tables, List<AiStagePlan.Grid> grids,
+            Map<String, Integer> targets, String name, int id, String generation) {
+        List<List<String>> rows = tables.get(name);
+        grids.add(new AiStagePlan.Grid(id, rows.size(), rows.get(0).size(), "stage:" + generation));
+        targets.put(name, id);
+    }
+
     static void run(Context context) throws Exception {
         File evidence = context.getExternalFilesDir("android-test");
         assertNotNull(evidence);

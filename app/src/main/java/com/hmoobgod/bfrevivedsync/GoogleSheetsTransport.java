@@ -79,11 +79,13 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         return summary.toString();
     }
     interface ConnectionFactory { HttpsURLConnection open(URL url) throws IOException; }
+    static final String STAGED_TEST_WORKBOOK = "BFRevivedAiSyntheticWorkbook";
+    private static final ConnectionFactory LIVE_CONNECTION = url -> (HttpsURLConnection) url.openConnection();
     private final AuthorizedToken auth;
     private final ConnectionFactory connections;
     private final R79BulkUpload.Pacer pacer;
     public GoogleSheetsTransport(String approvedTrackerId, AuthorizedToken auth){
-        this(approvedTrackerId,auth,url->(HttpsURLConnection)url.openConnection(),PACER);
+        this(approvedTrackerId,auth,LIVE_CONNECTION,PACER);
     }
     GoogleSheetsTransport(String approvedTrackerId,AuthorizedToken auth,ConnectionFactory connections,R79BulkUpload.Pacer pacer){
         if(approvedTrackerId==null||!approvedTrackerId.matches("[A-Za-z0-9_-]{15,200}"))throw new IllegalArgumentException("Invalid approved tracker ID");
@@ -98,6 +100,38 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     private String rangeUrl(String cells){
         try{return spreadsheet+"/values/"+URLEncoder.encode("'"+SheetsSnapshot.TAB+"'!"+cells,"UTF-8").replace("+","%20");}
         catch(UnsupportedEncodingException e){throw new AssertionError(e);}
+    }
+
+    AiStagedPublisher.Receipt publishStagedAi(AiStagePlan plan, AiStagedPublisher.Journal journal) throws IOException {
+        if (connections == LIVE_CONNECTION || !targets(STAGED_TEST_WORKBOOK)) {
+            throw new IOException("AI staging is available only with the simulated Sheets connection");
+        }
+        AiStageSheetsBackend backend = new AiStageSheetsBackend(trackerId, plan, new AiStageSheetsBackend.Sheets() {
+            @Override public long revision() throws IOException { return GoogleSheetsTransport.this.revision(); }
+
+            @Override public JSONObject metadata() throws IOException {
+                return stageRequest("GET", "?fields=" + encode(AiStageSheetsBackend.METADATA_FIELDS), null,
+                    "AI stage metadata");
+            }
+
+            @Override public JSONObject read(String range) throws IOException {
+                return stageRequest("GET", "?ranges=" + encode(range) + "&fields="
+                    + encode(AiStageSheetsBackend.READ_FIELDS), null, "AI stage literal readback");
+            }
+
+            @Override public void write(byte[] payload) throws IOException {
+                stageRequest("POST", "/values:batchUpdateByDataFilter", payload, "AI stage RAW write");
+            }
+        });
+        return AiStagedPublisher.publish(plan, backend, journal);
+    }
+
+    private JSONObject stageRequest(String method, String suffix, byte[] body, String stage) throws IOException {
+        try {
+            return request(method, spreadsheet + suffix, body, stage, 20_000);
+        } catch (JSONException e) {
+            throw new IOException("Invalid AI stage response", e);
+        }
     }
     /** Bounded read-only connection check. */
     public List<String> readHeader()throws IOException{

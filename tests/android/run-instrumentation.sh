@@ -36,6 +36,7 @@ test_methods=(
     sheetsPublicationUsesIndexedReadbackAndStopsOnErrors
     syncAllExercisesSheetsWireAndRecovers
     stagedPublicationMatchesPythonAndReplaysFaults
+    stagedPublicationUsesSimulatedSheetsTransport
     offlineNavigationKeepsFailureStatus
     seedPersistentSession
     retainsAndClearsSessionAfterProcessRestart

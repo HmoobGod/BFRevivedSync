@@ -94,6 +94,7 @@ final class AiStagedPublisher {
             for (AiStagePlan.Chunk chunk : plan.chunks) {
                 require(read(chunk).equals(blank(chunk)), "inactive range not empty");
             }
+            verifiedRetained();
             stable(plan.revision);
             progress = save(0, plan.revision, false);
         }
@@ -179,7 +180,14 @@ final class AiStagedPublisher {
         for (AiStagePlan.Chunk chunk : plan.chunks) {
             require(read(chunk).equals(chunk.rows), "staged generation mismatch");
         }
+        verifiedRetained();
         stable(revision);
+    }
+
+    private void verifiedRetained() throws IOException {
+        for (AiStagePlan.Chunk chunk : plan.retained) {
+            require(read(chunk).equals(chunk.rows), "retained AI table mismatch");
+        }
     }
 
     private void verifyApplied(AiStagePlan.Chunk chunk, long revision) throws IOException {
