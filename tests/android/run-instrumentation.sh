@@ -22,6 +22,7 @@ test_methods=(
     rateLimitedGameSessionSuppressesRetry
     unsignedInPageRefusesSync
     sheetsPublicationUsesIndexedReadbackAndStopsOnErrors
+    offlineNavigationKeepsFailureStatus
     seedPersistentSession
     retainsAndClearsSessionAfterProcessRestart
 )

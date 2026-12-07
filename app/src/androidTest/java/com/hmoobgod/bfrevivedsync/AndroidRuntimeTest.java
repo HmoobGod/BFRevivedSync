@@ -103,6 +103,16 @@ public final class AndroidRuntimeTest {
         R95PreAppendFlowTest.main(new String[0]);
     }
 
+    @Test public void offlineNavigationKeepsFailureStatus() {
+        launchActivity();
+        visible("Page failed to load");
+        visible("Webpage not available");
+        assertNull(device.findObject(By.textContains("Revived page loaded")));
+        click("Sync All");
+        visible("Page failed to load");
+        screenshot("offline-status");
+    }
+
     @Test public void seedPersistentSession() throws Exception {
         launchFixture(200, 2, true);
         assertEquals("true", evaluate("document.cookie = '" + SESSION
@@ -133,12 +143,8 @@ public final class AndroidRuntimeTest {
     }
 
     private void launchFixture(int profileStatus, int declaredCopies, boolean signedIn) {
-        Context context = instrumentation.getTargetContext();
-        assertEquals(PACKAGE, context.getPackageName());
         if (web == null) {
-            MainActivity activity = (MainActivity) instrumentation.startActivitySync(new Intent()
-                .setClassName(PACKAGE, MainActivity.class.getName())
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            MainActivity activity = launchActivity();
             instrumentation.runOnMainSync(() -> {
                 // This flag drives the UI review only. Every test stops before live Google authorization.
                 assertTrue(activity.getPreferences(Context.MODE_PRIVATE).edit().putString("approved_tracker",
@@ -158,6 +164,13 @@ public final class AndroidRuntimeTest {
         });
         visible(signedIn ? "Fixture Items" : "Synthetic sign-in page");
         visible("Revived page loaded");
+    }
+
+    private MainActivity launchActivity() {
+        assertEquals(PACKAGE, instrumentation.getTargetContext().getPackageName());
+        return (MainActivity) instrumentation.startActivitySync(new Intent()
+            .setClassName(PACKAGE, MainActivity.class.getName())
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     }
 
     private static WebView findWebView(View view) {

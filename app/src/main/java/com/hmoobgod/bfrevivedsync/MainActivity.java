@@ -48,6 +48,7 @@ public final class MainActivity extends Activity {
     private boolean clearing;
     private long navigation;
     private boolean loaded;
+    private boolean mainFrameLoadFailed;
     private String pendingTracker;
     private boolean checkingSheets;
     private boolean checkingUpdates;
@@ -179,13 +180,13 @@ public final class MainActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
                 cancelDomFlow();
                 stopBulkProbe();bulkCapture.pageStarted(url);unitBrowse.cancelPending();cancelCategorySweep();cancelUnitSweep();stopUnitWindowSignals(false);stopCategoryWindowSignals(false);categorySignalSuspended=false;
-                navigation++; loaded=false; collectionGeneration++;openedVisit.observe(url,navigation,categoryEpoch);
+                navigation++; loaded=false; mainFrameLoadFailed=false; collectionGeneration++;openedVisit.observe(url,navigation,categoryEpoch);
                 if(collectionPath(url)==null&&!R54OpenedEvidence.squad(url))detachCategories();
                 checkCollectionRoute(url);
                 if(!trusted(Uri.parse(url)))previousDetailPath=null;
             }
             @Override public void onPageFinished(WebView view, String url) {
-                if (!clearing && trusted(Uri.parse(url))) {
+                if (!clearing && !mainFrameLoadFailed && url.equals(view.getUrl()) && trusted(Uri.parse(url))) {
                     loaded=true;
                     CookieManager.getInstance().flush();
                     if(bulkCapture.active()){
@@ -194,7 +195,7 @@ public final class MainActivity extends Activity {
                     }
                     if(bulkCapture.rateLimited())status.setText("My Summoner is rate limiting requests. Wait for Retry-After.");
                     else status.setText("Revived page loaded. Confirm login visually; account status unverified.");
-                    if(url.equals(web.getUrl())){scheduleCollectionCapture();schedulePassiveUnitWindow();updateUnitWindowSignals();updateCategoryWindowSignals();schedulePassiveCategoryCapture();}
+                    scheduleCollectionCapture();schedulePassiveUnitWindow();updateUnitWindowSignals();updateCategoryWindowSignals();schedulePassiveCategoryCapture();
                 }
             }
             @Override public void doUpdateVisitedHistory(WebView view,String url,boolean reload){
@@ -215,7 +216,18 @@ public final class MainActivity extends Activity {
                 if(domFlow&&trusted(request.getUrl())&&response.getStatusCode()==429){cancelDomFlow();status.setText("Rate limited. Scan stopped; no automatic retry. Private observations retained.");}
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (request.isForMainFrame()) { bulkCapture.fail("Items did not load. Use Scan page or retry when connected.");cancelDomFlow();unitBrowse.cancelPending();cancelCategorySweep();cancelUnitSweep();loaded=false; navigation++; collectionGeneration++; if(collection!=null)collection.fail(collectionPath(request.getUrl().toString())); status.setText("Page failed to load. Retry My Summoner or Browser."); }
+                if (!request.isForMainFrame()) return;
+                mainFrameLoadFailed = true;
+                loaded = false;
+                bulkCapture.fail("Items did not load. Use Scan page or retry when connected.");
+                cancelDomFlow();
+                unitBrowse.cancelPending();
+                cancelCategorySweep();
+                cancelUnitSweep();
+                navigation++;
+                collectionGeneration++;
+                if (collection != null) collection.fail(collectionPath(request.getUrl().toString()));
+                status.setText("Page failed to load. Retry My Summoner or Browser.");
             }
         });
         restoreCompanion();
