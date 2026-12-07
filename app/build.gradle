@@ -8,10 +8,18 @@ android {
         targetSdk 34
         versionCode 84
         versionName '0.84-account-envelope'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     buildTypes { debug { applicationIdSuffix '.diagnostic' } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
-    sourceSets { main.java.srcDir rootProject.file('recovered/bf-sync-r01/src') }
+    sourceSets {
+        main.java.srcDir rootProject.file('recovered/bf-sync-r01/src')
+        androidTest {
+            java.srcDir rootProject.file('tests')
+            java.include '**/AndroidRuntimeTest.java', '**/R95PreAppendFlowTest.java',
+                '**/R86MembershipTest.java', '**/R80BulkIndexTest.java'
+        }
+    }
 }
 tasks.register('restoreR01', Copy) {
     from zipTree(rootProject.file('vendor/bf-revived-sync-r01-addon.zip'))
@@ -22,6 +30,9 @@ tasks.named('preBuild').configure { dependsOn 'restoreR01' }
 dependencies {
     implementation 'com.google.android.gms:play-services-auth:21.5.0'
     implementation 'androidx.webkit:webkit:1.9.0'
+    androidTestImplementation 'androidx.test:runner:1.5.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.1.5'
+    androidTestImplementation 'androidx.test.uiautomator:uiautomator:2.3.0'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
 }

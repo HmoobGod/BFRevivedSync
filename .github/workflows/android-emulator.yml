@@ -1,13 +1,23 @@
 name: Android emulator
 on:
   push:
-    branches: [r95-android-instrumentation]
+    branches: [main, r95-android-instrumentation]
+    paths: ['app/**', 'tests/android/**', 'tests/com/**', '.github/workflows/android-emulator.yml']
+  pull_request:
+    branches: [main, r95-account-envelope]
+    paths: ['app/**', 'tests/android/**', 'tests/com/**', '.github/workflows/android-emulator.yml']
   workflow_dispatch:
+    inputs:
+      verify_r95_apk:
+        description: Also smoke-test the historical R95 APK while its Actions artifact is retained
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
 jobs:
   r95-apk:
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_r95_apk
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -41,5 +51,41 @@ jobs:
         if: always()
         with:
           name: r95-android-apk-evidence
+          path: android-evidence/
+          if-no-files-found: warn
+  android-instrumentation:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Build the diagnostic app and instrumentation APKs
+        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Enable KVM
+        run: sudo chmod a+rw /dev/kvm
+      - name: Run synthetic account and simulated Sheets tests
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash tests/android/run-instrumentation.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-instrumentation-evidence
           path: android-evidence/
           if-no-files-found: warn
