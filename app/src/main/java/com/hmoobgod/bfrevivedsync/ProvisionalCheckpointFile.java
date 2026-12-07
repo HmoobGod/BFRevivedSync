@@ -11,6 +11,7 @@ final class ProvisionalCheckpointFile {
     private final int limit;
     ProvisionalCheckpointFile(Context context){this(context,false);}
     ProvisionalCheckpointFile(Context context,boolean categories){file=new AtomicFile(new File(context.getNoBackupFilesDir(),categories?"categories-provisional-v1.bin":"guided-provisional-v1.bin"));limit=categories?CategoryDraftArchive.LIMIT:GuidedUnitCollection.MAX_CHECKPOINT;}
+    static ProvisionalCheckpointFile projectionReceipt(Context context){return new ProvisionalCheckpointFile(context,"projection-receipt-r91.bin",R91ProjectionReceipt.LIMIT);}
     static ProvisionalCheckpointFile bulkIndex(Context context){return new ProvisionalCheckpointFile(context,"bulk-index-r89.bin",R80BulkIndex.CHECKPOINT_LIMIT);}
     static ProvisionalCheckpointFile verifiedRoster(Context context){return new ProvisionalCheckpointFile(context,"verified-roster-v1.bin",R87RosterCache.LIMIT);}
     private ProvisionalCheckpointFile(Context context,String name,int max){file=new AtomicFile(new File(context.getNoBackupFilesDir(),name));limit=max;}

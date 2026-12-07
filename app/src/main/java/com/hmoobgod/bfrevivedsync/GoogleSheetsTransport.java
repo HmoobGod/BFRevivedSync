@@ -33,6 +33,9 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     private String revisionAccounting="not checked";
     private long pacingNanos,projectionBuildNanos,checkpointNanos;
     private ProvisionalCheckpointFile indexFile;
+    private R91ProjectionReceipt.Journal projectionJournal;
+    private String projectionReceiptState="none",projectionPlan="not used";
+    void projectionJournal(R91ProjectionReceipt.Journal journal){projectionJournal=journal;}
     private String diskState="not used";
     void indexCheckpoint(ProvisionalCheckpointFile file){indexFile=file;}
     private void deleteIndexFile(){if(indexFile!=null)try{indexFile.delete();}catch(IOException|RuntimeException ignored){}}
@@ -71,6 +74,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         summary.append("\nCache lookup: ").append(cacheLookup).append("; admission: ").append(cacheAdmission).append(".");
         summary.append("\nRevision samples: ").append(revisions).append("; write accounting: ").append(revisionAccounting).append(".");
         summary.append("\nPacing wait ").append(pacingNanos/1000000).append(" ms; projection construction ").append(projectionBuildNanos/1000000).append(" ms; local checkpoint ").append(checkpointNanos/1000000).append(" ms (").append(diskState).append(").");
+        summary.append("\nProjection plan: ").append(projectionPlan).append("; receipt: ").append(projectionReceiptState).append(".");
         for(Map.Entry<String,long[]> entry:stages.entrySet()){long[] s=entry.getValue();summary.append("\n").append(entry.getKey()).append(": ").append(s[0]).append(" requests, ").append(s[1]/1000000).append(" ms, ").append(s[2]).append(" failed.");}
         return summary.toString();
     }
@@ -185,6 +189,15 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             final List<List<String>> rows=index.projection();
             final String proof=R88Projection.digest(rows);
             projectionBuildNanos+=System.nanoTime()-started;
+            if(projectionJournal==null)throw new IOException("projection receipt unavailable");
+            final R88Projection.IO projectionIO=new R88Projection.IO(){
+                public int capacity()throws IOException{return projectionCapacity();}
+                public long revision()throws IOException{return GoogleSheetsTransport.this.revision();}
+                public List<List<String>> read(int first,int last)throws IOException{return readProjection(first,last);}
+                public List<List<List<String>>> readPages(List<R89ReadBatch.Range> ranges)throws IOException{return readProjectionPages(ranges);}
+                public void replace(int capacity,List<List<String>> rows)throws IOException{throw new IOException("projection receipt pending");}
+            };
+            if(R91ProjectionReceipt.recover(projectionJournal,trackerId,index.scope,projectionIO))projectionReceiptState="previous write verified";
             if(index.canReuseProjection(proof,index.version())&&index.canReuseProjection(proof,revision())){
                 return "Spreadsheet roster: unchanged; prior exact readback at identical revision.";
             }
@@ -198,17 +211,41 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                 }
                 public void replace(int capacity,List<List<String>> rows)throws IOException{replaceDelta(capacity,null,rows);}
                 public void replaceDelta(int capacity,List<List<String>> prior,List<List<String>> rows)throws IOException{
-                    byte[] body=R88ProjectionJson.deltaPayload(capacity,prior,rows);
+                    int needed=Math.max(capacity,rows.size());
+                    byte[] body;String endpoint;
+                    if(capacity<0){
+                        body=R88ProjectionJson.payload(capacity,rows);
+                        endpoint=":batchUpdate";projectionPlan="atomic initial grid, "+body.length+" bytes";
+                    }else{
+                        body=R91ProjectionJson.rawPayload(needed,rows);
+                        endpoint="/values:batchUpdateByDataFilter";projectionPlan="RAW literal sheet ID, "+body.length+" bytes";
+                        if(needed>capacity){
+                            // Only append empty grid rows, not roster data. Verify the entire prior
+                            // table and new blank tail at a stable revision before value publication.
+                            clearBulkIndex();deleteIndexFile();
+                            try{request("POST",spreadsheet+":batchUpdate",R91ProjectionJson.expansion(capacity,needed),"roster grid expansion",120000);}
+                            catch(SheetsRateLimit e){throw e;}
+                            catch(IOException|JSONException uncertain){/* verify outcome; no repeat */}
+                            long expandedRevision=revision();
+                            if(expandedRevision<=0||projectionCapacity()!=needed||
+                                !R88Projection.validate(R88Projection.readAll(projectionIO,needed),index.scope).equals(prior)||
+                                revision()!=expandedRevision)throw new IOException("projection expansion unconfirmed");
+                        }
+                    }
                     clearBulkIndex();deleteIndexFile();
-                    try{request("POST",spreadsheet+":batchUpdate",body,"roster projection write",120000);}
+                    R91ProjectionReceipt receipt=R91ProjectionReceipt.create(trackerId,index.scope,needed,rows);
+                    projectionJournal.save(receipt.encode());projectionReceiptState="pending exact readback";
+                    try{request("POST",spreadsheet+endpoint,body,"roster projection write",120000);}
+                    catch(SheetsRateLimit limited){projectionJournal.clear();projectionReceiptState="rate limited; no write";throw limited;}
                     catch(JSONException e){throw new IOException("projection response",e);}
                 }
             });
+            if(projectionJournal.load()!=null){projectionJournal.clear();projectionReceiptState="write verified";}
             if(index.writes()==0&&proof.equals(index.projectionProof()))saveIndexFile(index);
             return status;
         }catch(IOException|RuntimeException e){
             clearBulkIndex();deleteIndexFile();
-            return "Spreadsheet roster: not confirmed; ledger verified. Existing manual tabs and history retained. Retry Sync All; "+(e instanceof SheetsRateLimit?"rate limited.":"projection could be stale or edited.");
+            return "Spreadsheet roster: not confirmed; ledger verified. Existing manual tabs and history retained. Reason: "+R91ProjectionReceipt.reason(e)+". Retry Sync All to reconcile; unresolved writes are not repeated.";
         }
     }
     private List<List<List<String>>> readHistoryPages(List<R89ReadBatch.Range> ranges)throws IOException{

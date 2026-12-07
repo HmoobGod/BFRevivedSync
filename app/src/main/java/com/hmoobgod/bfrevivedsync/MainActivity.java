@@ -2305,7 +2305,15 @@ public final class MainActivity extends Activity {
             GoogleSheetsTransport transport=null;
             try{
                 transport=new GoogleSheetsTransport(target,()->token);
-                if(bulkOperation)transport.indexCheckpoint(ProvisionalCheckpointFile.bulkIndex(getApplicationContext()));
+                if(bulkOperation){
+                    transport.indexCheckpoint(ProvisionalCheckpointFile.bulkIndex(getApplicationContext()));
+                    final ProvisionalCheckpointFile receipt=ProvisionalCheckpointFile.projectionReceipt(getApplicationContext());
+                    transport.projectionJournal(new R91ProjectionReceipt.Journal(){
+                        public byte[] load()throws java.io.IOException{return receipt.read();}
+                        public void save(byte[] bytes)throws java.io.IOException{receipt.write(bytes);}
+                        public void clear()throws java.io.IOException{receipt.delete();}
+                    });
+                }
                 if(provisional!=null||categories!=null||uploadAccount!=null){
                     final android.content.SharedPreferences receipts=getSharedPreferences("bulk_append_receipts",MODE_PRIVATE);
                     final String receiptKey="receipt_"+target;
