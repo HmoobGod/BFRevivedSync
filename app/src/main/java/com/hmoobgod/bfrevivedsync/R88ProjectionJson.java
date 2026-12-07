@@ -45,6 +45,26 @@ final class R88ProjectionJson {
             }rows.add(row);
         }return rows;
     }
+    static List<List<List<String>>> parsePages(JSONObject result,String tracker,List<R89ReadBatch.Range> ranges)throws IOException,JSONException{
+        if(ranges.isEmpty()||ranges.size()>R89ReadBatch.PROJECTION_GROUP||!tracker.equals(result.getString("spreadsheetId")))throw new IOException("projection group identity");
+        JSONArray sheets=result.getJSONArray("sheets");if(sheets.length()!=1)throw new IOException("projection group identity");
+        JSONObject sheet=sheets.getJSONObject(0);JSONArray data=sheet.getJSONArray("data");
+        if(data.length()!=ranges.size())throw new IOException("projection group shape");
+        Map<Integer,JSONObject> byStart=new HashMap<>();
+        for(int i=0;i<data.length();i++){
+            JSONObject grid=data.getJSONObject(i);
+            if(byStart.put(grid.optInt("startRow",0),grid)!=null)throw new IOException("projection duplicate range");
+        }
+        List<List<List<String>>> pages=new ArrayList<>();
+        for(R89ReadBatch.Range range:ranges){
+            JSONObject grid=byStart.remove(range.first-1);
+            if(grid==null)throw new IOException("projection missing range");
+            JSONObject single=new JSONObject().put("spreadsheetId",tracker).put("sheets",new JSONArray().put(
+                new JSONObject().put("properties",sheet.getJSONObject("properties")).put("data",new JSONArray().put(grid))));
+            pages.add(parse(single,tracker,range.first,range.last));
+        }
+        return pages;
+    }
     static byte[] payload(int capacity,List<List<String>> rows)throws IOException{
         try{
             int end=Math.max(capacity,rows.size());

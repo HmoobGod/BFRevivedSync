@@ -29,6 +29,9 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     private static R80BulkIndex cachedIndex;
     private static String cachedTracker;
     private boolean revisionUnavailable;
+    private final List<Long> revisions=new ArrayList<>();
+    private String revisionAccounting="not checked";
+    private long pacingNanos,projectionBuildNanos;
     private int gets,posts;
     private long getNanos,postNanos,maxNanos;
     private String indexMode="not used",cacheAdmission="not checked",cacheLookup="not checked";
@@ -47,6 +50,8 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     String metrics(){
         StringBuilder summary=new StringBuilder("History: "+indexMode+". Requests: "+gets+" GET / "+posts+" POST. GET "+(getNanos/1000000)+" ms; POST "+(postNanos/1000000)+" ms; slowest "+(maxNanos/1000000)+" ms. Receipt recovery: "+receiptRecovery+".");
         summary.append("\nCache lookup: ").append(cacheLookup).append("; admission: ").append(cacheAdmission).append(".");
+        summary.append("\nRevision samples: ").append(revisions).append("; write accounting: ").append(revisionAccounting).append(".");
+        summary.append("\nPacing wait ").append(pacingNanos/1000000).append(" ms; projection construction ").append(projectionBuildNanos/1000000).append(" ms.");
         for(Map.Entry<String,long[]> entry:stages.entrySet()){long[] s=entry.getValue();summary.append("\n").append(entry.getKey()).append(": ").append(s[0]).append(" requests, ").append(s[1]/1000000).append(" ms, ").append(s[2]).append(" failed.");}
         return summary.toString();
     }
@@ -88,7 +93,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             if(file.optBoolean("trashed",true)||!driveFile.startsWith("https://www.googleapis.com/drive/v3/files/"+file.optString("id","")+"?"))throw new IOException("Tracker revision identity mismatch");
             long version=Long.parseLong(file.optString("version",""));
             if(version<=0)throw new IOException("Tracker revision unavailable");
-            return version;
+            revisions.add(version);return version;
         }catch(SheetsRateLimit limited){throw limited;}
         catch(IOException|JSONException|NumberFormatException unavailable){revisionUnavailable=true;return -1;}
     }
@@ -110,9 +115,9 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         }
         R80BulkIndex index=new R80BulkIndex(scope);
         indexMode="full history scan";
-        PagedSheetRead.visit(gridRows(),R80BulkIndex.PAGE,(start,end)->R85HistoryRead.read(start,end,
+        PagedSheetRead.visitGrouped(gridRows(),R80BulkIndex.PAGE,(start,end)->R85HistoryRead.read(start,end,
             (a,b)->readValues("A"+a+":L"+b,"UNFORMATTED_VALUE","history/header",R85HistoryRead.VALUE_TIMEOUT),
-            (a,b)->readRawRange("A"+a+":L"+b,false,true)),index::observe);
+            (a,b)->readRawRange("A"+a+":L"+b,false,true)),this::readHistoryPages,index::observe);
         long after=revision();
         if(before>0&&after>0&&before!=after)throw new IOException("Tracker changed during history scan");
         index.version(before>0&&before==after?after:-1);
@@ -147,6 +152,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         if(index.writes()==0){rememberIndex(index);cacheAdmission="retained verified scan";return;}
         try{
             long after=revision();
+            revisionAccounting="before "+index.version()+", after "+after+", confirmed appends "+index.writes();
             cacheAdmission=R82SyncPolicy.admission(index.version(),after,index.writes());
             if(!"candidate".equals(cacheAdmission))return;
             if(!index.matchesTail(readValues("A"+index.lastRow()+":L","UNFORMATTED_VALUE","cache tail",15000))){cacheAdmission="tail mismatch";return;}
@@ -157,10 +163,14 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     @Override public String publishProjection(R80BulkIndex index){
         if(!R88Projection.APPROVED.equals(trackerId))return "Spreadsheet roster: not enabled for this tracker.";
         try{
-            return R88Projection.publish(index.scope,index.projection(),new R88Projection.IO(){
+            long started=System.nanoTime();
+            final List<List<String>> rows=index.projection();
+            projectionBuildNanos+=System.nanoTime()-started;
+            return R88Projection.publish(index.scope,rows,new R88Projection.IO(){
                 public int capacity()throws IOException{return projectionCapacity();}
                 public long revision()throws IOException{return GoogleSheetsTransport.this.revision();}
                 public List<List<String>> read(int first,int last)throws IOException{return readProjection(first,last);}
+                public List<List<List<String>>> readPages(List<R89ReadBatch.Range> ranges)throws IOException{return readProjectionPages(ranges);}
                 public void replace(int capacity,List<List<String>> rows)throws IOException{
                     byte[] body=R88ProjectionJson.payload(capacity,rows);
                     clearBulkIndex();
@@ -172,6 +182,44 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             clearBulkIndex();
             return "Spreadsheet roster: not confirmed; ledger verified. Existing manual tabs and history retained. Retry Sync All; "+(e instanceof SheetsRateLimit?"rate limited.":"projection could be stale or edited.");
         }
+    }
+    private List<List<List<String>>> readHistoryPages(List<R89ReadBatch.Range> ranges)throws IOException{
+        if(ranges.isEmpty()||ranges.size()>R89ReadBatch.HISTORY_GROUP)throw new IOException("Invalid grouped range response");
+        if(ranges.size()==1){
+            R89ReadBatch.Range r=ranges.get(0);
+            return Collections.singletonList(R85HistoryRead.read(r.first,r.last,
+                (a,b)->readValues("A"+a+":L"+b,"UNFORMATTED_VALUE","history/header",R85HistoryRead.VALUE_TIMEOUT),
+                (a,b)->readRawRange("A"+a+":L"+b,false,true)));
+        }
+        StringBuilder url=new StringBuilder(spreadsheet+"/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&fields="+encode("spreadsheetId,valueRanges(range,values)"));
+        for(R89ReadBatch.Range r:ranges)url.append("&ranges=").append(encode(r.a1(SheetsSnapshot.TAB,"L")));
+        try{
+            JSONObject result=request("GET",url.toString(),null,"history grouped",R89ReadBatch.HISTORY_TIMEOUT);
+            if(!trackerId.equals(result.getString("spreadsheetId")))throw new IOException("Invalid grouped tracker identity");
+            JSONArray values=result.getJSONArray("valueRanges");
+            if(values.length()!=ranges.size())throw new IOException("Invalid grouped range response");
+            List<List<List<String>>> pages=new ArrayList<>();
+            for(int i=0;i<ranges.size();i++){
+                JSONObject value=values.getJSONObject(i);
+                if(!ranges.get(i).matches(value.getString("range"),SheetsSnapshot.TAB,"L"))throw new IOException("Invalid grouped range identity");
+                pages.add(parseValues(value.optJSONArray("values")));
+            }
+            R89ReadBatch.checkShape(ranges,pages,false);return pages;
+        }catch(JSONException e){throw new IOException("Invalid grouped history response",e);}
+    }
+    private List<List<List<String>>> readProjectionPages(List<R89ReadBatch.Range> ranges)throws IOException{
+        if(ranges.isEmpty()||ranges.size()>R89ReadBatch.PROJECTION_GROUP)throw new IOException("projection group");
+        if(ranges.size()>1){
+            String fields="spreadsheetId,sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(userEnteredValue,note,dataValidation))))";
+            StringBuilder url=new StringBuilder(spreadsheet+"?fields="+encode(fields));
+            for(R89ReadBatch.Range r:ranges)url.append("&ranges=").append(encode(r.a1(R88Projection.TAB,"I")));
+            try{return R88ProjectionJson.parsePages(request("GET",url.toString(),null,"roster grouped raw readback",20000),trackerId,ranges);}
+            catch(SocketTimeoutException|PagedSheetRead.TooLarge bounded){/* retain original bounded reads */}
+            catch(JSONException e){throw new IOException("Invalid grouped projection response",e);}
+        }
+        List<List<List<String>>> pages=new ArrayList<>();
+        for(R89ReadBatch.Range r:ranges)pages.add(readProjection(r.first,r.last));
+        return pages;
     }
     private int projectionCapacity()throws IOException{
         try{
@@ -229,13 +277,16 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     private List<List<String>> readValues(String cells,String render,String stage,int timeout)throws IOException{
         try{
             JSONArray values=request("GET",rangeUrl(cells)+"?valueRenderOption="+render+"&fields=values",null,stage,timeout).optJSONArray("values");
-            List<List<String>> result=new ArrayList<>();if(values==null)return result;
-            for(int i=0;i<values.length();i++){
-                JSONArray row=values.getJSONArray(i);List<String> items=new ArrayList<>();
-                for(int j=0;j<row.length();j++){Object v=row.get(j);if(!(v instanceof String))throw new IOException("Unexpected non-text cell in owned tab");items.add((String)v);}
-                result.add(items);
-            }return result;
+            return parseValues(values);
         }catch(JSONException e){throw new IOException("Invalid Sheets response",e);}
+    }
+    private static List<List<String>> parseValues(JSONArray values)throws IOException,JSONException{
+        List<List<String>> result=new ArrayList<>();if(values==null)return result;
+        for(int i=0;i<values.length();i++){
+            JSONArray row=values.getJSONArray(i);List<String> items=new ArrayList<>();
+            for(int j=0;j<row.length();j++){Object v=row.get(j);if(!(v instanceof String))throw new IOException("Unexpected non-text cell in owned tab");items.add((String)v);}
+            result.add(items);
+        }return result;
     }
     @Override public void appendRaw(List<List<String>> rows)throws IOException { clearBulkIndex();append(rows); }
 
@@ -265,7 +316,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         boolean success=false;
         if(writing)posts++;else gets++;
         checkQuota();
-        PACER.await();
+        long waiting=System.nanoTime();PACER.await();pacingNanos+=System.nanoTime()-waiting;
         checkQuota();
         if(body!=null&&body.length>EvidenceStore.LIMIT)throw new IOException("Sheets payload too large");
         String token=auth.accessToken();if(token==null||token.isEmpty()||token.indexOf('\r')>=0||token.indexOf('\n')>=0)throw new IOException("Google authorization required");

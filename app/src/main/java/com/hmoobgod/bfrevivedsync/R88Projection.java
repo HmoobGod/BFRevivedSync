@@ -65,6 +65,12 @@ final class R88Projection {
         int capacity()throws IOException;
         long revision()throws IOException;
         List<List<String>> read(int first,int last)throws IOException;
+        default List<List<List<String>>> readPages(List<R89ReadBatch.Range> ranges)throws IOException{
+            List<List<List<String>>> pages=new ArrayList<>();
+            for(R89ReadBatch.Range r:ranges)pages.add(read(r.first,r.last));
+            return pages;
+        }
+        default void verifiedUnchanged(long revision){} 
         void replace(int capacity,List<List<String>> rows)throws IOException;
     }
     static String publish(String scope,List<List<String>> rows,IO io)throws IOException{
@@ -78,6 +84,7 @@ final class R88Projection {
             if(oldAt>newAt||oldAt==newAt&&!prior.get(0).get(4).equals(rows.get(0).get(4)))throw new IOException("projection newer or conflicting membership");
             if(prior.equals(rows)){
                 if(io.revision()!=before)throw new IOException("projection concurrent edit");
+                io.verifiedUnchanged(before);
                 return "Spreadsheet roster: unchanged; exact readback verified.";
             }
         }
@@ -94,10 +101,11 @@ final class R88Projection {
     static List<List<String>> readAll(IO io,int n)throws IOException{
         if(n<3||n>MAX_ROWS)throw new IOException("projection capacity");
         List<List<String>> rows=new ArrayList<>();
-        for(int first=1;first<=n;first+=PAGE){
-            int last=Math.min(n,first+PAGE-1);List<List<String>> part=io.read(first,last);
-            if(part==null||part.size()!=last-first+1)throw new IOException("projection read shape");
-            rows.addAll(part);
+        for(int first=1;first<=n;first+=PAGE*R89ReadBatch.PROJECTION_GROUP){
+            List<R89ReadBatch.Range> ranges=R89ReadBatch.ranges(first,n,PAGE,R89ReadBatch.PROJECTION_GROUP);
+            List<List<List<String>>> pages=io.readPages(ranges);
+            R89ReadBatch.checkShape(ranges,pages,true);
+            for(List<List<String>> part:pages)rows.addAll(part);
         }return rows;
     }
 }

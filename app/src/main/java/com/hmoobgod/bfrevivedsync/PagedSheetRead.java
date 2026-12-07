@@ -37,6 +37,23 @@ public final class PagedSheetRead {
         for(int start=1;start<=gridRows;start+=page)scan.range(start,Math.min(gridRows,start+page-1));
         if(scan.result.isEmpty())throw new IOException("Managed header missing");
     }
+    interface GroupReader { List<List<List<String>>> read(List<R89ReadBatch.Range> ranges)throws IOException; }
+    static void visitGrouped(int gridRows,int page,Reader reader,GroupReader grouped,Visitor visitor)throws IOException{
+        if(gridRows<1||gridRows>MAX_ROWS||page<1||page>20000)throw new IOException("Invalid managed grid row count or page size");
+        PagedSheetRead scan=new PagedSheetRead(Collections.emptySet(),Objects.requireNonNull(reader),Objects.requireNonNull(visitor));
+        for(int start=1;start<=gridRows;start+=page*R89ReadBatch.HISTORY_GROUP){
+            List<R89ReadBatch.Range> ranges=R89ReadBatch.ranges(start,gridRows,page,R89ReadBatch.HISTORY_GROUP);
+            List<List<List<String>>> pages;
+            try{pages=grouped.read(ranges);}
+            catch(TooLarge|java.net.SocketTimeoutException bounded){
+                for(R89ReadBatch.Range r:ranges)scan.range(r.first,r.last);
+                continue;
+            }
+            R89ReadBatch.checkShape(ranges,pages,false);
+            for(int i=0;i<ranges.size();i++)scan.acceptRows(ranges.get(i).first,ranges.get(i).last,pages.get(i));
+        }
+        if(scan.result.isEmpty())throw new IOException("Managed header missing");
+    }
     private void range(int start,int end)throws IOException{
         List<List<String>> rows;
         try{rows=reader.read(start,end);}catch(TooLarge e){
@@ -46,6 +63,9 @@ public final class PagedSheetRead {
             if(end-start+1<=PAGE)throw e;
             int mid=start+(end-start)/2;range(start,mid);range(mid+1,end);return;
         }
+        acceptRows(start,end,rows);
+    }
+    private void acceptRows(int start,int end,List<List<String>> rows)throws IOException{
         if(rows==null||rows.size()>end-start+1)throw new IOException("Invalid range response");
         for(int i=0;i<rows.size();i++){
             List<String> row=rows.get(i);
