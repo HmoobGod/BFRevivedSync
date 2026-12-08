@@ -1,0 +1,63 @@
+package com.hmoobgod.bfrevivedsync;
+import java.io.IOException;
+import java.util.*;
+
+/** Production-shaped synthetic ledger, not the owner's actual account. */
+public final class R99ObservedScanTest {
+    static int checks;
+    static final String SCOPE=R80BulkIndexTest.scope();
+    static void check(boolean ok,String label){if(!ok)throw new AssertionError(label);checks++;}
+    interface Action {void run()throws IOException;}
+    static void reject(Action a,String message)throws IOException{
+        try{a.run();throw new AssertionError("expected refusal");}
+        catch(IOException e){check(message.equals(e.getMessage()),"failure category: "+e.getMessage());}
+    }
+    static ProvisionalUnitSnapshot snap(long at,int first,int last,String level)throws IOException{
+        List<R73BulkData.Record> records=new ArrayList<>();
+        for(int i=first;i<=last;i++){
+            Map<String,String> m=new TreeMap<>();m.put("unit_id","123");m.put("name","Fixture");m.put("level",level);m.put("omni_boost","3");
+            records.add(new R73BulkData.Record("UNITS",Integer.toString(i),m));
+        }
+        return ProvisionalUnitSnapshot.createBulk(at,last-first+1,SCOPE,records);
+    }
+    static R80BulkIndex scan(List<List<String>> rows)throws IOException{
+        R80BulkIndex index=new R80BulkIndex(SCOPE);
+        PagedSheetRead.visit(rows.size()+855,R85HistoryRead.RAW_PAGE,(a,b)->a>rows.size()?Collections.emptyList():rows.subList(a-1,Math.min(b,rows.size())),index::observe);
+        return index;
+    }
+    public static void main(String[] args)throws Exception{
+        List<List<String>> rows=new ArrayList<>(Collections.singletonList(SheetsSnapshot.HEADER));
+        // Two complete memberships, with 1,038 earlier copies absent in the latest.
+        ProvisionalUnitSnapshot old=snap(100,1,5000,"149");
+        rows.addAll(old.rows());rows.addAll(R86Membership.from(old).rows());
+        // Preserve distinct historical observations for the remaining 117 copies.
+        ProvisionalUnitSnapshot historical=snap(102,1039,5117,"149");
+        rows.addAll(historical.rows());rows.addAll(R86Membership.from(historical).rows());
+        ProvisionalUnitSnapshot current=snap(103,1039,5117,"150");
+        // Older opaque records simulate unrelated legacy history without altering latest fields.
+        List<List<String>> end=new ArrayList<>(current.rows());end.addAll(R86Membership.from(current).rows());
+        List<String> opaque=new ArrayList<>(Collections.nCopies(12,""));opaque.set(0,"synthetic-legacy");opaque.set(1,"legacy-scope");
+        while(rows.size()+end.size()<133588)rows.add(opaque);
+        rows.addAll(end);
+        check(rows.size()==133588,"production ledger row count");
+        R80BulkIndex expected=scan(rows);
+        check(expected.projection().get(0).get(3).equals("4079")&&expected.projection().get(0).get(6).equals("5117"),"current and historical membership");
+        long[] revisions={230,230};int[] reads={0},scans={0};
+        R80BulkIndex recovered=R94Reconcile.readObservedIndex(229,()->revisions[reads[0]++],()->{scans[0]++;return scan(rows);});
+        check(scans[0]==2&&recovered.version()==230&&expected.sameHistory(recovered),"discard moved scan; retain only complete stable scan");
+        check(recovered.delta(snap(104,1039,5117,"150"))==null,"unchanged capture no append");
+        check(recovered.delta(snap(105,1039,5117,"151"))!=null,"natural changed capture retained");
+        reject(()->recovered.delta(snap(102,1039,5117,"150")),"newer or conflicting bulk history");
+        reject(()->recovered.delta(snap(103,1039,5117,"151")),"newer or conflicting bulk history");
+        int[] attempts={0};long[] moving={230};
+        reject(()->R94Reconcile.readObservedIndex(229,()->moving[0]++,()->{attempts[0]++;return new R80BulkIndex(SCOPE);}),"Tracker revision did not settle during history scan");
+        check(attempts[0]==3,"bounded attempts");
+        reject(()->R94Reconcile.readObservedIndex(229,()->228,()->new R80BulkIndex(SCOPE)),"Ledger revision unavailable or regressed during scan");
+        reject(()->R94Reconcile.readObservedIndex(-1,()->229,()->{throw new AssertionError("no scan");}),"Ledger revision unavailable before scan");
+        SheetsRateLimit.Window quota=new SheetsRateLimit.Window(()->0,()->0);attempts[0]=0;
+        try{R94Reconcile.readObservedIndex(229,()->{throw new AssertionError("no further revision read");},()->{attempts[0]++;throw quota.record("60");});throw new AssertionError("expected rate limit");}catch(SheetsRateLimit e){check(attempts[0]==1,"no retry on quota");}
+        check(R79BulkUpload.failure(new IOException("newer or conflicting bulk history")).startsWith("Captured field timestamp"),"specific safe field conflict label");
+        check(R79BulkUpload.failure(new IOException("Tracker changed during history scan")).startsWith("Tracker revision changed during ledger scan"),"specific safe revision label");
+        System.out.println(checks+" R99 observed ledger scan assertions passed; 133588 rows, 4079 current, 1038 historical");
+    }
+}

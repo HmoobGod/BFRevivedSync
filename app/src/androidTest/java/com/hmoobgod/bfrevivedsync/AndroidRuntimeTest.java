@@ -401,6 +401,20 @@ public final class AndroidRuntimeTest {
         sheets.editFirstLevel(previous);
         click("Close");
 
+        // The prior pointer is already committed. Drive advances after the
+        // cached receipt is bypassed and again during the fresh ledger scan.
+        // Do not lose the successful generation or append duplicate rows.
+        sheets.advanceObservedRevision(17);
+        sheets.advanceDuringNextLedgerRead();
+        int beforeRacedScan = sheets.ledgerPageReads();
+        sync("foreground-ai-post-pointer-history-retry", sheets, "AI tables unchanged and verified.");
+        assertEquals(18L, sheets.observedRevision());
+        assertTrue("Discarded first literal scan and read again", sheets.ledgerPageReads() - beforeRacedScan >= 2 * sheets.ledgerPages());
+        assertEquals(writes, sheets.writes());
+        assertEquals(pointer, sheets.foregroundPointer());
+        assertEquals(appends, sheets.appends());
+        assertEquals(staged, sheets.aiGridIds());
+
         launchFixture(200, copies, true, profile(copies, 141, 9002));
         sync("foreground-ai-cache-bypassed-for-delta", sheets, "All eight AI tables verified.");
         assertNotEquals(pointer, sheets.foregroundPointer());

@@ -77,10 +77,16 @@ final class R79BulkUpload {
             if(m.equals("Pending receipt storage failed"))return "Local append receipt storage could not be confirmed.";
             if(m.startsWith("Invalid raw ")||m.equals("Unexpected nonliteral raw cell"))return "Raw verification did not match the expected literal cell structure.";
             if(m.equals("Sheets append not confirmed by readback"))return "Google Sheets append could not be verified.";
-            if(m.equals("bulk snapshot ID conflict")||m.equals("bulk append range conflict")||m.equals("bulk append position changed")||
-               m.equals("Tracker changed during history scan")||m.equals("Tracker changed before publication")||
+            if(m.equals("Tracker changed during history scan")||m.equals("Tracker revision did not settle during history scan"))
+                return "Tracker revision changed during ledger scan; no new ledger append planned.";
+            if(m.equals("Ledger revision unavailable before scan")||m.equals("Ledger revision unavailable or regressed during scan"))
+                return "Tracker revision unavailable or regressed during ledger scan; no new ledger append planned.";
+            if(m.equals("Tracker changed before publication"))return "Tracker revision changed after planning; no new ledger append sent.";
+            if(m.equals("newer or conflicting bulk history"))return "Captured field timestamp conflicts with verified ledger history; no blind overwrite.";
+            if(m.equals("bulk snapshot ID conflict"))return "Snapshot identifier already exists in verified ledger history; no blind overwrite.";
+            if(m.equals("bulk append range conflict")||m.equals("bulk append position changed")||
                m.equals("unit part conflict")||m.equals("legacy snapshot conflict")||m.equals("legacy snapshot and part conflict")||
-               m.equals("Snapshot conflict or incomplete prior append; no write")||m.equals("newer or conflicting bulk history"))
+               m.equals("Snapshot conflict or incomplete prior append; no write"))
                 return "Conflicting or newer tracker observations; no blind overwrite.";
             if(m.equals("Unexpected managed row shape or gap")||m.equals("Managed header mismatch")||m.equals("Unexpected non-text cell in owned tab"))
                 return "Managed tracker structure did not match the expected schema.";

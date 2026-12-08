@@ -45,6 +45,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private long revision = 1;
     private int reads, writes, appends, rosterWrites;
     private int ledgerPageReads;
+    private boolean advanceOnNextLedgerPage;
     private Fault nextAppend = Fault.NONE;
     private String corruptRange;
     private final Stage stage;
@@ -89,6 +90,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         ids.remove(foreground.pointerId);
         return ids;
     }
+    synchronized void advanceDuringNextLedgerRead() { advanceOnNextLedgerPage = true; }
     synchronized long observedRevision() { return revision; }
     synchronized void advanceObservedRevision(long value) { revision = value; }
     synchronized String foregroundPointer() { return foreground.pointer(); }
@@ -313,7 +315,13 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private JSONObject raw(List<String> ranges) throws JSONException {
         String tab = range(ranges.get(0)).group(1);
         boolean isLedger = SheetsSnapshot.TAB.equals(tab);
-        if (isLedger && last(range(ranges.get(0))) > 1) ledgerPageReads++;
+        if (isLedger && last(range(ranges.get(0))) > 1) {
+            ledgerPageReads++;
+            if (advanceOnNextLedgerPage) {
+                advanceOnNextLedgerPage = false;
+                revision++;
+            }
+        }
         require(isLedger || R88Projection.TAB.equals(tab), "Unknown RAW grid");
         JSONArray data = new JSONArray();
         for (String cells : ranges) {

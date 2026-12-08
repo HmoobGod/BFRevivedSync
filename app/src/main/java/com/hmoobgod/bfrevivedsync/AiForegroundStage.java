@@ -102,7 +102,15 @@ final class AiForegroundStage {
             transport.observedCacheStatus("local checkpoint rejected");
             return false;
         }
-        String audit = index.unchangedAudit(capture);
+        String audit;
+        try {
+            audit = index.unchangedAudit(capture);
+        } catch (IOException rejected) {
+            // A local cache alone cannot establish a current remote conflict.
+            // The fresh literal ledger must independently confirm or reject it.
+            transport.observedCacheStatus("local history cannot admit captured fields");
+            return false;
+        }
         if (audit == null) {
             transport.observedCacheStatus("captured delta requires full reconciliation");
             return false;

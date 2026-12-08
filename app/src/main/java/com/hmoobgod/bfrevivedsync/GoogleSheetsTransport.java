@@ -302,6 +302,18 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             catch(IOException stale){cacheLookup="tail read failed";/* authoritative scan below */}
             before=revision();
         }
+        if(observedRevisions){
+            final int[] scans={0};
+            R80BulkIndex observed=R94Reconcile.readObservedIndex(before,this::revision,()->{
+                scans[0]++;
+                indexMode="full history scan (observed attempt "+scans[0]+")";
+                R80BulkIndex fresh=new R80BulkIndex(scope);
+                PagedSheetRead.visit(gridRows(),R85HistoryRead.RAW_PAGE,(a,b)->readRawRange("A"+a+":L"+b,false,true),fresh::observe);
+                return fresh;
+            });
+            indexMode+=" ("+observed.lastRow()+" rows, "+observed.fieldCount()+" latest fields)";
+            return observed;
+        }
         R80BulkIndex index=new R80BulkIndex(scope);
         indexMode="full history scan";
         PagedSheetRead.visit(gridRows(),R85HistoryRead.RAW_PAGE,(a,b)->readRawRange("A"+a+":L"+b,false,true),index::observe);

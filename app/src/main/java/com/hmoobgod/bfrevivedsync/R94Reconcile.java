@@ -63,6 +63,22 @@ final class R94Reconcile {
         return new Result(true,false,candidate,"publication-only exact ledger proof; cache discarded");
     }
 
+    interface IndexScan {R80BulkIndex read()throws IOException;}
+    /** Discard the entire partial observation when Drive advances during a scan.
+     * Each retry builds a new literal index. No POST, quota retry, or reuse of
+     * an unfenced index is permitted. Normal timestamp/ID guards still apply. */
+    static R80BulkIndex readObservedIndex(long before,R92Revision.Version versions,IndexScan scan)throws IOException{
+        if(before<=0)throw new IOException("Ledger revision unavailable before scan");
+        for(int attempt=0;attempt<3;attempt++){
+            R80BulkIndex candidate=scan.read();
+            long after=versions.read();
+            if(after<before)throw new IOException("Ledger revision unavailable or regressed during scan");
+            if(after==before){candidate.version(after);return candidate;}
+            before=after;
+        }
+        throw new IOException("Tracker revision did not settle during history scan");
+    }
+
     static Result proveObserved(long before,R92Revision.Version versions,R92Revision.Check history)throws IOException{
         long candidate=versions.read();
         for(int attempt=0;attempt<2;attempt++){

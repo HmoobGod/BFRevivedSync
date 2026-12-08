@@ -2451,7 +2451,7 @@ public final class MainActivity extends Activity {
         status.setText(categories!=null?"Verifying destination and uploading captured categories...":provisional!=null?"Verifying destination and uploading provisional details...":uploadAccount==null?"Checking sync tab header...":"Verifying destination and uploading saved snapshots...");
         new Thread(()->{
             String message,compact=null;
-            boolean verified=false,problem=true;
+            boolean verified=false,problem=true,recoveredAi=false;
             final boolean bulkOperation=provisional!=null&&R73BulkData.SOURCE.equals(provisional.rows().get(0).get(10));
             final AiForegroundStage ai=bulkOperation&&transport.foregroundAiEnabled()
                 ?new AiForegroundStage(getApplicationContext(),transport,target,provisional.rows().get(0).get(1)):null;
@@ -2481,7 +2481,7 @@ public final class MainActivity extends Activity {
                 else {
                 transport.verifyAiDestination();
                 transport.recoverReceipt();
-                if(ai!=null)ai.resume();
+                if(ai!=null)recoveredAi=ai.resume();
                 if(categories!=null){
                     java.util.Map<String,String> outcomes=new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),new SheetsWriter(transport)).publishCapturedGrouped(provisional,categories);
                     R53SyncFeedback feedback=R53SyncFeedback.captured(outcomes);
@@ -2537,6 +2537,7 @@ public final class MainActivity extends Activity {
                 message=bulkOperation?failure+" "+bulkProgress.summary()+(transport.attemptedWrite()?" Committed rows retained. Tap Sync All to reconcile before any new append.":" Existing history retained. Tap Sync All to retry."):"Tracker operation failed or could not be confirmed. Saved history retained. Verify OAuth, per-file grant and Sheets API.";
             }
             finally{STORE_WORK.set(false);}
+            if(problem&&recoveredAi)message+="\nPrevious AI publication recovered and verified. Current capture reconciliation is not confirmed.";
             if(problem&&ai!=null&&transport.usesLiveForegroundAi()){
                 try{AiBackgroundPublication.schedule(getApplicationContext(),target);}
                 catch(RuntimeException unavailable){message+="\nBackground retry was unavailable. Use Sync All to resume.";}
