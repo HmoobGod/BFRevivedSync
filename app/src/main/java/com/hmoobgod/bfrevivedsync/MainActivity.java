@@ -2479,7 +2479,7 @@ public final class MainActivity extends Activity {
                 }
                 if(!SheetsSnapshot.HEADER.equals(transport.readHeader()))message="Sync tab header mismatch. Nothing sent.";
                 else {
-                transport.verifyPrivateDestination();
+                transport.verifyAiDestination();
                 transport.recoverReceipt();
                 if(ai!=null)ai.resume();
                 if(categories!=null){
@@ -2492,7 +2492,8 @@ public final class MainActivity extends Activity {
                 else if(provisional!=null){
                     boolean bulk=R73BulkData.SOURCE.equals(provisional.rows().get(0).get(10));
                     SheetsWriter writer=new SheetsWriter(transport);
-                    SheetsWriter.Outcome outcome=bulk?writer.publishBulk(provisional,bulkProgress):
+                    boolean exactUnchanged=ai!=null&&ai.verifyCachedUnchanged(provisional,bulkProgress);
+                    SheetsWriter.Outcome outcome=exactUnchanged?SheetsWriter.Outcome.ALREADY_PRESENT:bulk?writer.publishBulk(provisional,bulkProgress):
                         new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),writer).publishProvisionalUnits(provisional);
                     String resultLabel=outcome==SheetsWriter.Outcome.WRITTEN?"written":bulk?"no changed fields":"already present";
                     problem=false;compact=(bulk?"Bulk profile: ":"Units: ")+resultLabel+". See History > Last upload result.";
@@ -2507,7 +2508,7 @@ public final class MainActivity extends Activity {
                             revokeSavedRoster();message+="\nUpload verified; local roster save failed. Sync All can restore it.";
                         }
                         if(ai!=null){
-                            String aiStatus=ai.publishLatest();
+                            String aiStatus=exactUnchanged?"AI tables unchanged and verified.":ai.publishLatest();
                             compact+=" "+aiStatus;
                             message+="\n"+aiStatus;
                         }

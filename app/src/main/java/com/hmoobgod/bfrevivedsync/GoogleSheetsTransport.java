@@ -16,6 +16,9 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     private static final R79BulkUpload.Pacer PACER = new R79BulkUpload.Pacer(android.os.SystemClock::elapsedRealtime,Thread::sleep);
     static void checkQuota() throws SheetsRateLimit { QUOTA.check(); }
     public interface AuthorizedToken { String accessToken() throws IOException; }
+    interface RequestGuard { void check() throws IOException; }
+    private RequestGuard requestGuard = () -> {};
+    void guardRequests(RequestGuard guard) { requestGuard = Objects.requireNonNull(guard); }
     private final String base, spreadsheet, driveFile, trackerId;
     private R81RawReadback.Journal journal;
     private final Map<String,long[]> stages=new LinkedHashMap<>();
@@ -36,6 +39,9 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     private R91ProjectionReceipt.Journal projectionJournal;
     private String projectionReceiptState="none",projectionPlan="not used",projectionCache="not used",preAppendProjection="not used";
     void projectionJournal(R91ProjectionReceipt.Journal journal){projectionJournal=journal;}
+    boolean hasPendingProjection() throws IOException {
+        return projectionJournal == null || projectionJournal.load() != null;
+    }
     private String diskState="not used";
     void indexCheckpoint(ProvisionalCheckpointFile file){indexFile=file;}
     private void deleteIndexFile(){if(indexFile!=null)try{indexFile.delete();}catch(IOException|RuntimeException ignored){}}
@@ -49,6 +55,13 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     private int gets,posts;
     private long getNanos,postNanos,maxNanos;
     private String indexMode="not used",cacheAdmission="not checked",cacheLookup="not checked";
+    void observedCacheStatus(String status) {
+        cacheLookup = status;
+        if ("hit disk after complete literal verification".equals(status)) {
+            indexMode = "checked saved index with fresh exact history";
+            cacheAdmission = "complete literal ledger, roster and AI tables";
+        }
+    }
     static synchronized void clearBulkIndex(){cachedIndex=null;cachedTracker=null;}
     private synchronized R80BulkIndex takeIndex(String scope,long version){
         synchronized(GoogleSheetsTransport.class){
@@ -163,14 +176,14 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         return stageBackend(source, true, index);
     }
 
-    void verifyPrivateDestination() throws IOException {
-        if (TrackerBinding.PRIVATE_ACCEPTANCE) {
+    void verifyAiDestination() throws IOException {
+        if (TrackerBinding.PRIVATE_ACCEPTANCE || foregroundAi) {
             AiStageSheetsBackend backend = stageBackend("", true);
             AiStagedPublisher.Inspection workbook = backend.inspect();
             int pointer = AiForegroundStage.pointerId(workbook.grids);
             AiStagePlan.active(backend.pointer(pointer), workbook.grids);
             if (backend.inspect().revision != workbook.revision) {
-                throw new IOException("Private acceptance workbook changed during the preflight");
+                throw new IOException("AI workbook changed during the preflight");
             }
         }
     }
@@ -268,7 +281,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             long version=Long.parseLong(file.optString("version",""));
             if(version<=0)throw new IOException("Tracker revision unavailable");
             revisions.add(version);return version;
-        }catch(SheetsRateLimit limited){throw limited;}
+        }catch(SheetsRateLimit | AiStagedPublisher.WorkStopped stopped){throw stopped;}
         catch(IOException|JSONException|NumberFormatException unavailable){revisionUnavailable=true;return -1;}
     }
     @Override public R80BulkIndex readBulkIndex(String scope)throws IOException{
@@ -617,11 +630,16 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         final long started=System.nanoTime();
         final boolean writing="POST".equals(method);
         boolean success=false;
+        requestGuard.check();
         if(writing)posts++;else gets++;
         checkQuota();
         R79BulkUpload.Pacer.Lane lane=url.equals(driveFile)?R79BulkUpload.Pacer.Lane.DRIVE_REVISION
             :writing?R79BulkUpload.Pacer.Lane.SHEETS_WRITE:R79BulkUpload.Pacer.Lane.SHEETS_READ;
-        long waiting=System.nanoTime();pacer.await(lane);pacingNanos+=System.nanoTime()-waiting;
+        long waiting=System.nanoTime();
+        try { pacer.await(lane); }
+        catch (IOException interrupted) { requestGuard.check(); throw interrupted; }
+        finally { pacingNanos+=System.nanoTime()-waiting; }
+        requestGuard.check();
         checkQuota();
         if(body!=null&&body.length>EvidenceStore.LIMIT)throw new IOException("Sheets payload too large");
         String token=auth.accessToken();if(token==null||token.isEmpty()||token.indexOf('\r')>=0||token.indexOf('\n')>=0)throw new IOException("Google authorization required");

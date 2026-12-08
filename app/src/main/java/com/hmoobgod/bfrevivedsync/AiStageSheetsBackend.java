@@ -1,6 +1,7 @@
 package com.hmoobgod.bfrevivedsync;
 
 import java.io.IOException;
+import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -190,8 +191,26 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
     }
 
     @Override public void compare(List<AiStagePlan.Chunk> chunks, List<List<List<String>>> expected) throws IOException {
+        compare(chunks, expected, AiStagePlan.BATCH_CHUNKS + 1, AiStagePlan.BATCH_CELLS + 1);
+    }
+
+    @Override public void comparePublished(List<AiStagePlan.Chunk> chunks) throws IOException {
+        List<List<List<String>>> expected = new ArrayList<>(chunks.size());
+        for (AiStagePlan.Chunk chunk : chunks) expected.add(chunk.rows);
+        try {
+            compare(chunks, expected, AiStagePlan.VERIFY_CHUNKS, AiStagePlan.VERIFY_CELLS);
+        } catch (SocketTimeoutException | PagedSheetRead.TooLarge bounded) {
+            if (chunks.size() == 1) throw bounded;
+            int middle = chunks.size() / 2;
+            comparePublished(chunks.subList(0, middle));
+            comparePublished(chunks.subList(middle, chunks.size()));
+        }
+    }
+
+    private void compare(List<AiStagePlan.Chunk> chunks, List<List<List<String>>> expected,
+            int rangeLimit, int cellLimit) throws IOException {
         require(chunks.size() == expected.size() && !chunks.isEmpty()
-            && chunks.size() <= AiStagePlan.BATCH_CHUNKS + 1, "AI readback batch size");
+            && chunks.size() <= rangeLimit, "AI readback batch size");
         try {
             List<String> ranges = new ArrayList<>(chunks.size());
             Map<Long, Integer> pending = new HashMap<>();
@@ -201,7 +220,7 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
                 ranges.add(range(chunk.sheet, chunk.start, chunk.rows.size(), chunk.width()));
                 count += chunk.rows.size() * chunk.width();
             }
-            require(count <= AiStagePlan.BATCH_CELLS + 1, "AI readback cell budget");
+            require(count <= cellLimit, "AI readback cell budget");
             JSONArray tabs = sheets(sheets.readRanges(ranges));
             Set<Integer> seen = new HashSet<>();
             for (int i = 0; i < tabs.length(); i++) {

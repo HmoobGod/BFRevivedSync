@@ -135,6 +135,11 @@ final class R80BulkIndex {
         if(units!=snapshot.details)throw new IOException("Captured field audit mismatch");
         return "Ledger audit: "+fieldsChecked+" captured fields matched; "+units+" unique owned copies; "+boosts+" Omni boost values.";
     }
+    String unchangedAudit(ProvisionalUnitSnapshot snapshot) throws IOException {
+        R86Membership captured = R86Membership.from(snapshot);
+        if (membership.changed(captured) || delta(snapshot) != null) return null;
+        return audit(snapshot) + "\n" + membership.summary(captured) + " Identical manifest retained.";
+    }
     List<List<String>> projection()throws IOException{
         Map<String,Map<String,String>> units=new TreeMap<>();
         for(Map.Entry<String,Prior> entry:fields.entrySet()){

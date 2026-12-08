@@ -20,8 +20,8 @@ android {
         applicationId 'com.hmoobgod.bfrevivedsync'
         minSdk 23
         targetSdk 34
-        versionCode 89
-        versionName '0.89-batched-publication'
+        versionCode 90
+        versionName '0.90-unchanged-verification'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         buildConfigField 'String', 'ACCEPTANCE_WORKBOOK', '""'
         manifestPlaceholders = [appLabel: 'BF Sync Diagnostic']

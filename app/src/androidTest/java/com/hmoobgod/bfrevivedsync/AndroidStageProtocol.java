@@ -108,6 +108,12 @@ final class AndroidStageProtocol {
             new AiStageFileJournal(receipt)));
         assertFalse(journal.load().pending);
         assertEquals(1 + pending.pendingCount, sheets.aiValueWrites());
+        int beforeStop = sheets.writes();
+        sheets.foregroundFault("background stopped");
+        assertThrows(IOException.class, () -> AiStagedPublisher.publishObserved(plan, backend, journal));
+        assertEquals(beforeStop, sheets.writes());
+        assertFalse(journal.load().pending);
+        assertEquals("", sheets.foregroundPointer());
         sheets.foregroundFault("coalesced write");
         AiStagedPublisher.Receipt result = AiStagedPublisher.publishObserved(plan, backend, new AiStageFileJournal(receipt));
         assertEquals(21L, result.revision);
@@ -125,6 +131,18 @@ final class AndroidStageProtocol {
             + " literal_gets=" + reads + " new_posts=" + writes + " wall_ms=" + (SystemClock.elapsedRealtime() - start));
         AiStagedPublisher.publishObserved(plan, backend, new AiStageFileJournal(receipt));
         assertEquals("Completed replay writes nothing", writes, sheets.writes());
+        AiStagePlan same = AiStagePlan.foreground(tables, layout, Collections.emptyMap(), 901,
+            sheets.foregroundPointer(), "live-scale-verify", hex('a'), 18, 21);
+        int beforeUnchanged = sheets.aiLiteralReads();
+        long unchangedStart = SystemClock.elapsedRealtime();
+        assertEquals(21L, AiStagedPublisher.verifyUnchangedObserved(same, backend));
+        int unchangedReads = sheets.aiLiteralReads() - beforeUnchanged;
+        assertTrue("Large unchanged generation uses larger read-only groups", unchangedReads <= 22);
+        Log.i("BF-Sync-Benchmark", "observed-unchanged-4079 copies=" + copies + " literal_gets=" + unchangedReads
+            + " wall_ms=" + (SystemClock.elapsedRealtime() - unchangedStart));
+        sheets.foregroundFault("wide literal response timeout");
+        assertEquals(21L, AiStagedPublisher.verifyUnchangedObserved(same, backend));
+        assertEquals(writes, sheets.writes());
         journal.clear();
     }
 

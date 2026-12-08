@@ -375,10 +375,20 @@ public final class AndroidRuntimeTest {
         assertForegroundTables(sheets, copies, 0);
         assertForegroundMatchesPrivateExport(sheets);
         int writes = sheets.writes();
+        int ledgerReads = sheets.ledgerPageReads();
         sync("foreground-ai-coalesced-unchanged", sheets, "AI tables unchanged and verified.");
         assertEquals(writes, sheets.writes());
+        assertEquals("Unchanged cache hit requires one exact ledger pass", sheets.ledgerPages(), sheets.ledgerPageReads() - ledgerReads);
 
         String pointer = sheets.foregroundPointer();
+        String previous = sheets.editFirstLevel("149");
+        sync("foreground-ai-cache-rejects-unversioned-edit", sheets, "AI publication stopped at unchanged publication verification.");
+        assertEquals(writes, sheets.writes());
+        assertEquals(pointer, sheets.foregroundPointer());
+        assertEquals(16L, sheets.observedRevision());
+        sheets.editFirstLevel(previous);
+        click("Close");
+
         launchFixture(200, copies, true, profile(copies, 141));
         sheets.foregroundFault("unversioned ledger edit");
         sync("foreground-ai-unversioned-interference", sheets, "Sync needs attention");
@@ -431,6 +441,18 @@ public final class AndroidRuntimeTest {
     @Test public void backgroundAiWorkerRunsWithoutAuthorizationWhenOff() throws Exception {
         Context context = instrumentation.getTargetContext();
         assertTrue(!AiBackgroundPublication.enabled(context, SpreadsheetFixture.TRACKER));
+        assertBackgroundWorkerSucceeds(context);
+        AiForegroundStage.clearPrivateState(context);
+        AiBackgroundPublication.enable(context, SpreadsheetFixture.TRACKER);
+        try {
+            assertTrue(AiBackgroundPublication.enabled(context, SpreadsheetFixture.TRACKER));
+            assertBackgroundWorkerSucceeds(context);
+        } finally {
+            AiBackgroundPublication.disable(context);
+        }
+    }
+
+    private static void assertBackgroundWorkerSucceeds(Context context) throws Exception {
         androidx.work.WorkManager manager = androidx.work.WorkManager.getInstance(context);
         androidx.work.OneTimeWorkRequest work = new androidx.work.OneTimeWorkRequest.Builder(AiBackgroundPublication.class).build();
         manager.enqueue(work).getResult().get(5, TimeUnit.SECONDS);

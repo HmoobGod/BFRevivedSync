@@ -86,8 +86,12 @@ public final class AiBackgroundPublication extends Worker {
                 : auth.getTokenResponseParams().getString("picked_file_ids");
             GoogleSheetsTransport sheets = GoogleSheetsTransport.approvedForeground(tracker, auth.getAccessToken(),
                 auth.getGrantedScopes(), selected, false);
+            sheets.guardRequests(() -> {
+                if (isStopped() || Thread.currentThread().isInterrupted() || !enabled(context, tracker))
+                    throw new AiStagedPublisher.WorkStopped();
+            });
             if (!SheetsSnapshot.HEADER.equals(sheets.readHeader())) return Result.failure();
-            sheets.verifyPrivateDestination();
+            sheets.verifyAiDestination();
             new AiForegroundStage(context, sheets, tracker, scope).resume();
             return Result.success();
         } catch (SocketTimeoutException | TimeoutException | SheetsRateLimit | AiStagedPublisher.QuotaRejected

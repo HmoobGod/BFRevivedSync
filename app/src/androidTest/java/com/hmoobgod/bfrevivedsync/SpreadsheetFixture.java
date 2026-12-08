@@ -44,6 +44,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private List<List<String>> roster = Collections.emptyList();
     private long revision = 1;
     private int reads, writes, appends, rosterWrites;
+    private int ledgerPageReads;
     private Fault nextAppend = Fault.NONE;
     private String corruptRange;
     private final Stage stage;
@@ -98,6 +99,20 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     synchronized int writes() { return writes; }
     synchronized int appends() { return appends; }
     synchronized int rosterWrites() { return rosterWrites; }
+    synchronized int ledgerPageReads() { return ledgerPageReads; }
+    synchronized int ledgerPages() {
+        return (Math.max(2000, ledger.size()) + R85HistoryRead.RAW_PAGE - 1) / R85HistoryRead.RAW_PAGE;
+    }
+    synchronized String editFirstLevel(String level) {
+        for (int i = 1; i < ledger.size(); i++) {
+            if (!"level".equals(ledger.get(i).get(7))) continue;
+            List<String> edited = new ArrayList<>(ledger.get(i));
+            String previous = edited.set(8, level);
+            ledger.set(i, edited);
+            return previous;
+        }
+        throw new AssertionError("Fixture ledger has no level field");
+    }
     synchronized List<List<String>> ledger() { return new ArrayList<>(ledger); }
     synchronized List<List<String>> roster() { return new ArrayList<>(roster); }
 
@@ -124,6 +139,10 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                 catch (JSONException e) { throw new IOException(e); }
             }
             @Override public void write(byte[] body) throws IOException {
+                if (foreground.fault.equals("background stopped")) {
+                    foreground.fault = "";
+                    throw new AiStagedPublisher.WorkStopped();
+                }
                 try {
                     JSONObject payload = new JSONObject(new String(body, StandardCharsets.UTF_8));
                     require("RAW".equals(payload.getString("valueInputOption")), "AI data must stay RAW");
@@ -294,6 +313,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private JSONObject raw(List<String> ranges) throws JSONException {
         String tab = range(ranges.get(0)).group(1);
         boolean isLedger = SheetsSnapshot.TAB.equals(tab);
+        if (isLedger && last(range(ranges.get(0))) > 1) ledgerPageReads++;
         require(isLedger || R88Projection.TAB.equals(tab), "Unknown RAW grid");
         JSONArray data = new JSONArray();
         for (String cells : ranges) {
@@ -425,14 +445,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
             if (fault.equals("coalesced write")) { revision += 2; fault = ""; }
             if (fault.equals("delayed metadata revision")) { revisionDuringMetadata = true; fault = ""; }
             if (fault.equals("unversioned ledger edit") && !pointer) {
-                for (int i = 1; i < ledger.size(); i++) {
-                    if ("level".equals(ledger.get(i).get(7))) {
-                        List<String> edited = new ArrayList<>(ledger.get(i));
-                        edited.set(8, "149");
-                        ledger.set(i, edited);
-                        break;
-                    }
-                }
+                editFirstLevel("149");
                 fault = "";
             }
             if (fault.equals("lost write")) {
@@ -462,7 +475,11 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
             return grid.id == pointerId;
         }
 
-        JSONObject rawRanges(List<String> ranges) throws JSONException {
+        JSONObject rawRanges(List<String> ranges) throws JSONException, IOException {
+            if (fault.equals("wide literal response timeout") && ranges.size() > AiStagePlan.BATCH_CHUNKS) {
+                fault = "";
+                throw new SocketTimeoutException("Synthetic grouped read exceeded server time");
+            }
             literalReads++;
             Map<Integer, JSONObject> byId = new java.util.LinkedHashMap<>();
             // GridData may be grouped by tab and returned in a different order.

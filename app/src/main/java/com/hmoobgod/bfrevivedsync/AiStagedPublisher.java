@@ -18,6 +18,9 @@ final class AiStagedPublisher {
             for (int i = 0; i < chunks.size(); i++)
                 require(expected.get(i).equals(read(chunks.get(i))), "literal readback mismatch");
         }
+        default void comparePublished(List<AiStagePlan.Chunk> chunks) throws IOException {
+            for (AiStagePlan.Chunk chunk : chunks) compare(Collections.singletonList(chunk), Collections.singletonList(chunk.rows));
+        }
         default void writeBatch(List<AiStagePlan.Chunk> chunks) throws IOException {
             require(chunks.size() == 1, "Grouped AI writes unavailable");
             write(chunks.get(0));
@@ -59,6 +62,10 @@ final class AiStagedPublisher {
 
     static final class RevisionNotSettled extends IOException {
         RevisionNotSettled() { super("revision not settled; pending retained"); }
+    }
+
+    static final class WorkStopped extends IOException {
+        WorkStopped() { super("Background publication stopped before the next request"); }
     }
 
     static final class ObservationMoved extends IOException {
@@ -258,7 +265,11 @@ final class AiStagedPublisher {
         AiStagedPublisher publisher = new AiStagedPublisher(plan, backend, null);
         return publisher.observe(plan.revision, revision -> {
             backend.verifySource(revision);
-            publisher.confirmedRows();
+            for (int start = 0; start < plan.retained.size();) {
+                int end = AiStagePlan.groupEnd(plan.retained, start, AiStagePlan.VERIFY_CHUNKS, AiStagePlan.VERIFY_CELLS);
+                backend.comparePublished(plan.retained.subList(start, end));
+                start = end;
+            }
             publisher.match(plan.pointer, publisher.oldPointer());
         });
     }
@@ -316,7 +327,7 @@ final class AiStagedPublisher {
                 phase = label + " write and readback";
                 try {
                     backend.writeBatch(batch);
-                } catch (QuotaRejected rejected) {
+                } catch (QuotaRejected | WorkStopped rejected) {
                     save(next, before, false);
                     throw rejected;
                 }

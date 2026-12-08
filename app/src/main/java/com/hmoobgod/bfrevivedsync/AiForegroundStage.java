@@ -80,6 +80,56 @@ final class AiForegroundStage {
         }
     }
 
+    /** A saved receipt can select the read-only path. Sheets still proves every managed cell. */
+    boolean verifyCachedUnchanged(ProvisionalUnitSnapshot capture, R79BulkUpload.Progress progress) throws IOException {
+        if (!transport.usesObservedRevisions() || !R74BulkDelta.eligible(capture)) return false;
+        if (intentFile.read() != null || transport.hasPendingProjection()) {
+            transport.observedCacheStatus("pending work requires full reconciliation");
+            return false;
+        }
+        byte[] snapshot;
+        R80BulkIndex index;
+        try {
+            snapshot = indexFile.read();
+            if (snapshot == null || receiptFile.read() == null) {
+                transport.observedCacheStatus("no complete publication receipt");
+                return false;
+            }
+            index = R80BulkIndex.decodeLocalCheckpoint(snapshot, tracker, scope);
+        } catch (IOException | RuntimeException rejected) {
+            transport.observedCacheStatus("local checkpoint rejected");
+            return false;
+        }
+        String audit = index.unchangedAudit(capture);
+        if (audit == null) {
+            transport.observedCacheStatus("captured delta requires full reconciliation");
+            return false;
+        }
+        String source = AiStageJson.digest(snapshot);
+        AiStageSheetsBackend backend = transport.foregroundStageBackend(source, index);
+        try {
+            AiStagedPublisher.Inspection observed = backend.inspect();
+            int pointer = pointerId(observed.grids);
+            String oldPointer = backend.pointer(pointer);
+            if (observed.revision != index.version() || oldPointer.isEmpty()
+                    || !matchesReceipt(oldPointer, index.version(), source)) {
+                transport.observedCacheStatus("publication receipt or observed revision changed");
+                return false;
+            }
+            if (!verifyUnchanged(index, source, backend, observed, pointer, oldPointer)) {
+                transport.observedCacheStatus("table manifest changed");
+                return false;
+            }
+            progress.unchanged();
+            progress.audit(audit + "\nSpreadsheet roster: unchanged; exact readback verified.");
+            transport.observedCacheStatus("hit disk after complete literal verification");
+            return true;
+        } catch (IOException e) {
+            transport.observedCacheStatus("fresh exact proof failed");
+            throw AiStagedPublisher.during("unchanged publication verification", e);
+        }
+    }
+
     private String publishVerifiedSnapshot() throws IOException {
         byte[] snapshot = indexFile.read();
         require(snapshot != null, "Verified ledger snapshot is unavailable");
@@ -97,23 +147,8 @@ final class AiForegroundStage {
         if (!observedRevisions && matchesReceipt(oldPointer, revision, source)) return "AI tables unchanged and verified.";
         Map<String, List<List<String>>> tables = AiInventorySnapshot.verifiedTables(index);
         Map<String, AiStagePlan.ActiveTable> prior = AiStagePlan.active(oldPointer, observed.grids);
-
-        // The previous export keeps the exact source revision it actually proved.
-        // Only those two metadata rows may differ when the inventory itself is unchanged.
-        if (!prior.isEmpty()) {
-            long previousRevision = sourceRevision(oldPointer);
-            Map<String, List<List<String>>> comparable = previousRevision == revision
-                ? tables : metadataAt(tables, previousRevision);
-            if (changed(comparable, prior).isEmpty()) {
-                AiStagePlan same = AiStagePlan.foreground(comparable, observed.grids, Collections.emptyMap(),
-                    pointer, oldPointer, "check-" + revision, source, previousRevision, observed.revision);
-                long verified = observed.revision;
-                if (observedRevisions) verified = AiStagedPublisher.verifyUnchangedObserved(same, backend);
-                else AiStagedPublisher.verifyUnchanged(same, backend);
-                saveReceipt(oldPointer, verified, source);
-                return "AI tables unchanged and verified.";
-            }
-        }
+        if (verifyUnchanged(tables, prior, revision, source, backend, observed, pointer, oldPointer))
+            return "AI tables unchanged and verified.";
 
         if (observedRevisions && oldPointer.isEmpty()) {
             for (AiStagePlan.Grid grid : observed.grids)
@@ -144,6 +179,29 @@ final class AiForegroundStage {
         intentFile.write(intent.encode());
         apply(intent, plan, backend, observed, additions, index);
         return "All eight AI tables verified.";
+    }
+
+    private boolean verifyUnchanged(R80BulkIndex index, String source, AiStageSheetsBackend backend,
+            AiStagedPublisher.Inspection observed, int pointer, String oldPointer) throws IOException {
+        return verifyUnchanged(AiInventorySnapshot.verifiedTables(index), AiStagePlan.active(oldPointer, observed.grids),
+            index.version(), source, backend, observed, pointer, oldPointer);
+    }
+
+    private boolean verifyUnchanged(Map<String, List<List<String>>> tables, Map<String, AiStagePlan.ActiveTable> prior,
+            long revision, String source, AiStageSheetsBackend backend, AiStagedPublisher.Inspection observed,
+            int pointer, String oldPointer) throws IOException {
+        if (prior.isEmpty()) return false;
+        // The published metadata keeps the source revision verified by that generation.
+        long previousRevision = sourceRevision(oldPointer);
+        Map<String, List<List<String>>> comparable = previousRevision == revision ? tables : metadataAt(tables, previousRevision);
+        if (!changed(comparable, prior).isEmpty()) return false;
+        AiStagePlan same = AiStagePlan.foreground(comparable, observed.grids, Collections.emptyMap(),
+            pointer, oldPointer, "check-" + revision, source, previousRevision, observed.revision);
+        long verified = observed.revision;
+        if (transport.usesObservedRevisions()) verified = AiStagedPublisher.verifyUnchangedObserved(same, backend);
+        else AiStagedPublisher.verifyUnchanged(same, backend);
+        saveReceipt(oldPointer, verified, source);
+        return true;
     }
 
     private void publish(Intent intent, Map<String, List<List<String>>> tables, R80BulkIndex index) throws IOException {

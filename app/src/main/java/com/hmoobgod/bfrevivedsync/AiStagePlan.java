@@ -29,6 +29,8 @@ final class AiStagePlan {
     static final int BATCH_CHUNKS = 4;
     static final int BATCH_CELLS = 45_000;
     static final int BATCH_RAW_BYTES = 1_800_000;
+    static final int VERIFY_CHUNKS = 8;
+    static final int VERIFY_CELLS = 90_000;
     private static final long BOOK_CELLS = 10_000_000;
     private static final String SCHEMA = "bf-ai-stage-v1";
     private static final String INCREMENTAL_SCHEMA = "bf-ai-stage-v2";
@@ -409,11 +411,15 @@ final class AiStagePlan {
     }
 
     static int batchEnd(List<Chunk> chunks, int start) {
+        return groupEnd(chunks, start, BATCH_CHUNKS, BATCH_CELLS);
+    }
+
+    static int groupEnd(List<Chunk> chunks, int start, int maxChunks, int maxCells) {
         int end = start, cells = 0;
-        while (end < chunks.size() && end - start < BATCH_CHUNKS) {
+        while (end < chunks.size() && end - start < maxChunks) {
             Chunk chunk = chunks.get(end);
             int size = chunk.rows.size() * chunk.width();
-            if (cells + size > BATCH_CELLS) break;
+            if (cells + size > maxCells) break;
             cells += size;
             end++;
         }
