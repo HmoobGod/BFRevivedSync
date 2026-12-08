@@ -151,14 +151,18 @@ public final class AndroidRuntimeTest {
 
     @Test public void productionSizedLiteralLedgerBenchmark() throws Exception {
         List<List<String>> rows=R103LedgerFixture.rows();
-        String single=benchmarkLedger("production-ledger-single",rows,false,false,27);
-        String grouped=benchmarkLedger("production-ledger-grouped",rows,true,false,14);
+        String single=benchmarkLedger("production-ledger-single",rows,false,false,27,()->Long.MAX_VALUE);
+        String grouped=benchmarkLedger("production-ledger-grouped",rows,true,false,14,()->Long.MAX_VALUE);
         assertEquals("Complete literal checkpoint differs",single,grouped);
-        String recovered=benchmarkLedger("production-ledger-fallback",rows,true,true,18);
+        String recovered=benchmarkLedger("production-ledger-fallback",rows,true,true,18,()->Long.MAX_VALUE);
         assertEquals("Fallback must preserve complete literal checkpoint",single,recovered);
+        String low=benchmarkLedger("production-ledger-low-headroom",rows,true,false,27,()->0L);
+        assertEquals("Low heap path must preserve complete literal checkpoint",single,low);
+        String adaptive=benchmarkLedger("production-ledger-actual-headroom",rows,true,false,-1,R89ReadBatch::heapHeadroom);
+        assertEquals("Adaptive heap path must preserve complete literal checkpoint",single,adaptive);
     }
 
-    private static String benchmarkLedger(String phase,List<List<String>> rows,boolean grouped,boolean faults,int expectedReads)throws Exception{
+    private static String benchmarkLedger(String phase,List<List<String>> rows,boolean grouped,boolean faults,int expectedReads,java.util.function.LongSupplier headroom)throws Exception{
         SpreadsheetFixture sheets=new SpreadsheetFixture(false,grouped);
         sheets.seedBenchmarkLedger(rows,R103LedgerFixture.GRID_ROWS);
         if(faults)sheets.groupedReadFaults(SpreadsheetFixture.GroupedReadFault.TIMEOUT,SpreadsheetFixture.GroupedReadFault.OVERSIZE);
@@ -177,18 +181,23 @@ public final class AndroidRuntimeTest {
         Debug.MemoryInfo memory=new Debug.MemoryInfo();Debug.getMemoryInfo(memory);int beforePss=memory.getTotalPss();
         long start=SystemClock.elapsedRealtime();
         R80BulkIndex index;
-        try{index=sheets.transport().readBulkIndex(R103LedgerFixture.SCOPE);}
+        try{
+            GoogleSheetsTransport transport=sheets.transport();transport.fixtureLedgerHeadroom(headroom);
+            index=transport.readBulkIndex(R103LedgerFixture.SCOPE);
+        }
         finally{running.set(false);sampler.interrupt();sampler.join(1000);}
         long elapsed=SystemClock.elapsedRealtime()-start;
         Debug.getMemoryInfo(memory);
         assertEquals(234L,index.version());
-        assertEquals(27,sheets.ledgerPageReads());assertEquals(expectedReads,sheets.ledgerReadRequests());
-        assertEquals(expectedReads+3,sheets.reads());assertEquals(0,sheets.writes());assertEquals(faults?2:0,sheets.groupedFaults());
+        assertEquals(27,sheets.ledgerPageReads());
+        if(expectedReads>=0)assertEquals(expectedReads,sheets.ledgerReadRequests());
+        else assertTrue(sheets.ledgerReadRequests()>=14&&sheets.ledgerReadRequests()<=27);
+        assertEquals(sheets.ledgerReadRequests()+3,sheets.reads());assertEquals(0,sheets.writes());assertEquals(faults?2:0,sheets.groupedFaults());
         R103LedgerFixture.checkIndex(index);
         String proof=AiStageJson.digest(index.encodeCheckpoint(SpreadsheetFixture.TRACKER));
         Log.i("BF-Sync-Benchmark",phase+" rows="+index.lastRow()+" fields="+index.fieldCount()
             +" wall_ms="+elapsed+" baseline_pss_kib="+beforePss+" app_pss_kib="+memory.getTotalPss()
-            +" sampled_peak_heap_bytes="+peak.get()+" max_normal_response_bytes="+sheets.largestResponseBytes()
+            +" sampled_peak_heap_bytes="+peak.get()+" heap_limit_bytes="+runtime.maxMemory()+" max_normal_response_bytes="+sheets.largestResponseBytes()
             +" logical_pages="+sheets.ledgerPageReads()+" literal_gets="+sheets.ledgerReadRequests()
             +" simulated_gets="+sheets.reads()+" simulated_posts="+sheets.writes()+" faults="+sheets.groupedFaults());
         return proof;

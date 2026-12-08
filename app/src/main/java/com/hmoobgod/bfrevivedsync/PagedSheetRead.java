@@ -39,10 +39,17 @@ public final class PagedSheetRead {
     }
     interface GroupReader { List<List<List<String>>> read(List<R89ReadBatch.Range> ranges)throws IOException; }
     static void visitGrouped(int gridRows,int page,Reader reader,GroupReader grouped,Visitor visitor)throws IOException{
+        visitGrouped(gridRows,page,reader,grouped,()->true,visitor);
+    }
+    static void visitGrouped(int gridRows,int page,Reader reader,GroupReader grouped,java.util.function.BooleanSupplier allowGroup,Visitor visitor)throws IOException{
         if(gridRows<1||gridRows>MAX_ROWS||page<1||page>20000)throw new IOException("Invalid managed grid row count or page size");
         PagedSheetRead scan=new PagedSheetRead(Collections.emptySet(),Objects.requireNonNull(reader),Objects.requireNonNull(visitor));
         for(int start=1;start<=gridRows;start+=page*R89ReadBatch.HISTORY_GROUP){
             List<R89ReadBatch.Range> ranges=R89ReadBatch.ranges(start,gridRows,page,R89ReadBatch.HISTORY_GROUP);
+            if(ranges.size()>1&&!allowGroup.getAsBoolean()){
+                for(R89ReadBatch.Range r:ranges)scan.range(r.first,r.last);
+                continue;
+            }
             List<List<List<String>>> pages;
             try{pages=grouped.read(ranges);}
             catch(TooLarge|java.net.SocketTimeoutException bounded){

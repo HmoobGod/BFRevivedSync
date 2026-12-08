@@ -58,6 +58,18 @@ public final class R99ObservedScanTest {
         PagedSheetRead.visitGrouped(rows.size()+855,R85HistoryRead.RAW_PAGE,
             (a,b)->{fallbacks[0]++;return reader.read(a,b);},ranges->{requests[0]++;throw new PagedSheetRead.TooLarge();},fallback::observe);
         check(expected.sameHistory(fallback)&&fallbacks[0]==27&&requests[0]==14,"oversize falls back to complete single pages");
+        check(!R89ReadBatch.groupWithinHeadroom(0),"no grouping with no headroom");
+        check(!R89ReadBatch.groupWithinHeadroom(R89ReadBatch.GROUP_HEADROOM-1),"below reserve uses singles");
+        check(R89ReadBatch.groupWithinHeadroom(R89ReadBatch.GROUP_HEADROOM),"reserve boundary permits grouping");
+        R80BulkIndex low=new R80BulkIndex(SCOPE);requests[0]=0;fallbacks[0]=0;
+        PagedSheetRead.visitGrouped(rows.size()+855,R85HistoryRead.RAW_PAGE,
+            (a,b)->{fallbacks[0]++;return reader.read(a,b);},ranges->{
+                requests[0]++;List<List<List<String>>> pages=new ArrayList<>();
+                for(R89ReadBatch.Range range:ranges)pages.add(reader.read(range.first,range.last));
+                return pages;
+            },()->false,low::observe);
+        check(expected.sameHistory(low)&&expected.projection().equals(low.projection()),"low headroom literal parity");
+        check(requests[0]==1&&fallbacks[0]==26,"low headroom avoids two-page requests");
         long[] revisions={230,230};int[] reads={0},scans={0};
         R80BulkIndex recovered=R94Reconcile.readObservedIndex(229,()->revisions[reads[0]++],()->{scans[0]++;return scan(rows);});
         check(scans[0]==2&&recovered.version()==230&&expected.sameHistory(recovered),"discard moved scan; retain only complete stable scan");

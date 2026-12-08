@@ -179,9 +179,13 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     GoogleSheetsTransport transport() {
         // Advance the synthetic pacing clock without sleeping. The release constructor uses real pacing.
         long[] ticks = {0L};
-        return new GoogleSheetsTransport(stage == null ? TRACKER : GoogleSheetsTransport.STAGED_TEST_WORKBOOK,
+        GoogleSheetsTransport result=new GoogleSheetsTransport(stage == null ? TRACKER : GoogleSheetsTransport.STAGED_TEST_WORKBOOK,
             () -> "synthetic-token", this,
             new R79BulkUpload.Pacer(() -> ticks[0], delay -> ticks[0] += delay), foreground != null, observedRevisions);
+        // Existing deterministic wire tests exercise the grouping path; the
+        // production benchmark also explicitly tests low and actual headroom.
+        result.fixtureLedgerHeadroom(()->Long.MAX_VALUE);
+        return result;
     }
 
     @Override public HttpsURLConnection open(URL url) {

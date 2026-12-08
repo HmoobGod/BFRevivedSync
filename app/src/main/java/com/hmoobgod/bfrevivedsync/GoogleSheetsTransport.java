@@ -349,9 +349,14 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         return R94Reconcile.tail(index.lastRow(),gridRows(),index.tail(),
             (a,b)->readRawRange("A"+a+":L"+b,a==1&&b==1,a!=1||b!=1));
     }
+    private java.util.function.LongSupplier ledgerHeadroom=R89ReadBatch::heapHeadroom;
+    void fixtureLedgerHeadroom(java.util.function.LongSupplier sample){
+        if(connections==LIVE_CONNECTION)throw new IllegalStateException("Live heap policy cannot be overridden");
+        ledgerHeadroom=Objects.requireNonNull(sample);
+    }
     private void visitLiteralHistory(R80BulkIndex index)throws IOException{
         PagedSheetRead.visitGrouped(gridRows(),R85HistoryRead.RAW_PAGE,
-            (a,b)->readRawRange("A"+a+":L"+b,false,true),this::readLiteralHistoryPages,index::observe);
+            (a,b)->readRawRange("A"+a+":L"+b,false,true),this::readLiteralHistoryPages,()->R89ReadBatch.groupWithinHeadroom(ledgerHeadroom.getAsLong()),index::observe);
     }
     private List<List<List<String>>> readLiteralHistoryPages(List<R89ReadBatch.Range> ranges)throws IOException{
         if(ranges.isEmpty()||ranges.size()>R89ReadBatch.HISTORY_GROUP)throw new IOException("Invalid raw grouped range");
@@ -682,7 +687,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             if(code==429)throw QUOTA.record(c.getHeaderField("Retry-After"));
             if(code<200||code>=300)throw new IOException("Sheets request failed (HTTP "+code+")");
             try(InputStream raw=c.getInputStream();InputStream in="gzip".equalsIgnoreCase(c.getContentEncoding())?new java.util.zip.GZIPInputStream(raw):raw;ByteArrayOutputStream out=new ByteArrayOutputStream()){
-                byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>EvidenceStore.LIMIT)throw new PagedSheetRead.TooLarge();out.write(buf,0,n);}JSONObject result=new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));success=true;return result;
+                byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>EvidenceStore.LIMIT)throw new PagedSheetRead.TooLarge();out.write(buf,0,n);}JSONObject result=new JSONObject(out.toString("UTF-8"));success=true;return result;
             }
         }finally{
             c.disconnect();
