@@ -44,6 +44,7 @@ public final class AiBackgroundPublication extends Worker {
     static void enable(Context context, String tracker) {
         if (TrackerBinding.APPROVED.equals(tracker) && TrackerBinding.permits(tracker)) {
             preferences(context).edit().putString(APPROVED, tracker).apply();
+            schedule(context, tracker);
         }
     }
 
@@ -86,13 +87,10 @@ public final class AiBackgroundPublication extends Worker {
                 : auth.getTokenResponseParams().getString("picked_file_ids");
             GoogleSheetsTransport sheets = GoogleSheetsTransport.approvedForeground(tracker, auth.getAccessToken(),
                 auth.getGrantedScopes(), selected, false);
-            sheets.guardRequests(() -> {
+            resumeAuthorized(context, tracker, scope, sheets, () -> {
                 if (isStopped() || Thread.currentThread().isInterrupted() || !enabled(context, tracker))
                     throw new AiStagedPublisher.WorkStopped();
             });
-            if (!SheetsSnapshot.HEADER.equals(sheets.readHeader())) return Result.failure();
-            sheets.verifyAiDestination();
-            new AiForegroundStage(context, sheets, tracker, scope).resume();
             return Result.success();
         } catch (SocketTimeoutException | TimeoutException | SheetsRateLimit | AiStagedPublisher.QuotaRejected
                 | AiStagedPublisher.RevisionNotSettled transientFailure) {
@@ -105,5 +103,14 @@ public final class AiBackgroundPublication extends Worker {
         } finally {
             MainActivity.releaseBackgroundStorage();
         }
+    }
+
+    static boolean resumeAuthorized(Context context, String tracker, String scope, GoogleSheetsTransport sheets,
+            GoogleSheetsTransport.RequestGuard guard) throws IOException {
+        sheets.guardRequests(guard);
+        if (!sheets.targets(tracker) || !SheetsSnapshot.HEADER.equals(sheets.readHeader()))
+            throw new IOException("Background publication destination did not match");
+        sheets.verifyAiDestination();
+        return new AiForegroundStage(context, sheets, tracker, scope).resume();
     }
 }

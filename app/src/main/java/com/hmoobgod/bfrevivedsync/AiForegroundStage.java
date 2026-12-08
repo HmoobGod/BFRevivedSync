@@ -19,6 +19,7 @@ import static com.hmoobgod.bfrevivedsync.AiStageJson.require;
 /** Publishes a proven ledger snapshot. The caller holds the foreground storage lock. */
 final class AiForegroundStage {
     private static final int INTENT_LIMIT = 1_000_000;
+    private final Context context;
     private final GoogleSheetsTransport transport;
     private final ProvisionalCheckpointFile intentFile, sourceFile, receiptFile, indexFile;
     private final AiStageFileJournal journal;
@@ -40,6 +41,7 @@ final class AiForegroundStage {
     }
 
     AiForegroundStage(Context context, GoogleSheetsTransport transport, String tracker, String scope) {
+        this.context = context.getApplicationContext();
         this.transport = transport;
         this.tracker = tracker;
         this.scope = scope;
@@ -177,6 +179,13 @@ final class AiForegroundStage {
         journal.clear();
         sourceFile.write(snapshot);
         intentFile.write(intent.encode());
+        if (transport.usesLiveForegroundAi()) {
+            try {
+                AiBackgroundPublication.schedule(context, tracker);
+            } catch (RuntimeException unavailable) {
+                // The foreground sync can continue if its optional WorkManager retry is unavailable.
+            }
+        }
         apply(intent, plan, backend, observed, additions, index);
         return "All eight AI tables verified.";
     }

@@ -51,6 +51,7 @@ import java.util.regex.Pattern;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -246,6 +247,11 @@ public final class AndroidRuntimeTest {
             catch (IllegalAccessException e) { throw new AssertionError(e); }
         });
 
+        sheets.foregroundFault("no workbook approval");
+        sync("foreground-ai-production-preflight", sheets, "Sync needs attention");
+        assertEquals("Unprepared foreground destination blocks ledger writes", 0, sheets.writes());
+        sheets.foregroundFault("");
+        click("Close");
         sync("foreground-ai-1201-copies", sheets, "All eight AI tables verified.");
         assertForegroundTables(sheets, large, 0);
         assertForegroundMatchesPrivateExport(sheets);
@@ -366,6 +372,12 @@ public final class AndroidRuntimeTest {
         click("Close");
 
         sheets.foregroundFault("delayed metadata revision");
+        Context context = instrumentation.getTargetContext();
+        String scope = AiForegroundStage.pendingScope(context, SpreadsheetFixture.TRACKER);
+        assertNotNull(scope);
+        assertTrue(AiBackgroundPublication.resumeAuthorized(context, SpreadsheetFixture.TRACKER, scope,
+            sheets.transport(), () -> {}));
+        assertNull(AiForegroundStage.pendingScope(context, SpreadsheetFixture.TRACKER));
         sync("foreground-ai-coalesced-pointer-last", sheets, "AI tables unchanged and verified.");
         assertEquals(16L, sheets.observedRevision());
         assertEquals(1, sheets.aiMetadataRaces());
@@ -389,12 +401,20 @@ public final class AndroidRuntimeTest {
         sheets.editFirstLevel(previous);
         click("Close");
 
-        launchFixture(200, copies, true, profile(copies, 141));
+        launchFixture(200, copies, true, profile(copies, 141, 9002));
+        sync("foreground-ai-cache-bypassed-for-delta", sheets, "All eight AI tables verified.");
+        assertNotEquals(pointer, sheets.foregroundPointer());
+        assertTrue(sheets.verifiedAiTables().get("Equipment").stream()
+            .anyMatch(r -> r.get(0).equals("1") && r.get(2).equals("9002")));
+        pointer = sheets.foregroundPointer();
+        assertEquals(2, sheets.aiPointerWrites());
+
+        launchFixture(200, copies, true, profile(copies, 142, 9002));
         sheets.foregroundFault("unversioned ledger edit");
         sync("foreground-ai-unversioned-interference", sheets, "Sync needs attention");
         visible("AI publication stopped at pointer preflight.");
         assertEquals(pointer, sheets.foregroundPointer());
-        assertEquals(1, sheets.aiPointerWrites());
+        assertEquals(2, sheets.aiPointerWrites());
     }
 
     @Test public void privateObservedPublicationFinishes4079CopiesAnd122Chunks() throws Exception {
