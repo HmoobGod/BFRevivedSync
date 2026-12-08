@@ -6,6 +6,7 @@ from zipfile import ZipFile
 
 from staged import FileJournal, Grid, NAMES, digest, encode, plan, publish
 from test_staged import Journal, Memory, fixture, large_fixture
+from reader import verify_bundle
 
 
 def verify_android_export(path):
@@ -45,11 +46,14 @@ def add_literal_probe(tables):
     tables['Equipment'][1][1] = '=literal 🙂 / \\ " \b\t\n\f\r\x01\u2028'
 
 
-def verify_java_artifacts(picker, plan_archive, journal_path):
+def verify_java_artifacts(picker, plan_archive, journal_path, tables):
     large = large_fixture()
     add_literal_probe(large[0])
     with ZipFile(plan_archive) as archive:
         compare_plan(archive, 'picker', picker)
+        actual_pointer = json.loads(archive.read('picker/pointer.raw.json'))['data'][0]['values'][0][0]
+        inventory = verify_bundle(actual_pointer, actual_pointer, picker.grids, tables, synthetic=True)
+        print(f'Offline reader verified all eight Android fixture table digests, generation {inventory.generation}.')
         compare_plan(archive, 'rotation', plan(*large))
 
     small = fixture()
@@ -65,4 +69,4 @@ def verify_java_artifacts(picker, plan_archive, journal_path):
 if __name__ == "__main__":
     android_plan = verify_android_export(Path(sys.argv[1]))
     if len(sys.argv) == 4:
-        verify_java_artifacts(android_plan, Path(sys.argv[2]), Path(sys.argv[3]))
+        verify_java_artifacts(android_plan, Path(sys.argv[2]), Path(sys.argv[3]), json.loads(Path(sys.argv[1]).read_bytes()))

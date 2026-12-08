@@ -12,3 +12,5 @@ javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:off
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiBuildViewTest
 javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R99ObservedScanTest.java
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R99ObservedScanTest
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R103LedgerFixture.java
+java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R103LedgerFixture

@@ -34,10 +34,14 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private static final Pattern RANGE = Pattern.compile("'([^']+)'!A([1-9][0-9]*):([LI])([1-9][0-9]*)");
     enum Fault { NONE, SHEETS_429, UNCOMMITTED_TIMEOUT, CORRUPT_APPEND_READBACK }
 
+    enum GroupedReadFault { TIMEOUT, OVERSIZE }
+
     private static final class Reply {
         final int code;
         final JSONObject body;
-        Reply(int code, JSONObject body) { this.code = code; this.body = body; }
+        final boolean oversize;
+        Reply(int code, JSONObject body) { this(code,body,false); }
+        Reply(int code, JSONObject body, boolean oversize) { this.code = code; this.body = body; this.oversize=oversize; }
     }
 
     private final List<List<String>> ledger = new ArrayList<>(Collections.singletonList(SheetsSnapshot.HEADER));
@@ -45,6 +49,9 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private long revision = 1;
     private int reads, writes, appends, rosterWrites;
     private int ledgerPageReads, ledgerReadRequests;
+    private int allocatedLedgerRows, groupedFaults;
+    private long largestResponseBytes;
+    private final java.util.ArrayDeque<GroupedReadFault> readFaults = new java.util.ArrayDeque<>();
     private boolean advanceOnNextLedgerPage;
     private Fault nextAppend = Fault.NONE;
     private String corruptRange;
@@ -103,9 +110,18 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     synchronized int rosterWrites() { return rosterWrites; }
     synchronized int ledgerPageReads() { return ledgerPageReads; }
     synchronized int ledgerReadRequests() { return ledgerReadRequests; }
+    private int ledgerRows() { return Math.max(allocatedLedgerRows, Math.max(2000, ledger.size())); }
     synchronized int ledgerPages() {
-        return (Math.max(2000, ledger.size()) + R85HistoryRead.RAW_PAGE - 1) / R85HistoryRead.RAW_PAGE;
+        return (ledgerRows() + R85HistoryRead.RAW_PAGE - 1) / R85HistoryRead.RAW_PAGE;
     }
+    synchronized void seedBenchmarkLedger(List<List<String>> rows,int gridRows) {
+        require(stage==null && foreground==null && ledger.size()==1 && rows.size()<=gridRows
+            && SheetsSnapshot.HEADER.equals(rows.get(0)), "Invalid benchmark seed");
+        ledger.clear(); ledger.addAll(rows); allocatedLedgerRows=gridRows; revision=234;
+    }
+    synchronized void groupedReadFaults(GroupedReadFault... faults) { readFaults.addAll(Arrays.asList(faults)); }
+    synchronized int groupedFaults() { return groupedFaults; }
+    synchronized long largestResponseBytes() { return largestResponseBytes; }
     synchronized String editFirstLevel(String level) {
         for (int i = 1; i < ledger.size(); i++) {
             if (!"level".equals(ledger.get(i).get(7))) continue;
@@ -182,7 +198,21 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
             }
             @Override public InputStream getInputStream() throws IOException {
                 getResponseCode();
-                return new ByteArrayInputStream(reply.body.toString().getBytes(StandardCharsets.UTF_8));
+                if(reply.oversize){
+                    // Stream the oversized body rather than allocating it in the fixture.
+                    // The actual transport must stop at its decompressed byte ceiling.
+                    return new InputStream(){
+                        int left=EvidenceStore.LIMIT+1;
+                        @Override public int read(){if(left==0)return -1;left--;return 32;}
+                        @Override public int read(byte[] bytes,int off,int len){
+                            if(len==0)return 0;if(left==0)return -1;
+                            int n=Math.min(left,len);Arrays.fill(bytes,off,off+n,(byte)32);left-=n;return n;
+                        }
+                    };
+                }
+                byte[] encoded=reply.body.toString().getBytes(StandardCharsets.UTF_8);
+                synchronized(SpreadsheetFixture.this){largestResponseBytes=Math.max(largestResponseBytes,encoded.length);}
+                return new ByteArrayInputStream(encoded);
             }
             @Override public OutputStream getOutputStream() { return body; }
             @Override public void disconnect() {}
@@ -215,6 +245,11 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                     }
                     if (foreground != null && !ranges.isEmpty() && foreground.range(ranges.get(0)).matches()) {
                         return ok(foreground.rawRanges(ranges));
+                    }
+                    if(ranges.size()>1 && !readFaults.isEmpty() && SheetsSnapshot.TAB.equals(range(ranges.get(0)).group(1))){
+                        GroupedReadFault fault=readFaults.removeFirst();groupedFaults++;ledgerReadRequests++;
+                        if(fault==GroupedReadFault.TIMEOUT)throw new SocketTimeoutException("Synthetic grouped history timeout");
+                        return new Reply(200,new JSONObject(),true);
                     }
                     return ok(ranges.isEmpty() ? metadata() : raw(ranges));
                 }
@@ -307,7 +342,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
 
     private JSONObject metadata() throws JSONException {
         JSONArray sheets = new JSONArray().put(new JSONObject().put("properties",
-            properties(SheetsSnapshot.TAB, 1, 12, Math.max(2000, ledger.size()))));
+            properties(SheetsSnapshot.TAB, 1, 12, ledgerRows())));
         if (!roster.isEmpty()) sheets.put(new JSONObject().put("properties",
             properties(R88Projection.TAB, R88Projection.ID, R88Projection.WIDTH, roster.size())));
         return new JSONObject().put("spreadsheetId", TRACKER).put("sheets", sheets);
@@ -347,7 +382,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         }
         JSONObject sheet = new JSONObject().put("properties",
             properties(tab, isLedger ? 1 : R88Projection.ID, isLedger ? 12 : R88Projection.WIDTH,
-                isLedger ? Math.max(2000, ledger.size()) : roster.size())).put("data", data);
+                isLedger ? ledgerRows() : roster.size())).put("data", data);
         return new JSONObject().put("spreadsheetId", TRACKER).put("sheets", new JSONArray().put(sheet));
     }
 

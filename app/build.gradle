@@ -45,7 +45,7 @@ android {
         androidTest {
             java.srcDir rootProject.file('tests')
             java.include '**/AndroidRuntimeTest.java', '**/AndroidStageProtocol.java', '**/SpreadsheetFixture.java', '**/R95PreAppendFlowTest.java',
-                '**/R86MembershipTest.java', '**/R80BulkIndexTest.java'
+                '**/R86MembershipTest.java', '**/R80BulkIndexTest.java', '**/R103LedgerFixture.java'
         }
     }
 }

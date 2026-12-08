@@ -1,7 +1,7 @@
 name: Android emulator
 on:
   push:
-    branches: [main, r95-android-instrumentation, r96-android-sync, r97-android-staged, r97-simulated-staging-transport, r98-foreground-release, r98-private-acceptance, r98-production-preflight, r99-production-reconcile, r100-receipt-rebind, r101-literal-group]
+    branches: [main, r95-android-instrumentation, r96-android-sync, r97-android-staged, r97-simulated-staging-transport, r98-foreground-release, r98-private-acceptance, r98-production-preflight, r99-production-reconcile, r100-receipt-rebind, r101-literal-group, r103-production-benchmark]
     paths: ['app/**', 'tests/android/**', 'tests/com/**', 'offline/ai/**', '*.gradle', 'gradle.properties', '.github/workflows/android-emulator.yml']
   pull_request:
     branches: [main, r95-account-envelope]
@@ -56,7 +56,7 @@ jobs:
   android-instrumentation:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,7 +75,7 @@ jobs:
           mkdir -p android-evidence
           set -o pipefail
           bash offline/ai/test.sh | tee android-evidence/ai-java-regressions.txt
-          python3 -m unittest discover -s offline/ai -p test_staged.py 2>&1 | tee android-evidence/ai-python-regressions.txt
+          python3 -m unittest discover -s offline/ai -p 'test_*.py' 2>&1 | tee android-evidence/ai-python-regressions.txt
       - name: Build the diagnostic app and instrumentation APKs
         env:
           BF_CI_CENTRAL_MIRROR: 'true'

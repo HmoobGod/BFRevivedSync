@@ -149,6 +149,51 @@ public final class AndroidRuntimeTest {
         catch(java.io.IOException expected){}
     }
 
+    @Test public void productionSizedLiteralLedgerBenchmark() throws Exception {
+        List<List<String>> rows=R103LedgerFixture.rows();
+        String single=benchmarkLedger("production-ledger-single",rows,false,false,27);
+        String grouped=benchmarkLedger("production-ledger-grouped",rows,true,false,14);
+        assertEquals("Complete literal checkpoint differs",single,grouped);
+        String recovered=benchmarkLedger("production-ledger-fallback",rows,true,true,18);
+        assertEquals("Fallback must preserve complete literal checkpoint",single,recovered);
+    }
+
+    private static String benchmarkLedger(String phase,List<List<String>> rows,boolean grouped,boolean faults,int expectedReads)throws Exception{
+        SpreadsheetFixture sheets=new SpreadsheetFixture(false,grouped);
+        sheets.seedBenchmarkLedger(rows,R103LedgerFixture.GRID_ROWS);
+        if(faults)sheets.groupedReadFaults(SpreadsheetFixture.GroupedReadFault.TIMEOUT,SpreadsheetFixture.GroupedReadFault.OVERSIZE);
+        // Isolated phases, same input and parser. These are sampled process costs, not live network latency.
+        System.gc();
+        Runtime runtime=Runtime.getRuntime();
+        java.util.concurrent.atomic.AtomicLong peak=new java.util.concurrent.atomic.AtomicLong(runtime.totalMemory()-runtime.freeMemory());
+        java.util.concurrent.atomic.AtomicBoolean running=new java.util.concurrent.atomic.AtomicBoolean(true);
+        Thread sampler=new Thread(()->{
+            while(running.get()){
+                long used=runtime.totalMemory()-runtime.freeMemory();peak.accumulateAndGet(used,Math::max);
+                try{Thread.sleep(50);}catch(InterruptedException stop){return;}
+            }
+        },"ledger-memory-sampler");
+        sampler.setDaemon(true);sampler.start();
+        Debug.MemoryInfo memory=new Debug.MemoryInfo();Debug.getMemoryInfo(memory);int beforePss=memory.getTotalPss();
+        long start=SystemClock.elapsedRealtime();
+        R80BulkIndex index;
+        try{index=sheets.transport().readBulkIndex(R103LedgerFixture.SCOPE);}
+        finally{running.set(false);sampler.interrupt();sampler.join(1000);}
+        long elapsed=SystemClock.elapsedRealtime()-start;
+        Debug.getMemoryInfo(memory);
+        assertEquals(234L,index.version());
+        assertEquals(27,sheets.ledgerPageReads());assertEquals(expectedReads,sheets.ledgerReadRequests());
+        assertEquals(expectedReads+3,sheets.reads());assertEquals(0,sheets.writes());assertEquals(faults?2:0,sheets.groupedFaults());
+        R103LedgerFixture.checkIndex(index);
+        String proof=AiStageJson.digest(index.encodeCheckpoint(SpreadsheetFixture.TRACKER));
+        Log.i("BF-Sync-Benchmark",phase+" rows="+index.lastRow()+" fields="+index.fieldCount()
+            +" wall_ms="+elapsed+" baseline_pss_kib="+beforePss+" app_pss_kib="+memory.getTotalPss()
+            +" sampled_peak_heap_bytes="+peak.get()+" max_normal_response_bytes="+sheets.largestResponseBytes()
+            +" logical_pages="+sheets.ledgerPageReads()+" literal_gets="+sheets.ledgerReadRequests()
+            +" simulated_gets="+sheets.reads()+" simulated_posts="+sheets.writes()+" faults="+sheets.groupedFaults());
+        return proof;
+    }
+
     @Test public void syncAllExercisesSheetsWireAndRecovers() throws Exception {
         final int copies = 256;
         final SpreadsheetFixture sheets = new SpreadsheetFixture();

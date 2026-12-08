@@ -38,6 +38,7 @@ test_methods=(
     rateLimitedGameSessionSuppressesRetry
     unsignedInPageRefusesSync
     sheetsPublicationUsesIndexedReadbackAndStopsOnErrors
+    productionSizedLiteralLedgerBenchmark
     syncAllExercisesSheetsWireAndRecovers
     stagedPublicationMatchesPythonAndReplaysFaults
     stagedPublicationUsesSimulatedSheetsTransport
@@ -62,6 +63,7 @@ for method in "${test_methods[@]}"; do
     if [[ "$method" == syncAllExercisesSheetsWireAndRecovers || "$method" == stagedPublicationMatchesPythonAndReplaysFaults ]]; then limit=200; fi
     if [[ "$method" == syncAllPublishesAndRecoversEightForegroundAiTables || "$method" == privateSyncRecoversCoalescedRevisionsAndExistingGrids ]]; then limit=420; fi
     if [[ "$method" == privateObservedPublicationFinishes4079CopiesAnd122Chunks ]]; then limit=420; fi
+    if [[ "$method" == productionSizedLiteralLedgerBenchmark ]]; then limit=600; fi
     if timeout "${limit}s" adb shell am instrument -w -e class "$test_class#$method" \
         "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$evidence/$method.txt" &&
         grep -Eq '^OK \(1 test\)[[:space:]]*$' "$evidence/$method.txt"; then
