@@ -77,3 +77,32 @@ Local acceptance build verification passed package, version, signature, exact wo
 The signed private version 87 APK matched SHA-256 `5a755a3a084c2f16018802cc55e2c68ce41582f8cde06cc8866345d0496c0b67` in Drive and on disk, and its dedicated acceptance certificate verified. The 14 Android emulator transcripts matched tested source `ddc079e4823402da6f95a4d6d36f1f61841a6ad7`. The original unsigned R98 production artifact also matched its recorded hash. [Android run](https://github.com/HmoobGod/BFRevivedSync/actions/runs/47946472918)
 
 A read-only check of the approved disposable workbook found three setup tabs, the expected ledger header, a blank first ledger data cell and a blank managed pointer. There were zero hidden publication grids. The synthetic manual text, formula, computed value and note all matched setup. The workbook is awaiting its first observed foreground publication. Phone sign-in, Google Picker consent and completion of both sync runs still require the phone statuses. Production signing remains gated on those results and a post-sync workbook check.
+
+## Work emulator probe and private handoff
+
+The R98 signed acceptance APK matched SHA-256 `5a755a3a084c2f16018802cc55e2c68ce41582f8cde06cc8866345d0496c0b67`. All 14 emulator transcripts from run `47946472918` matched tested source `ddc079e4823402da6f95a4d6d36f1f61841a6ad7`.
+
+The Work Linux host exposed neither a KVM device nor CPU virtualization flags. Google's Emulator 37.3.10 and Android 14 Google Play x86_64 image revision 14 passed the Google SDK download checksums. The emulator launched a clean local AVD with software CPU emulation and a loopback ADB server. Android boot did not complete within 320 seconds and ADB never reported a device. The Work session also lacks an Android display that the owner can take over. No user accounts or authorized sessions were used in the probe. [Android Emulator command-line reference](https://developer.android.com/studio/run/emulator-commandline)
+
+The approved disposable workbook still had only its three setup tabs. The pointer and first ledger data cell remained blank, and the synthetic manual text, formula, and note matched setup. Live extraction, publication, incremental sync, exact readback, fault recovery and authenticated background retry remain pending. The production tracker, game account and signing identity were preserved.
+
+## Private Windows emulator handoff
+
+The available Work session exposes browser interaction and a restricted Linux command environment. It has no interactive Android takeover surface. Keep owner sign-in on a device under the owner's control. The existing acceptance APK and dedicated OAuth identity can be reused unchanged.
+
+1. On the owner's Windows PC, open a local Codex PowerShell session and use Android Studio Device Manager to start a dedicated Pixel AVD with the Android 14 x86_64 Google Play image. Enable hardware acceleration if Android Studio reports it unavailable. Retain the AVD's local data between sessions.
+2. In local Codex, verify the signed version 87 APK against the recorded SHA-256, then select only that AVD by its explicit ADB serial. Install `com.hmoobgod.bfrevivedsync.acceptance` there. Keep ADB and the emulator console local.
+3. The owner can enter Google and My Summoner credentials directly in the emulator window. Use the existing BF Sync Cloud project and the separate Android OAuth client defined above. Grant the app access only to **BF Sync Acceptance** in Google Picker.
+4. After the owner consents, keep the same local AVD for the first Sync All, repeat, foreground recovery and optional background retry. Collect only status and aggregate verification results. Keep the installed production app, production tracker and game state outside these operations.
+
+Android Studio can stop the virtual device between test sessions while retaining its data on that PC. GitHub Actions remains eligible for synthetic regression only. Firebase Android Device Streaming offers a no-cost allowance and resets the device after use, so it cannot retain the authorized session. Google's free E2 Compute Engine VM does not provide nested virtualization for an accelerated Android emulator. [Android virtual devices](https://developer.android.com/studio/run/managing-avds) · [Windows acceleration](https://developer.android.com/studio/run/emulator-acceleration) · [Local Codex on Windows](https://learn.chatgpt.com/docs/windows/windows-app) · [Device Streaming](https://developer.android.com/studio/run/android-device-streaming) · [Nested virtualization](https://docs.cloud.google.com/compute/docs/instances/nested-virtualization/overview)
+
+## Continue Building in local Codex
+
+```text
+Continue BF Revived Sync R98 private Android acceptance using a local Windows Codex PowerShell session. Recover HmoobGod/BFRevivedSync branch r98-private-acceptance and tested code ddc079e4823402da6f95a4d6d36f1f61841a6ad7, Android run 47946472918 with 14 of 14 tests passed, and read docs/android-private-acceptance.md. Use the owner-only Drive master 1Fh9HylOp2qOtYQ_RQxkNdSRhtClb7I-d to locate the signed version 87 private acceptance APK and approved disposable workbook. Verify APK SHA-256 5a755a3a084c2f16018802cc55e2c68ce41582f8cde06cc8866345d0496c0b67.
+
+Use Android Studio and the local Windows Android SDK to start or provision one dedicated hardware-accelerated Android 14 Google Play x86_64 AVD. Retain its local data. Select that AVD by its explicit ADB serial before installing the acceptance APK. Pause after the app launches so I can enter my own My Summoner and Google credentials and approve the exact disposable workbook in Google Picker. Reuse the existing acceptance application ID and OAuth certificate. Keep Android sessions, emulator data, credentials and any screen content on my PC. Use no remote ADB or CI for live acceptance.
+
+Once I finish consent, independently verify live capture, Sync All, all eight AI tables, exact readback, unchanged or natural incremental changes, interrupted publication recovery and optional background retry on the same AVD. Background retry is limited to a saved verified upload. Use only the approved disposable workbook and verify the synthetic manual cells are preserved. Leave the live tracker, production installation, game account and existing signing identity intact. Keep evidence aggregate and sanitized. Save verified results to GitHub and the same Drive master. Prepare the production candidate only after private acceptance passes. Avoid paid services and speculative builds.
+```
