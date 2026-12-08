@@ -4,14 +4,19 @@ import java.util.*;
 /** Ordered bounded ranges; no parallel traffic or unbounded whole-grid responses. */
 final class R89ReadBatch {
     static final int HISTORY_GROUP=2, PROJECTION_GROUP=5, HISTORY_TIMEOUT=20000;
-    // Grouping temporarily retains a larger JSON tree. R103 measured ~38 MiB
-    // additional sampled peak heap; reserve conservative 96 MiB headroom.
-    // This is a heuristic, not an OOM guarantee; exact singles remain valid.
-    static final long GROUP_HEADROOM=96L*1024*1024;
+    // R104 approached the 192 MiB emulator heap ceiling even with a 96 MiB
+    // reserve. Do not group at all on such a heap. On larger heaps retain a
+    // conservative 160 MiB reserve; neither heuristic guarantees no OOM.
+    static final long MIN_GROUP_HEAP=256L*1024*1024;
+    static final long GROUP_HEADROOM=160L*1024*1024;
     static boolean groupWithinHeadroom(long headroom){return headroom>=GROUP_HEADROOM;}
+    static long eligibleHeadroom(long max,long used){
+        if(max<MIN_GROUP_HEAP||used<0||used>max)return 0L;
+        return max-used;
+    }
     static long heapHeadroom(){
         Runtime r=Runtime.getRuntime();
-        return Math.max(0L,r.maxMemory()-(r.totalMemory()-r.freeMemory()));
+        return eligibleHeadroom(r.maxMemory(),r.totalMemory()-r.freeMemory());
     }
     static final class Range{
         final int first,last;

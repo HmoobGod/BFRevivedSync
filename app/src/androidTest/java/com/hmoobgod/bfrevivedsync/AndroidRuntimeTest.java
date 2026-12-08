@@ -158,7 +158,8 @@ public final class AndroidRuntimeTest {
         assertEquals("Fallback must preserve complete literal checkpoint",single,recovered);
         String low=benchmarkLedger("production-ledger-low-headroom",rows,true,false,27,()->0L);
         assertEquals("Low heap path must preserve complete literal checkpoint",single,low);
-        String adaptive=benchmarkLedger("production-ledger-actual-headroom",rows,true,false,-1,R89ReadBatch::heapHeadroom);
+        int adaptiveReads=Runtime.getRuntime().maxMemory()<R89ReadBatch.MIN_GROUP_HEAP?27:-1;
+        String adaptive=benchmarkLedger("production-ledger-actual-headroom",rows,true,false,adaptiveReads,R89ReadBatch::heapHeadroom);
         assertEquals("Adaptive heap path must preserve complete literal checkpoint",single,adaptive);
     }
 

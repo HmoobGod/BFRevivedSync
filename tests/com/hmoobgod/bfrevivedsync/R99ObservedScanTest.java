@@ -61,6 +61,12 @@ public final class R99ObservedScanTest {
         check(!R89ReadBatch.groupWithinHeadroom(0),"no grouping with no headroom");
         check(!R89ReadBatch.groupWithinHeadroom(R89ReadBatch.GROUP_HEADROOM-1),"below reserve uses singles");
         check(R89ReadBatch.groupWithinHeadroom(R89ReadBatch.GROUP_HEADROOM),"reserve boundary permits grouping");
+        long mib=1024L*1024;
+        check(R89ReadBatch.eligibleHeadroom(192*mib,0)==0,"192 MiB heap always uses singles");
+        check(R89ReadBatch.eligibleHeadroom(255*mib,0)==0,"below heap floor uses singles");
+        check(R89ReadBatch.groupWithinHeadroom(R89ReadBatch.eligibleHeadroom(256*mib,96*mib)),"larger heap and sufficient reserve permit grouping");
+        check(!R89ReadBatch.groupWithinHeadroom(R89ReadBatch.eligibleHeadroom(256*mib,96*mib+1)),"insufficient reserve uses singles");
+        check(R89ReadBatch.eligibleHeadroom(512*mib,-1)==0&&R89ReadBatch.eligibleHeadroom(512*mib,513*mib)==0,"invalid samples refuse grouping");
         R80BulkIndex low=new R80BulkIndex(SCOPE);requests[0]=0;fallbacks[0]=0;
         PagedSheetRead.visitGrouped(rows.size()+855,R85HistoryRead.RAW_PAGE,
             (a,b)->{fallbacks[0]++;return reader.read(a,b);},ranges->{
