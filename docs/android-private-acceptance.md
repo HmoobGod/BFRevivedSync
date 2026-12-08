@@ -58,3 +58,16 @@ Android 14 run `47946472918`, job `147073156664`, passed all 13 existing tests p
 | `app-release-unsigned.apk` | `4c387baaf2253abc6f934555edd3bb17c17069b7108978b7fdc057575d35f431` |
 
 Private production acceptance is pending. The Work host had no Android runtime, ADB, KVM device or attached interactive private Android device. The prerequisites are a private Play-enabled device or persistent Google Play AVD with a stable local debug certificate, an explicitly approved disposable workbook, and an Android OAuth registration for the acceptance package and that certificate. My Summoner sign-in, Google consent, real Drive revision behavior and silent background resume still require that session. The live tracker and game account were untouched. The verified R98 release candidate and the R95, R96 and R97 recovery points remain preserved.
+
+## Owner phone acceptance
+
+Install the private version 87 acceptance APK alongside the existing production app. The delivered APK is built from the same app source as the verified Android run and is bound to the owner-approved disposable workbook. The workbook's literal 12-column ledger header, workbook marker, one-cell pointer, and synthetic manual text, formula and note passed readback before delivery.
+
+1. In the existing BF Sync Google Cloud project, add an Android OAuth client for `com.hmoobgod.bfrevivedsync.acceptance` and the acceptance APK's public SHA-1. Use the existing project, API enablement and eligible test user. Keep the production client in place.
+2. On the phone, open **BF Sync Private Acceptance** and sign in through **My Summoner**. Open **Settings → Check Sheets → Authorize** and select **BF Sync Acceptance** in the Google Picker. Confirm the app says the tracker sync header was verified.
+3. Choose **Settings → AI spreadsheet publication → Enable on Sync All**. Run **Sync All**, approve **Upload bulk** if prompted, and wait for **All eight AI tables verified.**
+4. Run **Sync All** once more. Record whether the app reports unchanged or a verified natural delta. Report the exact status or error text with account details omitted. The preexisting manual text, formula, and note can be verified afterwards using only their synthetic range.
+
+Fault injection, synthetic interruption recovery and the default-off background path are already covered by automated Android tests. The first successful real sync and one repeat are the remaining owner steps for foreground acceptance. Leave optional background retries off for this pass. Prepare the production candidate using the existing signing identity only after the real foreground gates and manual range check pass.
+
+Local acceptance build verification passed package, version, signature, exact workbook binding and ZIP alignment checks. The 17 acceptance-variant JVM tests, 48 offline Java assertions and 10 Python tests passed. The 14 prior Android transcripts were recovered from the exact matching artifact, and Python and Java still matched all 177 RAW chunks. The workbook-bound APK stayed private. SHA-256 `5a755a3a084c2f16018802cc55e2c68ce41582f8cde06cc8866345d0496c0b67`. Real authentication and live foreground sync are pending.
