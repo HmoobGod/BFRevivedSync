@@ -79,6 +79,10 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     synchronized int aiValueWrites() { return foreground.valueWrites; }
     synchronized int aiPointerWrites() { return foreground.pointerWrites; }
     synchronized int aiAllocations() { return foreground.allocations; }
+    synchronized int aiLiteralReads() { return foreground.literalReads; }
+    synchronized int aiWritesAtFirstPointer() { return foreground.writesAtFirstPointer; }
+    synchronized int aiMetadataRaces() { return foreground.metadataRaces; }
+    synchronized int aiLiteralReadsAtNextBatch() { return foreground.literalReadsAtNextBatch; }
     synchronized Set<Integer> aiGridIds() {
         Set<Integer> ids = new HashSet<>(foreground.grids.keySet());
         ids.remove(foreground.pointerId);
@@ -96,6 +100,43 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     synchronized int rosterWrites() { return rosterWrites; }
     synchronized List<List<String>> ledger() { return new ArrayList<>(ledger); }
     synchronized List<List<String>> roster() { return new ArrayList<>(roster); }
+
+    AiStageSheetsBackend observedStage(AiStagePlan plan) throws Exception {
+        revision = plan.sourceRevision;
+        for (AiStagePlan.Grid grid : plan.grids) {
+            if (grid.owner.startsWith("stage:")) foreground.add(grid);
+        }
+        byte[] legacy = plan.chunks.get(0).rawBytes();
+        foreground.writeBatch(new JSONObject(new String(legacy, StandardCharsets.UTF_8)).getJSONArray("data"));
+        foreground.revisionDuringMetadata = true;
+        foreground.watchNextBatch = true;
+        return new AiStageSheetsBackend(TRACKER, plan.source, new AiStageSheetsBackend.Sheets() {
+            @Override public long revision() { return revision; }
+            @Override public JSONObject metadata() throws IOException {
+                try { return foreground.metadata(); }
+                catch (JSONException e) { throw new IOException(e); }
+            }
+            @Override public JSONObject read(String range) throws IOException {
+                return readRanges(Collections.singletonList(range));
+            }
+            @Override public JSONObject readRanges(List<String> ranges) throws IOException {
+                try { return foreground.rawRanges(ranges); }
+                catch (JSONException e) { throw new IOException(e); }
+            }
+            @Override public void write(byte[] body) throws IOException {
+                try {
+                    JSONObject payload = new JSONObject(new String(body, StandardCharsets.UTF_8));
+                    require("RAW".equals(payload.getString("valueInputOption")), "AI data must stay RAW");
+                    writes++;
+                    Reply reply = foreground.writeBatch(payload.getJSONArray("data"));
+                    if (reply.code == 429) throw new SheetsRateLimit.Window(() -> 0, () -> 0).record("1");
+                } catch (JSONException e) { throw new IOException(e); }
+            }
+            @Override public void verifySource(long at) throws IOException {
+                if (at != revision) throw new AiStagedPublisher.ObservationMoved("Synthetic source revision");
+            }
+        }, true, true);
+    }
 
     GoogleSheetsTransport transport() {
         // Advance the synthetic pacing clock without sleeping. The release constructor uses real pacing.
@@ -150,8 +191,8 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                     if (foreground != null && AiStageSheetsBackend.FOREGROUND_FIELDS.equals(uri.getQueryParameter("fields"))) {
                         return ok(foreground.metadata());
                     }
-                    if (foreground != null && ranges.size() == 1 && foreground.range(ranges.get(0)).matches()) {
-                        return ok(foreground.raw(ranges.get(0)));
+                    if (foreground != null && !ranges.isEmpty() && foreground.range(ranges.get(0)).matches()) {
+                        return ok(foreground.rawRanges(ranges));
                     }
                     return ok(ranges.isEmpty() ? metadata() : raw(ranges));
                 }
@@ -178,12 +219,13 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                 if (path.equals(SHEETS + "/values:batchUpdateByDataFilter")) {
                     require("RAW".equals(data.getString("valueInputOption")), "Roster must stay RAW");
                     JSONArray entries = data.getJSONArray("data");
-                    require(entries.length() == 1, "Unexpected managed grid count");
+                    require(entries.length() > 0, "Expected managed grid");
                     JSONObject entry = entries.getJSONObject(0);
                     JSONObject target = entry.getJSONObject("dataFilter").getJSONObject("gridRange");
                     if (foreground != null && foreground.grids.containsKey(target.getInt("sheetId"))) {
-                        return foreground.write(target, entry.getJSONArray("values"));
+                        return foreground.writeBatch(entries);
                     }
+                    require(entries.length() == 1, "Unexpected roster grid count");
                     require(target.getInt("sheetId") == R88Projection.ID && target.getInt("startRowIndex") == 0
                         && target.getInt("endRowIndex") == roster.size(), "Wrong managed grid");
                     roster = rows(entry.getJSONArray("values"), R88Projection.WIDTH, false);
@@ -289,7 +331,8 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         private final Pattern range = Pattern.compile("'(BF AI [^']+)'!A([1-9][0-9]*):([A-Z]+)([1-9][0-9]*)");
         private final Map<Integer, AiStagePlan.Grid> grids = new HashMap<>();
         private final Map<Integer, List<List<String>>> values = new HashMap<>();
-        int valueWrites, pointerWrites, allocations;
+        int valueWrites, pointerWrites, allocations, literalReads, writesAtFirstPointer, metadataRaces, literalReadsAtNextBatch;
+        boolean revisionDuringMetadata, watchNextBatch;
         String fault = "";
 
         Foreground() { add(new AiStagePlan.Grid(pointerId, 1, 1, "pointer")); }
@@ -324,6 +367,11 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                     .put("developerMetadata", new JSONArray().put(marker)));
             }
             if (fault.equals("stale revision")) { revision++; fault = ""; }
+            if (revisionDuringMetadata) {
+                revisionDuringMetadata = false;
+                revision++;
+                metadataRaces++;
+            }
             JSONObject marker = new JSONObject().put("metadataKey", AiStageSheetsBackend.WORKBOOK_KEY)
                 .put("metadataValue", AiStageSheetsBackend.WORKBOOK_VERSION)
                 .put("location", new JSONObject().put("spreadsheet", true));
@@ -357,25 +405,26 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
             return ok(new JSONObject());
         }
 
-        Reply write(JSONObject target, JSONArray payload) throws JSONException, IOException {
-            if (fault.equals("quota")) { fault = ""; return new Reply(429, new JSONObject()); }
-            AiStagePlan.Grid grid = grids.get(target.getInt("sheetId"));
-            int start = target.getInt("startRowIndex"), end = target.getInt("endRowIndex");
-            List<List<String>> data = values.get(grid.id);
-            require(target.getInt("startColumnIndex") == 0 && target.getInt("endColumnIndex") == grid.cols
-                && start >= 0 && end <= grid.rows && end - start == payload.length(), "AI write bounds");
-            List<List<String>> input = rows(payload, grid.cols, false);
-            for (int i = 0; i < input.size(); i++) {
-                require(grid.id == pointerId || data.get(start + i).isEmpty(), "Repeated or nonblank staged write");
-                data.set(start + i, input.get(i));
+        Reply writeBatch(JSONArray entries) throws JSONException, IOException {
+            if (watchNextBatch) {
+                literalReadsAtNextBatch = literalReads;
+                watchNextBatch = false;
             }
-            if (grid.id == pointerId) {
-                pointerWrites++;
-                verifiedTables();
-            } else valueWrites++;
+            if (fault.equals("quota")) { fault = ""; return new Reply(429, new JSONObject()); }
+            require(entries.length() <= AiStagePlan.BATCH_CHUNKS, "AI write group size");
+            boolean pointer = false;
+            for (int i = 0; i < entries.length(); i++) {
+                JSONObject entry = entries.getJSONObject(i);
+                JSONObject target = entry.getJSONObject("dataFilter").getJSONObject("gridRange");
+                if (write(target, entry.getJSONArray("values"))) {
+                    require(entries.length() == 1, "Pointer must have its own POST");
+                    pointer = true;
+                }
+            }
             if (!observedRevisions) revision++;
             if (fault.equals("coalesced write")) { revision += 2; fault = ""; }
-            if (fault.equals("unversioned ledger edit") && grid.id != pointerId) {
+            if (fault.equals("delayed metadata revision")) { revisionDuringMetadata = true; fault = ""; }
+            if (fault.equals("unversioned ledger edit") && !pointer) {
                 for (int i = 1; i < ledger.size(); i++) {
                     if ("level".equals(ledger.get(i).get(7))) {
                         List<String> edited = new ArrayList<>(ledger.get(i));
@@ -391,6 +440,39 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                 throw new SocketTimeoutException("Synthetic AI values response lost after commit");
             }
             return ok(new JSONObject());
+        }
+
+        private boolean write(JSONObject target, JSONArray payload) throws JSONException {
+            AiStagePlan.Grid grid = grids.get(target.getInt("sheetId"));
+            require(grid != null, "Unexpected AI write target");
+            int start = target.getInt("startRowIndex"), end = target.getInt("endRowIndex");
+            List<List<String>> data = values.get(grid.id);
+            require(target.getInt("startColumnIndex") == 0 && target.getInt("endColumnIndex") == grid.cols
+                && start >= 0 && end <= grid.rows && end - start == payload.length(), "AI write bounds");
+            List<List<String>> input = rows(payload, grid.cols, false);
+            for (int i = 0; i < input.size(); i++) {
+                require(grid.id == pointerId || data.get(start + i).isEmpty(), "Repeated or nonblank staged write");
+                data.set(start + i, input.get(i));
+            }
+            if (grid.id == pointerId) {
+                if (pointerWrites == 0) writesAtFirstPointer = valueWrites;
+                pointerWrites++;
+                verifiedTables();
+            } else valueWrites++;
+            return grid.id == pointerId;
+        }
+
+        JSONObject rawRanges(List<String> ranges) throws JSONException {
+            literalReads++;
+            Map<Integer, JSONObject> byId = new java.util.LinkedHashMap<>();
+            // GridData may be grouped by tab and returned in a different order.
+            for (int i = ranges.size() - 1; i >= 0; i--) {
+                JSONObject tab = raw(ranges.get(i)).getJSONArray("sheets").getJSONObject(0);
+                int id = tab.getJSONObject("properties").getInt("sheetId");
+                JSONObject prior = byId.putIfAbsent(id, tab);
+                if (prior != null) prior.getJSONArray("data").put(tab.getJSONArray("data").getJSONObject(0));
+            }
+            return new JSONObject().put("spreadsheetId", TRACKER).put("sheets", new JSONArray(byId.values()));
         }
 
         JSONObject raw(String a1) throws JSONException {

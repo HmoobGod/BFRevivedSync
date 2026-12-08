@@ -100,12 +100,13 @@ final class AiStageFileJournal implements AiStagedPublisher.Journal {
         state.put("next", progress.next);
         state.put("revision", progress.revision);
         state.put("pending", progress.pending);
+        if (progress.pendingCount > 1) state.put("pending_count", progress.pendingCount);
         return state;
     }
 
     private static AiStagedPublisher.Progress readProgress(JsonReader in) throws IOException {
         String plan = null;
-        long next = 0, revision = 0;
+        long next = 0, revision = 0, pendingCount = 0;
         boolean pending = false;
         Set<String> fields = new HashSet<>();
         in.beginObject();
@@ -116,6 +117,7 @@ final class AiStageFileJournal implements AiStagedPublisher.Journal {
                 case "plan": plan = AiStagePlan.readString(in); break;
                 case "next": next = AiStagePlan.readInteger(in); break;
                 case "revision": revision = AiStagePlan.readInteger(in); break;
+                case "pending_count": pendingCount = AiStagePlan.readInteger(in); break;
                 case "pending":
                     require(in.peek() == JsonToken.BOOLEAN, "journal shape");
                     pending = in.nextBoolean();
@@ -124,8 +126,11 @@ final class AiStageFileJournal implements AiStagedPublisher.Journal {
             }
         }
         in.endObject();
-        require(fields.size() == 4 && validHash(plan) && next >= Integer.MIN_VALUE && next <= Integer.MAX_VALUE,
+        boolean grouped = fields.contains("pending_count");
+        require(fields.contains("pending") && fields.contains("next") && fields.contains("revision")
+            && fields.size() == (grouped ? 5 : 4) && validHash(plan) && next >= Integer.MIN_VALUE && next <= Integer.MAX_VALUE
+            && (!grouped || (pending && pendingCount >= 2 && pendingCount <= AiStagePlan.BATCH_CHUNKS)),
             "journal shape");
-        return new AiStagedPublisher.Progress(plan, (int) next, revision, pending);
+        return new AiStagedPublisher.Progress(plan, (int) next, revision, grouped ? (int) pendingCount : pending ? 1 : 0);
     }
 }

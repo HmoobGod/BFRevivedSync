@@ -190,8 +190,13 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             }
 
             @Override public JSONObject read(String range) throws IOException {
-                return stageRequest("GET", "?ranges=" + encode(range) + "&fields="
-                    + encode(AiStageSheetsBackend.READ_FIELDS), null, "AI stage literal readback");
+                return readRanges(Collections.singletonList(range));
+            }
+
+            @Override public JSONObject readRanges(List<String> ranges) throws IOException {
+                StringBuilder query=new StringBuilder("?fields=").append(encode(AiStageSheetsBackend.READ_FIELDS));
+                for(String range:ranges)query.append("&ranges=").append(encode(range));
+                return stageRequest("GET",query.toString(),null,"AI stage literal readback");
             }
 
             @Override public void write(byte[] payload) throws IOException {
@@ -202,7 +207,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                 if(index==null)throw new IOException("AI source checkpoint unavailable");
                 verifyPublicationSource(index,index.projection(),revision);
             }
-        }, foreground);
+        }, foreground, foreground && observedRevisions);
     }
 
     void createAiStageGrids(List<AiStagePlan.Grid> additions) throws IOException {
@@ -327,13 +332,14 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     }
 
     private void verifyPublicationSource(R80BulkIndex index,List<List<String>> rows,long expected)throws IOException{
-        if(expected<index.version()||revision()!=expected)throw new IOException("Source revision changed before verification");
+        if(expected<index.version())throw new IOException("AI revision regressed");
+        if(revision()!=expected)throw new AiStagedPublisher.ObservationMoved("Source revision changed before verification");
         if(!exactLedger(index))throw new IOException("Literal source ledger mismatch");
         R88Projection.IO io=projectionReader();
         int capacity=io.capacity();
         if(capacity<rows.size()||!rows.equals(R88Projection.validate(R88Projection.readAll(io,capacity),index.scope)))
             throw new IOException("Literal source roster mismatch");
-        if(revision()!=expected)throw new IOException("Source revision changed during verification");
+        if(revision()!=expected)throw new AiStagedPublisher.ObservationMoved("Source revision changed during verification");
     }
     @Override public void finishBulkIndex(R80BulkIndex index)throws IOException{
         projectionReady=false;
@@ -613,7 +619,9 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         boolean success=false;
         if(writing)posts++;else gets++;
         checkQuota();
-        long waiting=System.nanoTime();pacer.await();pacingNanos+=System.nanoTime()-waiting;
+        R79BulkUpload.Pacer.Lane lane=url.equals(driveFile)?R79BulkUpload.Pacer.Lane.DRIVE_REVISION
+            :writing?R79BulkUpload.Pacer.Lane.SHEETS_WRITE:R79BulkUpload.Pacer.Lane.SHEETS_READ;
+        long waiting=System.nanoTime();pacer.await(lane);pacingNanos+=System.nanoTime()-waiting;
         checkQuota();
         if(body!=null&&body.length>EvidenceStore.LIMIT)throw new IOException("Sheets payload too large");
         String token=auth.accessToken();if(token==null||token.isEmpty()||token.indexOf('\r')>=0||token.indexOf('\n')>=0)throw new IOException("Google authorization required");

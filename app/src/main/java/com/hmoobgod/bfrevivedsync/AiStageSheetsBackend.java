@@ -3,8 +3,10 @@ package com.hmoobgod.bfrevivedsync;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -29,6 +31,10 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
         long revision() throws IOException;
         JSONObject metadata() throws IOException;
         JSONObject read(String range) throws IOException;
+        default JSONObject readRanges(List<String> ranges) throws IOException {
+            require(ranges.size() == 1, "Grouped AI readback unavailable");
+            return read(ranges.get(0));
+        }
         void write(byte[] payload) throws IOException;
         default void verifySource(long revision) throws IOException {}
     }
@@ -36,6 +42,7 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
     private final String tracker;
     private final String source;
     private final boolean foreground;
+    private final boolean reconcileMetadata;
     private final Sheets sheets;
     private long metadataRevision = -1;
     private List<AiStagePlan.Grid> grids;
@@ -46,10 +53,15 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
     }
 
     AiStageSheetsBackend(String tracker, String source, Sheets sheets, boolean foreground) {
+        this(tracker, source, sheets, foreground, false);
+    }
+
+    AiStageSheetsBackend(String tracker, String source, Sheets sheets, boolean foreground, boolean reconcileMetadata) {
         this.tracker = tracker;
         this.source = source;
         this.sheets = sheets;
         this.foreground = foreground;
+        this.reconcileMetadata = reconcileMetadata;
     }
 
     @Override public AiStagedPublisher.Inspection inspect() throws IOException {
@@ -64,16 +76,25 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
         sheets.verifySource(revision);
     }
 
+    @Override public long observedRevision() throws IOException { return sheets.revision(); }
+
     private AiStagedPublisher.Inspection inspect(boolean fresh) throws IOException {
         long revision = sheets.revision();
         require(revision > 0, "AI Sheets revision unavailable");
         if (fresh || revision != metadataRevision) {
-            loadMetadata();
-            if (sheets.revision() != revision) {
-                metadataRevision = -1;
-                throw new IOException("AI Sheets changed during metadata read");
+            metadataRevision = -1;
+            for (int attempt = 0; attempt < 3; attempt++) {
+                loadMetadata();
+                long after = sheets.revision();
+                if (after == revision) {
+                    metadataRevision = revision;
+                    return new AiStagedPublisher.Inspection(revision, source, grids);
+                }
+                if (!reconcileMetadata) throw new IOException("AI Sheets changed during metadata read");
+                require(after > revision, "AI revision regressed");
+                revision = after;
             }
-            metadataRevision = revision;
+            throw new AiStagedPublisher.RevisionNotSettled();
         }
         return new AiStagedPublisher.Inspection(revision, source, grids);
     }
@@ -150,40 +171,91 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
 
     private List<List<String>> readCells(int id, int start, int count, int width) throws IOException {
         try {
-            String sheet = names == null ? null : names.get(id);
-            require(sheet != null, "AI range has no inspected tab");
-            String range = "'" + sheet.replace("'", "''") + "'!A" + (start + 1) + ":"
-                + column(width) + (start + count);
-            JSONArray tabs = sheets(sheets.read(range));
+            JSONArray tabs = sheets(sheets.read(range(id, start, count, width)));
             require(tabs.length() == 1, "Unexpected AI readback tabs");
             JSONObject tab = tabs.getJSONObject(0);
             require(integer(tab.getJSONObject("properties"), "sheetId") == id, "Wrong AI readback tab");
             JSONArray blocks = tab.getJSONArray("data");
             require(blocks.length() == 1, "Unexpected AI readback ranges");
-            JSONObject block = blocks.getJSONObject(0);
-            require(offset(block, "startRow") == start && offset(block, "startColumn") == 0,
-                "Wrong AI readback offsets");
-            JSONArray data = optionalArray(block, "rowData");
-            require(data.length() <= count, "Extra AI readback rows");
-            List<List<String>> rows = new ArrayList<>(count);
-            for (int i = 0; i < count; i++) {
-                JSONArray values = i < data.length() ? optionalArray(data.getJSONObject(i), "values") : EMPTY;
-                require(values.length() <= width, "Extra AI readback cells");
-                List<String> row = new ArrayList<>(width);
-                for (int j = 0; j < width; j++) {
-                    row.add(j < values.length() ? literalCell(values.getJSONObject(j)) : "");
-                }
-                rows.add(row);
-            }
-            return rows;
+            return cells(blocks.getJSONObject(0), start, count, width);
         } catch (JSONException e) {
             throw new IOException("Invalid AI Sheets readback", e);
         }
     }
 
-    @Override public void write(AiStagePlan.Chunk chunk) throws IOException {
+    private String range(int id, int start, int count, int width) throws IOException {
+        String sheet = names == null ? null : names.get(id);
+        require(sheet != null, "AI range has no inspected tab");
+        return "'" + sheet.replace("'", "''") + "'!A" + (start + 1) + ":" + column(width) + (start + count);
+    }
+
+    @Override public void compare(List<AiStagePlan.Chunk> chunks, List<List<List<String>>> expected) throws IOException {
+        require(chunks.size() == expected.size() && !chunks.isEmpty()
+            && chunks.size() <= AiStagePlan.BATCH_CHUNKS + 1, "AI readback batch size");
         try {
-            sheets.write(chunk.rawBytes());
+            List<String> ranges = new ArrayList<>(chunks.size());
+            Map<Long, Integer> pending = new HashMap<>();
+            int count = 0;
+            for (AiStagePlan.Chunk chunk : chunks) {
+                require(pending.put(rangeKey(chunk.sheet, chunk.start), ranges.size()) == null, "Duplicate AI readback range");
+                ranges.add(range(chunk.sheet, chunk.start, chunk.rows.size(), chunk.width()));
+                count += chunk.rows.size() * chunk.width();
+            }
+            require(count <= AiStagePlan.BATCH_CELLS + 1, "AI readback cell budget");
+            JSONArray tabs = sheets(sheets.readRanges(ranges));
+            Set<Integer> seen = new HashSet<>();
+            for (int i = 0; i < tabs.length(); i++) {
+                JSONObject tab = tabs.getJSONObject(i);
+                int id = integer(tab.getJSONObject("properties"), "sheetId");
+                require(seen.add(id), "Duplicate AI readback tab");
+                JSONArray blocks = tab.getJSONArray("data");
+                require(blocks.length() > 0, "Unexpected AI readback ranges");
+                for (int j = 0; j < blocks.length(); j++) {
+                    JSONObject block = blocks.getJSONObject(j);
+                    int start = offset(block, "startRow");
+                    Integer slot = pending.remove(rangeKey(id, start));
+                    require(slot != null, "Unexpected AI readback range");
+                    AiStagePlan.Chunk chunk = chunks.get(slot);
+                    require(cells(block, start, chunk.rows.size(), chunk.width()).equals(expected.get(slot)),
+                        "literal readback mismatch");
+                }
+            }
+            require(pending.isEmpty(), "Incomplete AI readback ranges");
+        } catch (JSONException e) {
+            throw new IOException("Invalid AI Sheets grouped readback", e);
+        }
+    }
+
+    private static long rangeKey(int id, int start) { return ((long) id << 32) | start; }
+
+    private static List<List<String>> cells(JSONObject block, int start, int count, int width)
+            throws IOException, JSONException {
+        require(offset(block, "startRow") == start && offset(block, "startColumn") == 0,
+            "Wrong AI readback offsets");
+        JSONArray data = optionalArray(block, "rowData");
+        require(data.length() <= count, "Extra AI readback rows");
+        List<List<String>> rows = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            JSONArray values = i < data.length() ? optionalArray(data.getJSONObject(i), "values") : EMPTY;
+            require(values.length() <= width, "Extra AI readback cells");
+            List<String> row = new ArrayList<>(width);
+            for (int j = 0; j < width; j++) row.add(j < values.length() ? literalCell(values.getJSONObject(j)) : "");
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    @Override public void write(AiStagePlan.Chunk chunk) throws IOException {
+        writeRaw(chunk.rawBytes());
+    }
+
+    @Override public void writeBatch(List<AiStagePlan.Chunk> chunks) throws IOException {
+        writeRaw(AiStagePlan.rawBatch(chunks));
+    }
+
+    private void writeRaw(byte[] bytes) throws IOException {
+        try {
+            sheets.write(bytes);
         } catch (SheetsRateLimit limited) {
             long seconds = limited.remainingSeconds;
             throw new AiStagedPublisher.QuotaRejected(Math.min(seconds, Long.MAX_VALUE / 1_000) * 1_000);

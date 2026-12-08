@@ -89,8 +89,8 @@ final class AiForegroundStage {
         AiStageSheetsBackend backend = transport.foregroundStageBackend(source, index);
         AiStagedPublisher.Inspection observed = backend.inspect();
         boolean observedRevisions = transport.usesObservedRevisions();
-        if (observedRevisions) backend.verifySource(observed.revision);
-        else require(observed.revision == revision, "Ledger revision changed before AI publication");
+        require(observedRevisions ? observed.revision >= revision : observed.revision == revision,
+            "Ledger revision changed before AI publication");
         int pointer = pointerId(observed.grids);
         String oldPointer = backend.pointer(pointer);
         require(backend.inspect().revision == observed.revision, "AI pointer changed during planning");
@@ -107,8 +107,10 @@ final class AiForegroundStage {
             if (changed(comparable, prior).isEmpty()) {
                 AiStagePlan same = AiStagePlan.foreground(comparable, observed.grids, Collections.emptyMap(),
                     pointer, oldPointer, "check-" + revision, source, previousRevision, observed.revision);
-                AiStagedPublisher.verifyUnchanged(same, backend);
-                saveReceipt(oldPointer, observed.revision, source);
+                long verified = observed.revision;
+                if (observedRevisions) verified = AiStagedPublisher.verifyUnchangedObserved(same, backend);
+                else AiStagedPublisher.verifyUnchanged(same, backend);
+                saveReceipt(oldPointer, verified, source);
                 return "AI tables unchanged and verified.";
             }
         }

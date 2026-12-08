@@ -359,14 +359,16 @@ public final class AndroidRuntimeTest {
         sheets.foregroundFault("lost write");
         sync("foreground-ai-coalesced-resume", sheets, "Sync needs attention");
         assertEquals(1, sheets.aiAllocations());
-        assertEquals(1, sheets.aiValueWrites());
-        assertTrue(AiStageFileJournal.foregroundJournal(instrumentation.getTargetContext()).load().pending);
+        AiStagedPublisher.Progress pending = AiStageFileJournal.foregroundJournal(instrumentation.getTargetContext()).load();
+        assertTrue(pending.pending);
+        assertEquals(pending.pendingCount, sheets.aiValueWrites());
         assertEquals("", sheets.foregroundPointer());
         click("Close");
 
-        sheets.foregroundFault("coalesced write");
+        sheets.foregroundFault("delayed metadata revision");
         sync("foreground-ai-coalesced-pointer-last", sheets, "AI tables unchanged and verified.");
-        assertEquals(17L, sheets.observedRevision());
+        assertEquals(16L, sheets.observedRevision());
+        assertEquals(1, sheets.aiMetadataRaces());
         assertEquals(1, sheets.aiAllocations());
         assertEquals(appends, sheets.appends());
         assertEquals(staged, sheets.aiGridIds());
@@ -383,6 +385,11 @@ public final class AndroidRuntimeTest {
         visible("AI publication stopped at pointer preflight.");
         assertEquals(pointer, sheets.foregroundPointer());
         assertEquals(1, sheets.aiPointerWrites());
+    }
+
+    @Test public void privateObservedPublicationFinishes4079CopiesAnd122Chunks() throws Exception {
+        org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
+        AndroidStageProtocol.runObservedScale(instrumentation.getTargetContext());
     }
 
     @Test public void privateAcceptanceRejectsOtherWorkbooksBeforeWrites() throws Exception {

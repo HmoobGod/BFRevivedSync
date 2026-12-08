@@ -26,6 +26,9 @@ final class AiStagePlan {
     static final int MAX_BYTES = 450_000;
     static final int MAX_ROWS = 1_200;
     static final int MAX_CELLS = 20_000;
+    static final int BATCH_CHUNKS = 4;
+    static final int BATCH_CELLS = 45_000;
+    static final int BATCH_RAW_BYTES = 1_800_000;
     private static final long BOOK_CELLS = 10_000_000;
     private static final String SCHEMA = "bf-ai-stage-v1";
     private static final String INCREMENTAL_SCHEMA = "bf-ai-stage-v2";
@@ -386,6 +389,36 @@ final class AiStagePlan {
 
     private static final byte[] RAW_SUFFIX =
         "]}],\"includeValuesInResponse\":false,\"valueInputOption\":\"RAW\"}".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] RAW_ARRAY_PREFIX = "{\"data\":[".getBytes(StandardCharsets.US_ASCII);
+
+    static byte[] rawBatch(List<Chunk> chunks) throws IOException {
+        require(!chunks.isEmpty() && chunks.size() <= BATCH_CHUNKS, "AI RAW batch size");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(RAW_ARRAY_PREFIX);
+        for (int i = 0; i < chunks.size(); i++) {
+            byte[] bytes = chunks.get(i).bytes;
+            require(bytes != null, "Read-only retained chunk");
+            if (i > 0) out.write(',');
+            // Each canonical individual body contains one data entry.
+            int entryLength = bytes.length - RAW_ARRAY_PREFIX.length - RAW_SUFFIX.length + 2;
+            out.write(bytes, RAW_ARRAY_PREFIX.length, entryLength);
+        }
+        out.write(RAW_SUFFIX, 2, RAW_SUFFIX.length - 2);
+        require(out.size() <= BATCH_RAW_BYTES, "AI RAW batch payload");
+        return out.toByteArray();
+    }
+
+    static int batchEnd(List<Chunk> chunks, int start) {
+        int end = start, cells = 0;
+        while (end < chunks.size() && end - start < BATCH_CHUNKS) {
+            Chunk chunk = chunks.get(end);
+            int size = chunk.rows.size() * chunk.width();
+            if (cells + size > BATCH_CELLS) break;
+            cells += size;
+            end++;
+        }
+        return end;
+    }
 
     private static byte[] rawPrefix(int sheet, int start, int end, int width) {
         return ("{\"data\":[{\"dataFilter\":{\"gridRange\":{\"endColumnIndex\":" + width + ",\"endRowIndex\":" + end

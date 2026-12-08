@@ -1,6 +1,7 @@
 package com.hmoobgod.bfrevivedsync;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -12,6 +13,15 @@ final class AiStagedPublisher {
     interface Backend {
         Inspection inspect() throws IOException;
         default Inspection inspectFresh() throws IOException { return inspect(); }
+        default long observedRevision() throws IOException { return inspect().revision; }
+        default void compare(List<AiStagePlan.Chunk> chunks, List<List<List<String>>> expected) throws IOException {
+            for (int i = 0; i < chunks.size(); i++)
+                require(expected.get(i).equals(read(chunks.get(i))), "literal readback mismatch");
+        }
+        default void writeBatch(List<AiStagePlan.Chunk> chunks) throws IOException {
+            require(chunks.size() == 1, "Grouped AI writes unavailable");
+            write(chunks.get(0));
+        }
         default void verifySource(long revision) throws IOException { throw new IOException("AI source proof unavailable"); }
 
         /** Return a rectangular grid of literal string cells. Reject formulas, notes and other nonliteral data. */
@@ -49,6 +59,10 @@ final class AiStagedPublisher {
 
     static final class RevisionNotSettled extends IOException {
         RevisionNotSettled() { super("revision not settled; pending retained"); }
+    }
+
+    static final class ObservationMoved extends IOException {
+        ObservationMoved(String message) { super(message); }
     }
 
     static final class PublicationFailure extends IOException {
@@ -102,12 +116,18 @@ final class AiStagedPublisher {
         final int next;
         final long revision;
         final boolean pending;
+        final int pendingCount;
 
         Progress(String plan, int next, long revision, boolean pending) {
+            this(plan, next, revision, pending ? 1 : 0);
+        }
+
+        Progress(String plan, int next, long revision, int pendingCount) {
             this.plan = plan;
             this.next = next;
             this.revision = revision;
-            this.pending = pending;
+            this.pending = pendingCount > 0;
+            this.pendingCount = pendingCount;
         }
     }
 
@@ -211,7 +231,38 @@ final class AiStagedPublisher {
         return new Receipt(plan.generation, revision);
     }
 
-    /** Drive versions are observation fences. Each write is confirmed by Sheets data and the pointer comes last. */
+    /** Read-only proofs may be repeated across a delayed version change. Writes are never repeated here. */
+    private long observe(long minimum, Proof proof) throws IOException {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            long before = inspect(true);
+            require(before >= minimum, "AI revision regressed");
+            boolean complete;
+            try {
+                proof.check(before);
+                complete = true;
+            } catch (ObservationMoved moved) {
+                complete = false;
+            }
+            long after = backend.observedRevision();
+            require(after >= before, "AI revision regressed");
+            if (complete && after == before) return after;
+            minimum = after;
+        }
+        throw new RevisionNotSettled();
+    }
+
+    private interface Proof { void check(long revision) throws IOException; }
+
+    static long verifyUnchangedObserved(AiStagePlan plan, Backend backend) throws IOException {
+        require(plan.chunks.isEmpty(), "AI unchanged verification has new tables");
+        AiStagedPublisher publisher = new AiStagedPublisher(plan, backend, null);
+        return publisher.observe(plan.revision, revision -> {
+            backend.verifySource(revision);
+            publisher.confirmedRows();
+            publisher.match(plan.pointer, publisher.oldPointer());
+        });
+    }
+
     private Receipt publishObserved() throws IOException {
         String phase = "recovery journal";
         try {
@@ -219,50 +270,65 @@ final class AiStagedPublisher {
             int total = pointerIndex + 1;
             Progress progress = journal.load();
             int next = progress == null ? 0 : progress.next;
+            int pending = progress == null ? 0 : progress.pendingCount;
             require(progress == null || (plan.fingerprint.equals(progress.plan) && next >= 0 && next <= total
-                && progress.revision >= plan.sourceRevision && !(progress.pending && next == total)), "journal does not match plan");
-            long minimum = progress == null ? plan.sourceRevision : progress.revision;
+                && pending >= 0 && pending <= AiStagePlan.BATCH_CHUNKS && pending <= total - next
+                && (pending == 0 || next + pending <= pointerIndex || (next == pointerIndex && pending == 1))
+                && progress.revision >= plan.sourceRevision), "journal does not match plan");
+
             phase = progress == null ? "staged grid and source preflight" : "pending or completed ranges";
-            if (progress != null && progress.pending) next++;
-            long revision = inspect(true);
-            require(revision >= minimum, "AI revision regressed");
-            verifyObservedCheckpoint(next, revision);
-            if (progress == null) {
-                for (AiStagePlan.Chunk chunk : plan.chunks) match(chunk, blank(chunk));
-                verifiedRetained();
-                stable(revision);
-            }
+            final int verified = next + pending;
+            long revision = observe(progress == null ? plan.sourceRevision : progress.revision, observed -> {
+                backend.verifySource(observed);
+                if (verified == total) {
+                    confirmedRows();
+                    match(plan.pointer, plan.pointer.rows);
+                } else {
+                    compareConfirmed(plan.chunks.subList(0, verified));
+                    match(plan.pointer, oldPointer());
+                }
+            });
+            next = verified;
             save(next, revision, false);
 
             while (next < total) {
-                AiStagePlan.Chunk chunk = part(next);
-                phase = next == pointerIndex ? "pointer preflight" : "preflight for chunk " + (next + 1) + " of " + pointerIndex;
-                long before = inspect(true);
-                require(before >= revision, "AI revision regressed");
-                if (before != revision) verifyObservedCheckpoint(next, before);
-                if (chunk == plan.pointer) {
-                    backend.verifySource(before);
-                    verifiedRows();
-                } else match(chunk, blank(chunk));
-                match(plan.pointer, oldPointer());
-                stable(before);
-                save(next, before, true);
+                boolean pointer = next == pointerIndex;
+                int end = pointer ? total : AiStagePlan.batchEnd(plan.chunks, next);
+                List<AiStagePlan.Chunk> batch = pointer ? Collections.singletonList(plan.pointer)
+                    : plan.chunks.subList(next, end);
+                String label = pointer ? "pointer" : "chunks " + (next + 1) + "–" + end + " of " + pointerIndex;
+                phase = label + " preflight";
+                long before = observe(revision, observed -> {
+                    if (pointer) {
+                        backend.verifySource(observed);
+                        confirmedRows();
+                        match(plan.pointer, oldPointer());
+                    } else compareWithPointer(batch, true);
+                });
+                journal.save(new Progress(plan.fingerprint, next, before, batch.size()));
                 try {
-                    stable(before);
+                    if (backend.observedRevision() != before) throw new RevisionNotSettled();
                 } catch (IOException preflight) {
-                    // This call has not reached the transport, so the intent may be disarmed.
+                    // Nothing has reached Sheets, so this pending marker can be disarmed.
                     save(next, before, false);
                     throw preflight;
                 }
-                phase = next == pointerIndex ? "pointer write and readback" : "write and readback of chunk " + (next + 1) + " of " + pointerIndex;
+                phase = label + " write and readback";
                 try {
-                    backend.write(chunk);
-                } catch (QuotaRejected rejection) {
+                    backend.writeBatch(batch);
+                } catch (QuotaRejected rejected) {
                     save(next, before, false);
-                    throw rejection;
+                    throw rejected;
                 }
-                revision = verifyObservedWrite(chunk, before);
-                save(++next, revision, false);
+                revision = observe(before, observed -> {
+                    if (pointer) {
+                        backend.verifySource(observed);
+                        confirmedRows();
+                        match(plan.pointer, plan.pointer.rows);
+                    } else compareWithPointer(batch, false);
+                });
+                next = end;
+                save(next, revision, false);
             }
             return new Receipt(plan.generation, revision);
         } catch (IOException e) {
@@ -270,33 +336,29 @@ final class AiStagedPublisher {
         }
     }
 
-    private void verifyObservedCheckpoint(int next, long revision) throws IOException {
-        backend.verifySource(revision);
-        if (next > plan.chunks.size()) {
-            verifiedRows();
-            match(plan.pointer, plan.pointer.rows);
-        } else {
-            for (int i = 0; i < next; i++) match(part(i), part(i).rows);
-            match(plan.pointer, oldPointer());
-        }
-        stable(revision);
+    private void confirmedRows() throws IOException {
+        compareConfirmed(plan.chunks);
+        compareConfirmed(plan.retained);
     }
 
-    private long verifyObservedWrite(AiStagePlan.Chunk chunk, long minimum) throws IOException {
-        for (int attempt = 0; attempt < 2; attempt++) {
-            long revision = inspect(true);
-            require(revision >= minimum, "AI revision regressed");
-            match(chunk, chunk.rows);
-            if (chunk == plan.pointer) {
-                backend.verifySource(revision);
-                verifiedRows();
-            } else match(plan.pointer, oldPointer());
-            long after = inspect();
-            if (after == revision) return after;
-            require(after > revision, "AI revision regressed");
-            minimum = after;
+    private void compareConfirmed(List<AiStagePlan.Chunk> chunks) throws IOException {
+        for (int start = 0; start < chunks.size();) {
+            int end = AiStagePlan.batchEnd(chunks, start);
+            List<AiStagePlan.Chunk> batch = chunks.subList(start, end);
+            List<List<List<String>>> expected = new ArrayList<>(batch.size());
+            for (AiStagePlan.Chunk chunk : batch) expected.add(chunk.rows);
+            backend.compare(batch, expected);
+            start = end;
         }
-        throw new RevisionNotSettled();
+    }
+
+    private void compareWithPointer(List<AiStagePlan.Chunk> batch, boolean empty) throws IOException {
+        List<AiStagePlan.Chunk> ranges = new ArrayList<>(batch);
+        List<List<List<String>>> expected = new ArrayList<>(batch.size() + 1);
+        for (AiStagePlan.Chunk chunk : batch) expected.add(empty ? blank(chunk) : chunk.rows);
+        ranges.add(plan.pointer);
+        expected.add(oldPointer());
+        backend.compare(ranges, expected);
     }
 
     private Progress save(int next, long revision, boolean pending) throws IOException {

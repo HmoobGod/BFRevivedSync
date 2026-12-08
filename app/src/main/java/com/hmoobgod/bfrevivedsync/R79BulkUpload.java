@@ -18,15 +18,18 @@ final class R79BulkUpload {
     interface Clock { long now(); }
     interface Sleeper { void sleep(long millis)throws InterruptedException; }
     static final class Pacer {
+        enum Lane { SHEETS_READ, SHEETS_WRITE, DRIVE_REVISION }
         private final Clock clock;
         private final Sleeper sleeper;
-        private long next;
+        private final long[] next = new long[Lane.values().length];
         Pacer(Clock clock,Sleeper sleeper){this.clock=clock;this.sleeper=sleeper;}
-        synchronized void await()throws IOException {
-            long remaining=next-clock.now();
-            try{while(remaining>0){sleeper.sleep(remaining);remaining=next-clock.now();}}
+        void await()throws IOException { await(Lane.SHEETS_READ); }
+        synchronized void await(Lane lane)throws IOException {
+            int slot=lane.ordinal();
+            long remaining=next[slot]-clock.now();
+            try{while(remaining>0){sleeper.sleep(remaining);remaining=next[slot]-clock.now();}}
             catch(InterruptedException e){Thread.currentThread().interrupt();throw new InterruptedIOException("Sheets pacing interrupted");}
-            next=clock.now()+REQUEST_SPACING_MS;
+            next[slot]=clock.now()+(lane==Lane.DRIVE_REVISION?250:REQUEST_SPACING_MS);
         }
     }
 

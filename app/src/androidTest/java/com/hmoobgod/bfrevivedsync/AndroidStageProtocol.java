@@ -32,6 +32,102 @@ final class AndroidStageProtocol {
     private static final String LONG_ID = "12345678901234567890123456789012";
     private static final long REVISION = 221;
 
+    static void runObservedScale(Context context) throws Exception {
+        long[] clock = {0};
+        R79BulkUpload.Pacer pace = new R79BulkUpload.Pacer(() -> clock[0], delay -> clock[0] += delay);
+        pace.await(R79BulkUpload.Pacer.Lane.SHEETS_READ);
+        pace.await(R79BulkUpload.Pacer.Lane.SHEETS_WRITE);
+        pace.await(R79BulkUpload.Pacer.Lane.DRIVE_REVISION);
+        assertEquals(0L, clock[0]);
+        pace.await(R79BulkUpload.Pacer.Lane.DRIVE_REVISION);
+        assertEquals(250L, clock[0]);
+        pace.await(R79BulkUpload.Pacer.Lane.SHEETS_READ);
+        pace.await(R79BulkUpload.Pacer.Lane.SHEETS_WRITE);
+        assertEquals(1100L, clock[0]);
+
+        int copies = 4079;
+        Map<String, List<List<String>>> tables = fixture(copies);
+        int[][] shapes = {{4080,10},{4098,8},{20,2},{68,15},{331,5},{401,11},{4080,68},{114213,6}};
+        for (int i = 0; i < NAMES.size(); i++) {
+            String name = NAMES.get(i);
+            int length = shapes[i][0], width = shapes[i][1];
+            if (name.equals("Metadata")) {
+                setStageRevision(tables, 18);
+                List<List<String>> meta = new ArrayList<>(tables.get(name));
+                while (meta.size() < length) meta.add(Arrays.asList("synthetic_" + meta.size(), "value"));
+                tables.put(name, meta);
+                continue;
+            }
+            boolean membership = name.equals("Current roster") || name.equals("Unit builds");
+            List<List<String>> rows = new ArrayList<>(length);
+            List<String> header = header(width);
+            if (membership) header.set(0, "copy_id");
+            rows.add(header);
+            List<String> literal = new ArrayList<>(Collections.nCopies(width, ""));
+            literal.set(0, "=synthetic literal");
+            literal.set(width - 1, "synthetic");
+            for (int row = 1; row < length; row++) {
+                if (membership) {
+                    List<String> member = new ArrayList<>(literal);
+                    member.set(0, Integer.toString(row));
+                    rows.add(member);
+                } else rows.add(literal);
+            }
+            tables.put(name, rows);
+        }
+        List<AiStagePlan.Grid> layout = new ArrayList<>(Arrays.asList(
+            new AiStagePlan.Grid(1, 2000, 12, "manual"),
+            new AiStagePlan.Grid(19, 2, 2, "manual"),
+            new AiStagePlan.Grid(901, 1, 1, "pointer")));
+        Map<String, Integer> targets = new HashMap<>();
+        for (String name : NAMES) stageTarget(tables, layout, targets, name, 20_000 + targets.size(), "live-scale");
+        AiStagePlan plan = AiStagePlan.foreground(tables, layout, targets, 901, "", "live-scale", hex('a'), 18, 19);
+        assertEquals(122, plan.chunks.size());
+        SpreadsheetFixture sheets = new SpreadsheetFixture(true, true);
+        AiStageSheetsBackend backend = sheets.observedStage(plan);
+        File receipt = new File(context.getNoBackupFilesDir(), "ai-observed-scale-test.json");
+        AiStageFileJournal journal = new AiStageFileJournal(receipt);
+        journal.clear();
+        // The v88 journal recorded only one pending chunk. Its response had not been reconciled.
+        journal.save(new AiStagedPublisher.Progress(plan.fingerprint, 0, 18, true));
+        assertEquals(1, new AiStageFileJournal(receipt).load().pendingCount);
+        sheets.foregroundFault("lost write");
+        long start = SystemClock.elapsedRealtime();
+        assertThrows(java.net.SocketTimeoutException.class, () -> AiStagedPublisher.publishObserved(plan, backend, journal));
+        assertEquals(1, sheets.aiMetadataRaces());
+        assertEquals(19L, sheets.observedRevision());
+        assertTrue("Recover the committed range without scanning unwritten ranges", sheets.aiLiteralReadsAtNextBatch() <= 4);
+        AiStagedPublisher.Progress pending = new AiStageFileJournal(receipt).load();
+        assertEquals(1, pending.next);
+        assertTrue(pending.pendingCount > 1);
+        assertEquals(1 + pending.pendingCount, sheets.aiValueWrites());
+        assertEquals("", sheets.foregroundPointer());
+
+        sheets.foregroundFault("quota");
+        assertThrows(AiStagedPublisher.QuotaRejected.class, () -> AiStagedPublisher.publishObserved(plan, backend,
+            new AiStageFileJournal(receipt)));
+        assertFalse(journal.load().pending);
+        assertEquals(1 + pending.pendingCount, sheets.aiValueWrites());
+        sheets.foregroundFault("coalesced write");
+        AiStagedPublisher.Receipt result = AiStagedPublisher.publishObserved(plan, backend, new AiStageFileJournal(receipt));
+        assertEquals(21L, result.revision);
+        assertEquals(122, sheets.aiValueWrites());
+        assertEquals(122, sheets.aiWritesAtFirstPointer());
+        assertEquals(1, sheets.aiPointerWrites());
+        assertEquals(targets.values().size(), sheets.aiGridIds().size());
+        assertEquals(copies + 1, sheets.verifiedAiTables().get("Current roster").size());
+        assertEquals(plan.pointer.rows.get(0).get(0), sheets.foregroundPointer());
+        int writes = sheets.writes(), reads = sheets.aiLiteralReads();
+        assertTrue("Use bounded multi-range reads", reads < 165);
+        assertTrue("Use bounded multi-range writes", writes < 42);
+        Log.i("BF-Sync-Benchmark", "observed-publication-4079 copies=" + copies + " data_chunks=" + plan.chunks.size()
+            + " reads_before_first_new_post=" + sheets.aiLiteralReadsAtNextBatch()
+            + " literal_gets=" + reads + " new_posts=" + writes + " wall_ms=" + (SystemClock.elapsedRealtime() - start));
+        AiStagedPublisher.publishObserved(plan, backend, new AiStageFileJournal(receipt));
+        assertEquals("Completed replay writes nothing", writes, sheets.writes());
+        journal.clear();
+    }
+
     static void runSheetsWire() throws IOException {
         AiStagePlan staged = plan(fixture(3), "new", hex('a'), REVISION, true);
         GoogleSheetsTransport live = new GoogleSheetsTransport(GoogleSheetsTransport.STAGED_TEST_WORKBOOK,
