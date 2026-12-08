@@ -454,10 +454,28 @@ public final class AndroidRuntimeTest {
         assertEquals("", sheets.foregroundPointer());
         click("Close");
 
-        sheets.foregroundFault("delayed metadata revision");
         Context context = instrumentation.getTargetContext();
         String scope = AiForegroundStage.pendingScope(context, SpreadsheetFixture.TRACKER);
         assertNotNull(scope);
+        int beforeTransient=sheets.writes();
+        sheets.foregroundFault("revision unavailable 503");
+        org.junit.Assert.assertThrows(SheetsTransientFailure.class,()->AiBackgroundPublication.resumeAuthorized(
+            context,SpreadsheetFixture.TRACKER,scope,sheets.transport(),()->{}));
+        assertEquals(beforeTransient,sheets.writes());
+        assertEquals(scope,AiForegroundStage.pendingScope(context,SpreadsheetFixture.TRACKER));
+        int beforeStopReads=sheets.reads();
+        org.junit.Assert.assertThrows(java.io.IOException.class,()->AiBackgroundPublication.resumeAuthorized(
+            context,SpreadsheetFixture.TRACKER,scope,sheets.transport(),()->{throw new AiStagedPublisher.WorkStopped();}));
+        assertEquals(beforeStopReads,sheets.reads());assertEquals(beforeTransient,sheets.writes());
+        sheets.foregroundFault("unavailable after write");
+        org.junit.Assert.assertThrows(SheetsTransientFailure.class,()->AiBackgroundPublication.resumeAuthorized(
+            context,SpreadsheetFixture.TRACKER,scope,sheets.transport(),()->{}));
+        assertEquals(beforeTransient+1,sheets.writes());
+        assertTrue(AiStageFileJournal.foregroundJournal(context).load().pending);
+        assertEquals(scope,AiForegroundStage.pendingScope(context,SpreadsheetFixture.TRACKER));
+        assertEquals("",sheets.foregroundPointer());
+        // Reconcile the already committed group instead of reposting it.
+        sheets.foregroundFault("delayed metadata revision");
         assertTrue(AiBackgroundPublication.resumeAuthorized(context, SpreadsheetFixture.TRACKER, scope,
             sheets.transport(), () -> {}));
         assertNull(AiForegroundStage.pendingScope(context, SpreadsheetFixture.TRACKER));

@@ -282,7 +282,13 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             if(version<=0)throw new IOException("Tracker revision unavailable");
             revisions.add(version);return version;
         }catch(SheetsRateLimit | AiStagedPublisher.WorkStopped stopped){throw stopped;}
-        catch(IOException|JSONException|NumberFormatException unavailable){revisionUnavailable=true;return -1;}
+        catch(IOException unavailable){
+            // Observed proof cannot proceed across a lost revision read. Preserve
+            // typed transport failures so a later authorized worker can reconcile.
+            if(observedRevisions&&SheetsTransientFailure.retryable(unavailable))throw unavailable;
+            revisionUnavailable=true;return -1;
+        }
+        catch(JSONException|NumberFormatException unavailable){revisionUnavailable=true;return -1;}
     }
     @Override public R80BulkIndex readBulkIndex(String scope)throws IOException{
         long before=revision();
@@ -685,6 +691,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             if(body!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json; charset=utf-8");c.setFixedLengthStreamingMode(body.length);try(OutputStream out=c.getOutputStream()){out.write(body);}}
             int code=c.getResponseCode();
             if(code==429)throw QUOTA.record(c.getHeaderField("Retry-After"));
+            if(SheetsTransientFailure.unavailable(code))throw new SheetsTransientFailure(code);
             if(code<200||code>=300)throw new IOException("Sheets request failed (HTTP "+code+")");
             try(InputStream raw=c.getInputStream();InputStream in="gzip".equalsIgnoreCase(c.getContentEncoding())?new java.util.zip.GZIPInputStream(raw):raw;ByteArrayOutputStream out=new ByteArrayOutputStream()){
                 byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>EvidenceStore.LIMIT)throw new PagedSheetRead.TooLarge();out.write(buf,0,n);}JSONObject result=new JSONObject(out.toString("UTF-8"));success=true;return result;

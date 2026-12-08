@@ -239,6 +239,9 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
             if ("GET".equals(method)) {
                 reads++;
                 if ("www.googleapis.com".equals(uri.getHost()) && path.equals("/drive/v3/files/" + TRACKER)) {
+                    if(foreground!=null && foreground.fault.equals("revision unavailable 503")){
+                        foreground.fault="";return new Reply(503,new JSONObject());
+                    }
                     return ok(new JSONObject().put("id", TRACKER).put("version", Long.toString(revision)).put("trashed", false));
                 }
                 require("sheets.googleapis.com".equals(uri.getHost()), "Unexpected fixture GET host");
@@ -500,6 +503,9 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
             if (fault.equals("lost write")) {
                 fault = "";
                 throw new SocketTimeoutException("Synthetic AI values response lost after commit");
+            }
+            if(fault.equals("unavailable after write")){
+                fault="";return new Reply(503,new JSONObject());
             }
             return ok(new JSONObject());
         }

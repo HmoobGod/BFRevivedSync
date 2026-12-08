@@ -98,7 +98,13 @@ public final class AiBackgroundPublication extends Worker {
         } catch (InterruptedException stopped) {
             Thread.currentThread().interrupt();
             return Result.failure();
-        } catch (IOException | ExecutionException | RuntimeException rejected) {
+        } catch (IOException rejected) {
+            // A fresh worker must recover the pending intent/journal, not replay
+            // a network request. Revoked opt-in or cancellation still stops it.
+            return SheetsTransientFailure.retryable(rejected) && !isStopped()
+                && !Thread.currentThread().isInterrupted() && enabled(context, tracker)
+                ? Result.retry() : Result.failure();
+        } catch (ExecutionException | RuntimeException rejected) {
             return Result.failure();
         } finally {
             MainActivity.releaseBackgroundStorage();

@@ -83,7 +83,7 @@ final class AiStagedPublisher {
 
     static IOException during(String phase, IOException error) {
         if (error instanceof PublicationFailure || error instanceof QuotaRejected || error instanceof SheetsRateLimit
-            || error instanceof RevisionNotSettled || error instanceof java.net.SocketTimeoutException) return error;
+            || error instanceof RevisionNotSettled || SheetsTransientFailure.retryable(error)) return error;
         return new PublicationFailure(phase, error);
     }
 
