@@ -26,6 +26,14 @@ public final class R94ReconcileTest {
         check(!R94Reconcile.prove(220,1,()->220,()->true,()->true).publication,"unsettled revision blocks");
         long[] versions={221,221,222};int[] i={0};
         check(!R94Reconcile.prove(220,1,()->versions[i[0]++],()->false,()->true).publication,"concurrent change blocks");
+        R94Reconcile.Result coalesced=R94Reconcile.proveObserved(10,()->12,()->true);
+        check(coalesced.publication&&coalesced.revision==12,"75 confirmed appends need no 75-version increment");
+        check(R94Reconcile.proveObserved(14,()->14,()->true).publication,"unchanged Drive version with exact source");
+        long[] delayed={14,15,15};int[] j={0},proofs={0};
+        check(R94Reconcile.proveObserved(14,()->delayed[j[0]++],()->{proofs[0]++;return true;}).publication
+            &&proofs[0]==2,"delayed revision restarts the exact read-only proof");
+        check(!R94Reconcile.proveObserved(15,()->15,()->false).publication,"same-version edit fails exact source");
+        check(!R94Reconcile.proveObserved(15,()->14,()->true).publication,"revision regression fails closed");
         List<String> account=row("counter");account.set(2,"ACCOUNT");
         List<String> unit=row("unit");unit.set(2,"UNITS");
         check(R94Reconcile.accountOnly(Arrays.asList(account,account)),"counter-only repair eligible");

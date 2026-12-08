@@ -20,8 +20,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -46,17 +48,25 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private String corruptRange;
     private final Stage stage;
     private final Foreground foreground;
+    private final boolean observedRevisions;
 
     SpreadsheetFixture() { this(false); }
 
     SpreadsheetFixture(boolean ai) {
+        this(ai, false);
+    }
+
+    SpreadsheetFixture(boolean ai, boolean observedRevisions) {
         stage = null;
         foreground = ai ? new Foreground() : null;
+        this.observedRevisions = observedRevisions;
+        if (observedRevisions) revision = 10;
     }
 
     SpreadsheetFixture(AiStagePlan plan) {
         stage = new Stage(plan);
         foreground = null;
+        observedRevisions = false;
         revision = plan.revision;
     }
 
@@ -68,6 +78,14 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     synchronized void foregroundFault(String value) { foreground.fault = value; }
     synchronized int aiValueWrites() { return foreground.valueWrites; }
     synchronized int aiPointerWrites() { return foreground.pointerWrites; }
+    synchronized int aiAllocations() { return foreground.allocations; }
+    synchronized Set<Integer> aiGridIds() {
+        Set<Integer> ids = new HashSet<>(foreground.grids.keySet());
+        ids.remove(foreground.pointerId);
+        return ids;
+    }
+    synchronized long observedRevision() { return revision; }
+    synchronized void advanceObservedRevision(long value) { revision = value; }
     synchronized String foregroundPointer() { return foreground.pointer(); }
     synchronized Map<String,List<List<String>>> verifiedAiTables() throws JSONException { return foreground.verifiedTables(); }
 
@@ -84,7 +102,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         long[] ticks = {0L};
         return new GoogleSheetsTransport(stage == null ? TRACKER : GoogleSheetsTransport.STAGED_TEST_WORKBOOK,
             () -> "synthetic-token", this,
-            new R79BulkUpload.Pacer(() -> ticks[0], delay -> ticks[0] += delay), foreground != null);
+            new R79BulkUpload.Pacer(() -> ticks[0], delay -> ticks[0] += delay), foreground != null, observedRevisions);
     }
 
     @Override public HttpsURLConnection open(URL url) {
@@ -170,7 +188,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                         && target.getInt("endRowIndex") == roster.size(), "Wrong managed grid");
                     roster = rows(entry.getJSONArray("values"), R88Projection.WIDTH, false);
                     rosterWrites++;
-                    revision++;
+                    if (!observedRevisions) revision++;
                     return ok(new JSONObject());
                 }
             }
@@ -189,8 +207,8 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         require(!batch.isEmpty(), "Empty ledger append");
         int start = ledger.size() + 1;
         ledger.addAll(batch);
-        revision++;
         appends++;
+        if (!observedRevisions || appends <= 2) revision++;
         String cells = "A" + start + ":L" + ledger.size();
         if (fault == Fault.CORRUPT_APPEND_READBACK) corruptRange = "'" + SheetsSnapshot.TAB + "'!" + cells;
         return ok(new JSONObject().put("updates", new JSONObject()
@@ -219,7 +237,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                 rosterWrites++;
             } else throw new AssertionError("Unmodeled roster request");
         }
-        revision++;
+        if (!observedRevisions) revision++;
         return ok(new JSONObject());
     }
 
@@ -271,7 +289,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         private final Pattern range = Pattern.compile("'(BF AI [^']+)'!A([1-9][0-9]*):([A-Z]+)([1-9][0-9]*)");
         private final Map<Integer, AiStagePlan.Grid> grids = new HashMap<>();
         private final Map<Integer, List<List<String>>> values = new HashMap<>();
-        int valueWrites, pointerWrites;
+        int valueWrites, pointerWrites, allocations;
         String fault = "";
 
         Foreground() { add(new AiStagePlan.Grid(pointerId, 1, 1, "pointer")); }
@@ -301,7 +319,8 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                 JSONObject location = new JSONObject().put("sheetId", grid.id);
                 JSONObject marker = new JSONObject().put("metadataKey", AiStageSheetsBackend.OWNER_KEY)
                     .put("metadataValue", grid.owner).put("location", location);
-                tabs.put(new JSONObject().put("properties", properties(title(grid), grid.id, grid.cols, grid.rows))
+                tabs.put(new JSONObject().put("properties", properties(title(grid), grid.id, grid.cols, grid.rows)
+                    .put("hidden", grid.id != pointerId))
                     .put("developerMetadata", new JSONArray().put(marker)));
             }
             if (fault.equals("stale revision")) { revision++; fault = ""; }
@@ -329,7 +348,8 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                 additions.add(grid);
             }
             for (AiStagePlan.Grid grid : additions) add(grid);
-            revision++;
+            allocations++;
+            if (!observedRevisions) revision++;
             if (fault.equals("lost allocation")) {
                 fault = "";
                 throw new SocketTimeoutException("Synthetic allocation response lost after commit");
@@ -353,7 +373,19 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                 pointerWrites++;
                 verifiedTables();
             } else valueWrites++;
-            revision++;
+            if (!observedRevisions) revision++;
+            if (fault.equals("coalesced write")) { revision += 2; fault = ""; }
+            if (fault.equals("unversioned ledger edit") && grid.id != pointerId) {
+                for (int i = 1; i < ledger.size(); i++) {
+                    if ("level".equals(ledger.get(i).get(7))) {
+                        List<String> edited = new ArrayList<>(ledger.get(i));
+                        edited.set(8, "149");
+                        ledger.set(i, edited);
+                        break;
+                    }
+                }
+                fault = "";
+            }
             if (fault.equals("lost write")) {
                 fault = "";
                 throw new SocketTimeoutException("Synthetic AI values response lost after commit");

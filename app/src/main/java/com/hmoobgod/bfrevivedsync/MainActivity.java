@@ -2529,7 +2529,12 @@ public final class MainActivity extends Activity {
                 }
                 }
             }catch(SheetsRateLimit limited){problem=true;compact=null;message=limited.status()+(bulkOperation?" "+bulkProgress.summary()+" Tap Sync All again after the pause to reconcile existing rows.":"");}
-            catch(java.io.IOException|RuntimeException e){problem=true;compact=null;message=bulkOperation?R79BulkUpload.failure(e,transport.attemptedWrite())+" "+bulkProgress.summary()+(transport.attemptedWrite()?" Committed rows retained. Tap Sync All to reconcile before any new append.":" Existing history retained. Tap Sync All to retry."):"Tracker operation failed or could not be confirmed. Saved history retained. Verify OAuth, per-file grant and Sheets API.";}
+            catch(java.io.IOException|RuntimeException e){
+                problem=true;compact=null;
+                String failure=AiStagedPublisher.failureDetail(e);
+                if(failure==null)failure=R79BulkUpload.failure(e,transport.attemptedWrite());
+                message=bulkOperation?failure+" "+bulkProgress.summary()+(transport.attemptedWrite()?" Committed rows retained. Tap Sync All to reconcile before any new append.":" Existing history retained. Tap Sync All to retry."):"Tracker operation failed or could not be confirmed. Saved history retained. Verify OAuth, per-file grant and Sheets API.";
+            }
             finally{STORE_WORK.set(false);}
             if(problem&&ai!=null&&transport.usesLiveForegroundAi()){
                 try{AiBackgroundPublication.schedule(getApplicationContext(),target);}

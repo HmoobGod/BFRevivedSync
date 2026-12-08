@@ -39,8 +39,10 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.lang.reflect.Field;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -325,6 +327,62 @@ public final class AndroidRuntimeTest {
         visible("My Summoner sign-in is required");
         assertEquals(writes, sheets.writes());
         assertEquals(reads, sheets.reads());
+    }
+
+    @Test public void privateSyncRecoversCoalescedRevisionsAndExistingGrids() throws Exception {
+        org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
+        int copies = 1201;
+        SpreadsheetFixture sheets = new SpreadsheetFixture(true, true);
+        launchFixture(200, copies, true, profile(copies, 140));
+        Field authorization = MainActivity.class.getDeclaredField("sheetsAuthorization");
+        authorization.setAccessible(true);
+        instrumentation.runOnMainSync(() -> {
+            try { authorization.set(activity, (Runnable) () -> activity.syncAuthorizedSheets(sheets.transport())); }
+            catch (IllegalAccessException e) { throw new AssertionError(e); }
+        });
+        sheets.foregroundFault("lost allocation");
+        sync("foreground-ai-coalesced-allocation", sheets, "Sync needs attention");
+        assertTrue("Many appends share only two Drive increments", sheets.appends() > 2);
+        assertEquals(12L, sheets.observedRevision());
+        assertEquals("Roster write has exact readback at the same revision", 1, sheets.rosterWrites());
+        assertRoster(sheets, copies, "140");
+        assertEquals(1, sheets.aiAllocations());
+        Set<Integer> staged = new HashSet<>();
+        for (int id = 20_000; id < 20_008; id++) staged.add(id);
+        assertEquals(staged, sheets.aiGridIds());
+        assertEquals("", sheets.foregroundPointer());
+        assertEquals(0, sheets.aiValueWrites());
+        click("Close");
+
+        int appends = sheets.appends();
+        sheets.advanceObservedRevision(15);
+        sheets.foregroundFault("lost write");
+        sync("foreground-ai-coalesced-resume", sheets, "Sync needs attention");
+        assertEquals(1, sheets.aiAllocations());
+        assertEquals(1, sheets.aiValueWrites());
+        assertTrue(AiStageFileJournal.foregroundJournal(instrumentation.getTargetContext()).load().pending);
+        assertEquals("", sheets.foregroundPointer());
+        click("Close");
+
+        sheets.foregroundFault("coalesced write");
+        sync("foreground-ai-coalesced-pointer-last", sheets, "AI tables unchanged and verified.");
+        assertEquals(17L, sheets.observedRevision());
+        assertEquals(1, sheets.aiAllocations());
+        assertEquals(appends, sheets.appends());
+        assertEquals(staged, sheets.aiGridIds());
+        assertForegroundTables(sheets, copies, 0);
+        assertForegroundMatchesPrivateExport(sheets);
+        int writes = sheets.writes();
+        sync("foreground-ai-coalesced-unchanged", sheets, "AI tables unchanged and verified.");
+        assertEquals(writes, sheets.writes());
+
+        String pointer = sheets.foregroundPointer();
+        launchFixture(200, copies, true, profile(copies, 141));
+        sheets.foregroundFault("unversioned ledger edit");
+        sync("foreground-ai-unversioned-interference", sheets, "Sync needs attention");
+        visible("AI publication stopped at pointer preflight.");
+        assertEquals(pointer, sheets.foregroundPointer());
+        assertEquals(1, sheets.aiPointerWrites());
     }
 
     @Test public void privateAcceptanceRejectsOtherWorkbooksBeforeWrites() throws Exception {

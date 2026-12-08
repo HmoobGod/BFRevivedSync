@@ -85,6 +85,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     private final ConnectionFactory connections;
     private final R79BulkUpload.Pacer pacer;
     private final boolean foregroundAi;
+    private final boolean observedRevisions;
     public GoogleSheetsTransport(String approvedTrackerId, AuthorizedToken auth){
         this(approvedTrackerId,auth,LIVE_CONNECTION,PACER,false);
     }
@@ -94,6 +95,11 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
 
     GoogleSheetsTransport(String approvedTrackerId, AuthorizedToken auth, ConnectionFactory connections,
             R79BulkUpload.Pacer pacer, boolean foregroundAi) {
+        this(approvedTrackerId, auth, connections, pacer, foregroundAi, foregroundAi && connections == LIVE_CONNECTION);
+    }
+
+    GoogleSheetsTransport(String approvedTrackerId, AuthorizedToken auth, ConnectionFactory connections,
+            R79BulkUpload.Pacer pacer, boolean foregroundAi, boolean observedRevisions) {
         if (!TrackerTarget.isId(approvedTrackerId) || !TrackerBinding.permits(approvedTrackerId)) {
             throw new IllegalArgumentException("Invalid approved tracker ID");
         }
@@ -101,6 +107,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         this.connections=Objects.requireNonNull(connections);
         this.pacer=Objects.requireNonNull(pacer);
         this.foregroundAi=foregroundAi;
+        this.observedRevisions=observedRevisions;
         trackerId=approvedTrackerId;
         spreadsheet="https://sheets.googleapis.com/v4/spreadsheets/"+approvedTrackerId;
         driveFile="https://www.googleapis.com/drive/v3/files/"+approvedTrackerId+"?fields=id%2Cversion%2Ctrashed";
@@ -117,11 +124,13 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
 
     boolean foregroundAiEnabled() { return foregroundAi; }
     boolean usesLiveForegroundAi() { return foregroundAi && connections == LIVE_CONNECTION; }
+    boolean usesObservedRevisions() { return observedRevisions; }
 
     String retainAfterAi(R80BulkIndex index, long verifiedRevision) {
-        if (!foregroundAi || indexFile == null || index.writes() != 0 || verifiedRevision <= index.version()) return "";
+        if (!foregroundAi || indexFile == null || index.writes() != 0 || verifiedRevision < index.version()
+            || (!observedRevisions && verifiedRevision == index.version())) return "";
         try {
-            // The staged protocol accounts for every intervening revision and targets only AI-owned sheets.
+            // The publisher has verified the source and its managed destinations.
             if (revision() != verifiedRevision) return "";
             index.version(verifiedRevision);
             byte[] saved = index.encodeCheckpoint(trackerId);
@@ -146,8 +155,12 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     }
 
     AiStageSheetsBackend foregroundStageBackend(String source) throws IOException {
+        return foregroundStageBackend(source, null);
+    }
+
+    AiStageSheetsBackend foregroundStageBackend(String source, R80BulkIndex index) throws IOException {
         if (!foregroundAi) throw new IOException("Foreground AI publication is not authorized");
-        return stageBackend(source, true);
+        return stageBackend(source, true, index);
     }
 
     void verifyPrivateDestination() throws IOException {
@@ -163,6 +176,10 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     }
 
     private AiStageSheetsBackend stageBackend(String source, boolean foreground) {
+        return stageBackend(source, foreground, null);
+    }
+
+    private AiStageSheetsBackend stageBackend(String source, boolean foreground, R80BulkIndex index) {
         return new AiStageSheetsBackend(trackerId, source, new AiStageSheetsBackend.Sheets() {
             @Override public long revision() throws IOException { return GoogleSheetsTransport.this.revision(); }
 
@@ -179,6 +196,11 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
 
             @Override public void write(byte[] payload) throws IOException {
                 stageRequest("POST", "/values:batchUpdateByDataFilter", payload, "AI stage RAW write");
+            }
+
+            @Override public void verifySource(long revision) throws IOException {
+                if(index==null)throw new IOException("AI source checkpoint unavailable");
+                verifyPublicationSource(index,index.projection(),revision);
             }
         }, foreground);
     }
@@ -246,7 +268,9 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     }
     @Override public R80BulkIndex readBulkIndex(String scope)throws IOException{
         long before=revision();
-        R80BulkIndex cached=takeIndex(scope,before);
+        // Drive can report the same version across visible edits. A fresh
+        // literal scan must precede planning appends in this mode.
+        R80BulkIndex cached=observedRevisions?null:takeIndex(scope,before);
         if(cached!=null){
             try{
                 if(verifyBoundedTail(cached)&&revision()==before){
@@ -301,32 +325,48 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             (a,b)->readRawRange("A"+a+":L"+b,false,true),fresh::observe);
         return index.sameHistory(fresh);
     }
+
+    private void verifyPublicationSource(R80BulkIndex index,List<List<String>> rows,long expected)throws IOException{
+        if(expected<index.version()||revision()!=expected)throw new IOException("Source revision changed before verification");
+        if(!exactLedger(index))throw new IOException("Literal source ledger mismatch");
+        R88Projection.IO io=projectionReader();
+        int capacity=io.capacity();
+        if(capacity<rows.size()||!rows.equals(R88Projection.validate(R88Projection.readAll(io,capacity),index.scope)))
+            throw new IOException("Literal source roster mismatch");
+        if(revision()!=expected)throw new IOException("Source revision changed during verification");
+    }
     @Override public void finishBulkIndex(R80BulkIndex index)throws IOException{
         projectionReady=false;
         final long before=index.version();final int writes=index.writes();
         if(before<=0){cacheAdmission="revision unavailable";return;}
         try{
-            R94Reconcile.Result result=R94Reconcile.prove(before,writes,this::revision,
-                ()->verifyBoundedTail(index),()->exactLedger(index));
+            R94Reconcile.Result result=observedRevisions
+                ?R94Reconcile.proveObserved(before,this::revision,()->exactLedger(index))
+                :R94Reconcile.prove(before,writes,this::revision,()->verifyBoundedTail(index),()->exactLedger(index));
             revisionAccounting="before "+before+", after "+result.revision+", confirmed appends "+writes;
             cacheAdmission=result.reason;
             if(!result.publication){clearBulkIndex();deleteIndexFile();return;}
             // A new revision must not inherit an old projection proof.
             if(result.revision!=before||!result.cache)index.projectionProof("");
             index.version(result.revision);index.resetWrites();projectionReady=true;
-            if(result.cache){rememberIndex(index);saveIndexFile(index);}
+            if(result.cache&&!observedRevisions){rememberIndex(index);saveIndexFile(index);}
             else{clearBulkIndex();deleteIndexFile();}
         }catch(IOException|RuntimeException ignored){clearBulkIndex();deleteIndexFile();cacheAdmission="ledger proof failed";}
     }
     @Override public void recoverPendingProjection(R80BulkIndex index)throws IOException{
         if(!TrackerBinding.APPROVED.equals(trackerId)||projectionJournal==null)return;
-        if(R91ProjectionReceipt.recover(projectionJournal,trackerId,index.scope,new R88Projection.IO(){
+        if(R91ProjectionReceipt.recover(projectionJournal,trackerId,index.scope,projectionReader()))
+            projectionReceiptState="previous write verified before append";
+    }
+
+    private R88Projection.IO projectionReader(){
+        return new R88Projection.IO(){
             public int capacity()throws IOException{return projectionCapacity();}
             public long revision()throws IOException{return GoogleSheetsTransport.this.revision();}
             public List<List<String>> read(int first,int last)throws IOException{return readProjection(first,last);}
             public List<List<List<String>>> readPages(List<R89ReadBatch.Range> ranges)throws IOException{return readProjectionPages(ranges);}
             public void replace(int capacity,List<List<String>> rows)throws IOException{throw new IOException("projection receipt pending");}
-        }))projectionReceiptState="previous write verified before append";
+        };
     }
     @Override public R80BulkIndex repairBeforeAccountAppend(R80BulkIndex index)throws IOException{
         if(!TrackerBinding.APPROVED.equals(trackerId))return index;
@@ -357,15 +397,9 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             projectionBuildNanos+=System.nanoTime()-started;
             if(!projectionReady||index.version()<=0)throw new IOException("projection concurrent edit");
             if(projectionJournal==null)throw new IOException("projection receipt unavailable");
-            final R88Projection.IO projectionIO=new R88Projection.IO(){
-                public int capacity()throws IOException{return projectionCapacity();}
-                public long revision()throws IOException{return GoogleSheetsTransport.this.revision();}
-                public List<List<String>> read(int first,int last)throws IOException{return readProjection(first,last);}
-                public List<List<List<String>>> readPages(List<R89ReadBatch.Range> ranges)throws IOException{return readProjectionPages(ranges);}
-                public void replace(int capacity,List<List<String>> rows)throws IOException{throw new IOException("projection receipt pending");}
-            };
+            final R88Projection.IO projectionIO=projectionReader();
             if(R91ProjectionReceipt.recover(projectionJournal,trackerId,index.scope,projectionIO))projectionReceiptState="previous write verified";
-            if(index.canReuseProjection(proof,index.version())){
+            if(!observedRevisions&&index.canReuseProjection(proof,index.version())){
                 if(revision()!=index.version())throw new IOException("projection concurrent edit");
                 return "Spreadsheet roster: unchanged; prior exact readback at identical revision.";
             }
@@ -419,7 +453,14 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                 }
             },index.version());
             if(projectionJournal.load()!=null){projectionJournal.clear();projectionReceiptState="write verified";}
-            if(writtenRevision[0]>0){
+            if(observedRevisions){
+                long rosterRevision=writtenRevision[0]>0?writtenRevision[0]:projectionBase;
+                long candidate=revision();
+                if(candidate<rosterRevision)throw new IOException("projection revision unavailable");
+                verifyPublicationSource(index,rows,candidate);
+                index.version(candidate);index.projectionProof(proof);
+                saveIndexFile(index);projectionCache="saved exact ledger and roster snapshot";
+            }else if(writtenRevision[0]>0){
                 // Optional cache only. A verified roster remains successful even if
                 // the provider's version is stale or the optional check fails.
                 projectionCache="not retained: revision or acknowledgement";

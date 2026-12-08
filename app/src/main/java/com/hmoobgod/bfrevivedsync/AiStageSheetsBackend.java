@@ -18,7 +18,7 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
     static final String WORKBOOK_VERSION = "foreground-v1";
     static final String POINTER_TITLE = "BF AI Pointer";
     static String stageTitle(int id, String owner) { return "BF AI " + id + " " + owner.substring(6); }
-    static final String METADATA_FIELDS = "spreadsheetId,sheets(properties(sheetId,title,sheetType,"
+    static final String METADATA_FIELDS = "spreadsheetId,sheets(properties(sheetId,title,sheetType,hidden,"
         + "gridProperties(rowCount,columnCount)),developerMetadata(metadataKey,metadataValue,location(sheetId)))";
     static final String READ_FIELDS = "spreadsheetId,sheets(properties(sheetId),data(startRow,startColumn,"
         + "rowData(values(userEnteredValue,note,dataValidation))))";
@@ -30,6 +30,7 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
         JSONObject metadata() throws IOException;
         JSONObject read(String range) throws IOException;
         void write(byte[] payload) throws IOException;
+        default void verifySource(long revision) throws IOException {}
     }
 
     private final String tracker;
@@ -52,9 +53,21 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
     }
 
     @Override public AiStagedPublisher.Inspection inspect() throws IOException {
+        return inspect(false);
+    }
+
+    @Override public AiStagedPublisher.Inspection inspectFresh() throws IOException {
+        return inspect(true);
+    }
+
+    @Override public void verifySource(long revision) throws IOException {
+        sheets.verifySource(revision);
+    }
+
+    private AiStagedPublisher.Inspection inspect(boolean fresh) throws IOException {
         long revision = sheets.revision();
         require(revision > 0, "AI Sheets revision unavailable");
-        if (revision != metadataRevision) {
+        if (fresh || revision != metadataRevision) {
             loadMetadata();
             if (sheets.revision() != revision) {
                 metadataRevision = -1;
@@ -89,6 +102,7 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
                 if (foreground && !"manual".equals(role)) {
                     require(("pointer".equals(role) ? POINTER_TITLE : stageTitle(id, role)).equals(title),
                         "AI role is not attached to a managed title");
+                    require("pointer".equals(role) != props.optBoolean("hidden"), "AI grid visibility changed");
                 }
                 observed.add(new AiStagePlan.Grid(id, integer(shape, "rowCount"), integer(shape, "columnCount"), role));
             }

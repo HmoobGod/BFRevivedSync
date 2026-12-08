@@ -62,4 +62,17 @@ final class R94Reconcile {
         // accounting or cache-tail checks failed. Do not retain that cache.
         return new Result(true,false,candidate,"publication-only exact ledger proof; cache discarded");
     }
+
+    static Result proveObserved(long before,R92Revision.Version versions,R92Revision.Check history)throws IOException{
+        long candidate=versions.read();
+        for(int attempt=0;attempt<2;attempt++){
+            if(before<=0||candidate<before)return new Result(false,false,candidate,"ledger revision unavailable or regressed");
+            if(!history.read())return new Result(false,false,candidate,"literal ledger mismatch");
+            long after=versions.read();
+            if(after==candidate)return new Result(true,true,after,"stable exact ledger readback");
+            if(after<candidate)return new Result(false,false,after,"ledger revision regressed during verification");
+            candidate=after;
+        }
+        return new Result(false,false,candidate,"revision changed during ledger proof");
+    }
 }

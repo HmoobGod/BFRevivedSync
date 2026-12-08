@@ -48,7 +48,7 @@ test_methods=(
     retainsAndClearsSessionAfterProcessRestart
 )
 if [[ "$variant" == privateAcceptance ]]; then
-    test_methods=(privateAcceptanceRejectsOtherWorkbooksBeforeWrites)
+    test_methods=(privateAcceptanceRejectsOtherWorkbooksBeforeWrites privateSyncRecoversCoalescedRevisionsAndExistingGrids)
 fi
 
 failed=0
@@ -60,7 +60,7 @@ for method in "${test_methods[@]}"; do
     # Each method runs in a fresh app process. The last two share only persisted app data.
     limit=90
     if [[ "$method" == syncAllExercisesSheetsWireAndRecovers || "$method" == stagedPublicationMatchesPythonAndReplaysFaults ]]; then limit=200; fi
-    if [[ "$method" == syncAllPublishesAndRecoversEightForegroundAiTables ]]; then limit=420; fi
+    if [[ "$method" == syncAllPublishesAndRecoversEightForegroundAiTables || "$method" == privateSyncRecoversCoalescedRevisionsAndExistingGrids ]]; then limit=420; fi
     if timeout "${limit}s" adb shell am instrument -w -e class "$test_class#$method" \
         "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$evidence/$method.txt" &&
         grep -Eq '^OK \(1 test\)[[:space:]]*$' "$evidence/$method.txt"; then

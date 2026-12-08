@@ -52,6 +52,14 @@ final class AiForegroundStage {
     }
 
     boolean resume() throws IOException {
+        try {
+            return resumeSaved();
+        } catch (IOException e) {
+            throw AiStagedPublisher.during("saved publication recovery", e);
+        }
+    }
+
+    private boolean resumeSaved() throws IOException {
         byte[] bytes = intentFile.read();
         if (bytes == null) return false;
         Intent intent = Intent.decode(bytes);
@@ -65,18 +73,28 @@ final class AiForegroundStage {
     }
 
     String publishLatest() throws IOException {
+        try {
+            return publishVerifiedSnapshot();
+        } catch (IOException e) {
+            throw AiStagedPublisher.during("verified source and plan", e);
+        }
+    }
+
+    private String publishVerifiedSnapshot() throws IOException {
         byte[] snapshot = indexFile.read();
         require(snapshot != null, "Verified ledger snapshot is unavailable");
         R80BulkIndex index = R80BulkIndex.decodeLocalCheckpoint(snapshot, tracker, scope);
         long revision = index.version();
         String source = AiStageJson.digest(snapshot);
-        AiStageSheetsBackend backend = transport.foregroundStageBackend(source);
+        AiStageSheetsBackend backend = transport.foregroundStageBackend(source, index);
         AiStagedPublisher.Inspection observed = backend.inspect();
-        require(observed.revision == revision, "Ledger revision changed before AI publication");
+        boolean observedRevisions = transport.usesObservedRevisions();
+        if (observedRevisions) backend.verifySource(observed.revision);
+        else require(observed.revision == revision, "Ledger revision changed before AI publication");
         int pointer = pointerId(observed.grids);
         String oldPointer = backend.pointer(pointer);
-        require(backend.inspect().revision == revision, "AI pointer changed during planning");
-        if (matchesReceipt(oldPointer, revision, source)) return "AI tables unchanged and verified.";
+        require(backend.inspect().revision == observed.revision, "AI pointer changed during planning");
+        if (!observedRevisions && matchesReceipt(oldPointer, revision, source)) return "AI tables unchanged and verified.";
         Map<String, List<List<String>>> tables = AiInventorySnapshot.verifiedTables(index);
         Map<String, AiStagePlan.ActiveTable> prior = AiStagePlan.active(oldPointer, observed.grids);
 
@@ -88,11 +106,16 @@ final class AiForegroundStage {
                 ? tables : metadataAt(tables, previousRevision);
             if (changed(comparable, prior).isEmpty()) {
                 AiStagePlan same = AiStagePlan.foreground(comparable, observed.grids, Collections.emptyMap(),
-                    pointer, oldPointer, "check-" + revision, source, previousRevision, revision);
+                    pointer, oldPointer, "check-" + revision, source, previousRevision, observed.revision);
                 AiStagedPublisher.verifyUnchanged(same, backend);
-                saveReceipt(oldPointer, revision, source);
+                saveReceipt(oldPointer, observed.revision, source);
                 return "AI tables unchanged and verified.";
             }
+        }
+
+        if (observedRevisions && oldPointer.isEmpty()) {
+            for (AiStagePlan.Grid grid : observed.grids)
+                require(!grid.owner.startsWith("stage:"), "Existing AI grids require their saved publication intent");
         }
 
         Map<String, Integer> targets = new HashMap<>();
@@ -123,7 +146,7 @@ final class AiForegroundStage {
 
     private void publish(Intent intent, Map<String, List<List<String>>> tables, R80BulkIndex index) throws IOException {
         AiStagePlan plan = intent.plan(tables);
-        AiStageSheetsBackend backend = transport.foregroundStageBackend(intent.source);
+        AiStageSheetsBackend backend = transport.foregroundStageBackend(intent.source, index);
         AiStagedPublisher.Inspection observed = backend.inspect();
         List<AiStagePlan.Grid> additions = new ArrayList<>();
         for (AiStagePlan.Grid grid : intent.layout) if (intent.targets.containsValue(grid.id)) additions.add(grid);
@@ -132,17 +155,25 @@ final class AiForegroundStage {
 
     private void apply(Intent intent, AiStagePlan plan, AiStageSheetsBackend backend,
             AiStagedPublisher.Inspection observed, List<AiStagePlan.Grid> additions, R80BulkIndex index) throws IOException {
-        if (observed.revision == intent.revision) {
+        boolean observedRevisions = transport.usesObservedRevisions();
+        try {
             List<AiStagePlan.Grid> before = new ArrayList<>(intent.layout);
             before.removeAll(additions);
-            require(journal.load() == null && before.equals(observed.grids)
-                && intent.oldPointer.equals(backend.pointer(intent.pointer))
-                && backend.inspect().revision == intent.revision, "AI allocation base changed");
-            // Creation is additive. A lost response leaves the intent in place.
-            // The next attempt accepts only the exact allocated IDs, roles and revision.
-            transport.createAiStageGrids(additions);
+            boolean needsAllocation = observedRevisions ? !intent.layout.equals(observed.grids) : observed.revision == intent.revision;
+            if (needsAllocation) {
+                require(journal.load() == null && before.equals(observed.grids), "AI allocation base changed");
+                if (observedRevisions) backend.verifySource(observed.revision);
+                require(intent.oldPointer.equals(backend.pointer(intent.pointer))
+                    && backend.inspect().revision == observed.revision, "AI allocation base changed");
+                // A lost response leaves the intent. Recovery compares the full
+                // planned layout with the actual grid IDs, owners and dimensions.
+                transport.createAiStageGrids(additions);
+            }
+        } catch (IOException e) {
+            throw AiStagedPublisher.during("grid allocation and ownership", e);
         }
-        AiStagedPublisher.Receipt receipt = AiStagedPublisher.publish(plan, backend, journal);
+        AiStagedPublisher.Receipt receipt = observedRevisions
+            ? AiStagedPublisher.publishObserved(plan, backend, journal) : AiStagedPublisher.publish(plan, backend, journal);
         String checkpoint = transport.retainAfterAi(index, receipt.revision);
         saveReceipt(plan.pointer.rows.get(0).get(0), receipt.revision, checkpoint);
         intentFile.delete();

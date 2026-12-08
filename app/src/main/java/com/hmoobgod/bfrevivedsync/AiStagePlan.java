@@ -73,14 +73,14 @@ final class AiStagePlan {
     }
 
     final String generation, source, oldPointer, fingerprint;
-    final long revision;
+    final long sourceRevision, revision;
     final List<Grid> grids;
     final List<Chunk> chunks;
     final List<Chunk> retained;
     final Chunk pointer;
     final boolean foreground;
 
-    private AiStagePlan(String generation, String source, long revision, List<Grid> grids,
+    private AiStagePlan(String generation, String source, long sourceRevision, long revision, List<Grid> grids,
             String oldPointer, List<Chunk> chunks, List<Chunk> retained, Chunk pointer, boolean foreground) {
         this.generation = generation;
         this.source = source;
@@ -91,6 +91,7 @@ final class AiStagePlan {
         this.retained = Collections.unmodifiableList(retained);
         this.pointer = pointer;
         this.foreground = foreground;
+        this.sourceRevision = sourceRevision;
         List<List<Object>> allocation = new ArrayList<>();
         for (Grid grid : grids) allocation.add(Arrays.asList(grid.id, grid.rows, grid.cols, grid.owner));
         List<String> chunkHashes = new ArrayList<>();
@@ -199,7 +200,7 @@ final class AiStagePlan {
         require(literal(value), "pointer cell limit");
         List<Chunk> pointer = new ArrayList<>();
         split(pointerId, Collections.singletonList(Collections.singletonList(value)), pointer, new long[]{0}, true);
-        return new AiStagePlan(generation, source, revision, allocation, oldPointer, chunks, retained, pointer.get(0), foreground);
+        return new AiStagePlan(generation, source, sourceRevision, revision, allocation, oldPointer, chunks, retained, pointer.get(0), foreground);
     }
 
     static List<Grid> sortedGrids(List<Grid> original) throws IOException {
