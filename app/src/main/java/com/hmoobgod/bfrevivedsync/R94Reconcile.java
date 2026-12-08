@@ -63,6 +63,12 @@ final class R94Reconcile {
         return new Result(true,false,candidate,"publication-only exact ledger proof; cache discarded");
     }
 
+    /** Eligibility only: a newer observed version does not establish freshness.
+     * The caller must verify the saved receipt and every managed literal cell. */
+    static boolean canVerifySavedReceipt(long saved,long observed){
+        return saved>0&&observed>=saved;
+    }
+
     interface IndexScan {R80BulkIndex read()throws IOException;}
     /** Discard the entire partial observation when Drive advances during a scan.
      * Each retry builds a new literal index. No POST, quota retry, or reuse of

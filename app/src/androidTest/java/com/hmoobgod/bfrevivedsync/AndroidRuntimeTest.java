@@ -401,19 +401,39 @@ public final class AndroidRuntimeTest {
         sheets.editFirstLevel(previous);
         click("Close");
 
-        // The prior pointer is already committed. Drive advances after the
-        // cached receipt is bypassed and again during the fresh ledger scan.
-        // Do not lose the successful generation or append duplicate rows.
+        // A delayed revision alone must not force redundant full-history scans.
         sheets.advanceObservedRevision(17);
+        int beforeLateRevision = sheets.ledgerPageReads();
+        sync("foreground-ai-late-revision-cache-hit", sheets, "AI tables unchanged and verified.");
+        assertEquals(sheets.ledgerPages(), sheets.ledgerPageReads() - beforeLateRevision);
+        assertEquals(writes, sheets.writes());
+        assertEquals(pointer, sheets.foregroundPointer());
+        // A moving revision during exact proof must still discard that proof.
+        sheets.advanceObservedRevision(18);
         sheets.advanceDuringNextLedgerRead();
         int beforeRacedScan = sheets.ledgerPageReads();
         sync("foreground-ai-post-pointer-history-retry", sheets, "AI tables unchanged and verified.");
-        assertEquals(18L, sheets.observedRevision());
-        assertTrue("Discarded first literal scan and read again", sheets.ledgerPageReads() - beforeRacedScan >= 2 * sheets.ledgerPages());
+        assertEquals(19L, sheets.observedRevision());
+        assertEquals("Discarded first literal scan and read again", 2 * sheets.ledgerPages(), sheets.ledgerPageReads() - beforeRacedScan);
         assertEquals(writes, sheets.writes());
         assertEquals(pointer, sheets.foregroundPointer());
         assertEquals(appends, sheets.appends());
         assertEquals(staged, sheets.aiGridIds());
+
+        int beforeRebound = sheets.ledgerPageReads();
+        sync("foreground-ai-rebound-receipt", sheets, "AI tables unchanged and verified.");
+        assertEquals("Receipt rebound to persisted checkpoint", sheets.ledgerPages(), sheets.ledgerPageReads() - beforeRebound);
+        assertEquals(writes, sheets.writes());
+        assertEquals(pointer, sheets.foregroundPointer());
+
+        // Even after a revision advance, a literal source mismatch blocks writes.
+        sheets.advanceObservedRevision(20);
+        previous = sheets.editFirstLevel("149");
+        sync("foreground-ai-late-revision-rejects-edit", sheets, "AI publication stopped at unchanged publication verification.");
+        assertEquals(writes, sheets.writes());
+        assertEquals(pointer, sheets.foregroundPointer());
+        sheets.editFirstLevel(previous);
+        click("Close");
 
         launchFixture(200, copies, true, profile(copies, 141, 9002));
         sync("foreground-ai-cache-bypassed-for-delta", sheets, "All eight AI tables verified.");

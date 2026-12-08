@@ -58,6 +58,11 @@ public final class R99ObservedScanTest {
         try{R94Reconcile.readObservedIndex(229,()->{throw new AssertionError("no further revision read");},()->{attempts[0]++;throw quota.record("60");});throw new AssertionError("expected rate limit");}catch(SheetsRateLimit e){check(attempts[0]==1,"no retry on quota");}
         check(R79BulkUpload.failure(new IOException("newer or conflicting bulk history")).startsWith("Captured field timestamp"),"specific safe field conflict label");
         check(R79BulkUpload.failure(new IOException("Tracker changed during history scan")).startsWith("Tracker revision changed during ledger scan"),"specific safe revision label");
+        check(R94Reconcile.canVerifySavedReceipt(234,234),"same revision candidate");
+        check(R94Reconcile.canVerifySavedReceipt(234,235),"late revision candidate, full proof required");
+        check(!R94Reconcile.canVerifySavedReceipt(234,233),"regressed revision rejected");
+        check(!R94Reconcile.canVerifySavedReceipt(-1,235),"missing saved revision rejected");
+        check(!R94Reconcile.canVerifySavedReceipt(234,-1),"missing observed revision rejected");
         System.out.println(checks+" R99 observed ledger scan assertions passed; 133588 rows, 4079 current, 1038 historical");
     }
 }

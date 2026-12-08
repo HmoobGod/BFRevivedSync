@@ -121,9 +121,9 @@ final class AiForegroundStage {
             AiStagedPublisher.Inspection observed = backend.inspect();
             int pointer = pointerId(observed.grids);
             String oldPointer = backend.pointer(pointer);
-            if (observed.revision != index.version() || oldPointer.isEmpty()
+            if (!R94Reconcile.canVerifySavedReceipt(index.version(), observed.revision) || oldPointer.isEmpty()
                     || !matchesReceipt(oldPointer, index.version(), source)) {
-                transport.observedCacheStatus("publication receipt or observed revision changed");
+                transport.observedCacheStatus("publication receipt missing, changed, or revision regressed");
                 return false;
             }
             if (!verifyUnchanged(index, source, backend, observed, pointer, oldPointer)) {
@@ -157,7 +157,7 @@ final class AiForegroundStage {
         if (!observedRevisions && matchesReceipt(oldPointer, revision, source)) return "AI tables unchanged and verified.";
         Map<String, List<List<String>>> tables = AiInventorySnapshot.verifiedTables(index);
         Map<String, AiStagePlan.ActiveTable> prior = AiStagePlan.active(oldPointer, observed.grids);
-        if (verifyUnchanged(tables, prior, revision, source, backend, observed, pointer, oldPointer))
+        if (verifyUnchanged(index, tables, prior, revision, source, backend, observed, pointer, oldPointer))
             return "AI tables unchanged and verified.";
 
         if (observedRevisions && oldPointer.isEmpty()) {
@@ -200,11 +200,11 @@ final class AiForegroundStage {
 
     private boolean verifyUnchanged(R80BulkIndex index, String source, AiStageSheetsBackend backend,
             AiStagedPublisher.Inspection observed, int pointer, String oldPointer) throws IOException {
-        return verifyUnchanged(AiInventorySnapshot.verifiedTables(index), AiStagePlan.active(oldPointer, observed.grids),
+        return verifyUnchanged(index, AiInventorySnapshot.verifiedTables(index), AiStagePlan.active(oldPointer, observed.grids),
             index.version(), source, backend, observed, pointer, oldPointer);
     }
 
-    private boolean verifyUnchanged(Map<String, List<List<String>>> tables, Map<String, AiStagePlan.ActiveTable> prior,
+    private boolean verifyUnchanged(R80BulkIndex index, Map<String, List<List<String>>> tables, Map<String, AiStagePlan.ActiveTable> prior,
             long revision, String source, AiStageSheetsBackend backend, AiStagedPublisher.Inspection observed,
             int pointer, String oldPointer) throws IOException {
         if (prior.isEmpty()) return false;
@@ -217,7 +217,14 @@ final class AiForegroundStage {
         long verified = observed.revision;
         if (transport.usesObservedRevisions()) verified = AiStagedPublisher.verifyUnchangedObserved(same, backend);
         else AiStagedPublisher.verifyUnchanged(same, backend);
-        saveReceipt(oldPointer, verified, source);
+        // A successful exact proof may finish at a newer Drive revision. Bind
+        // the receipt to the bytes actually persisted at that revision, not the
+        // old checkpoint digest. Failure to refresh is only a cache miss.
+        if (verified == index.version()) saveReceipt(oldPointer, verified, source);
+        else {
+            String retained = transport.retainAfterAi(index, verified);
+            if (!retained.isEmpty()) saveReceipt(oldPointer, verified, retained);
+        }
         return true;
     }
 
@@ -252,7 +259,7 @@ final class AiForegroundStage {
         AiStagedPublisher.Receipt receipt = observedRevisions
             ? AiStagedPublisher.publishObserved(plan, backend, journal) : AiStagedPublisher.publish(plan, backend, journal);
         String checkpoint = transport.retainAfterAi(index, receipt.revision);
-        saveReceipt(plan.pointer.rows.get(0).get(0), receipt.revision, checkpoint);
+        if (!checkpoint.isEmpty()) saveReceipt(plan.pointer.rows.get(0).get(0), receipt.revision, checkpoint);
         intentFile.delete();
         try { sourceFile.delete(); } catch (IOException ignored) { /* pending intent is already retired */ }
     }
