@@ -308,7 +308,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                 scans[0]++;
                 indexMode="full history scan (observed attempt "+scans[0]+")";
                 R80BulkIndex fresh=new R80BulkIndex(scope);
-                PagedSheetRead.visit(gridRows(),R85HistoryRead.RAW_PAGE,(a,b)->readRawRange("A"+a+":L"+b,false,true),fresh::observe);
+                visitLiteralHistory(fresh);
                 return fresh;
             });
             indexMode+=" ("+observed.lastRow()+" rows, "+observed.fieldCount()+" latest fields)";
@@ -349,9 +349,26 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         return R94Reconcile.tail(index.lastRow(),gridRows(),index.tail(),
             (a,b)->readRawRange("A"+a+":L"+b,a==1&&b==1,a!=1||b!=1));
     }
+    private void visitLiteralHistory(R80BulkIndex index)throws IOException{
+        PagedSheetRead.visitGrouped(gridRows(),R85HistoryRead.RAW_PAGE,
+            (a,b)->readRawRange("A"+a+":L"+b,false,true),this::readLiteralHistoryPages,index::observe);
+    }
+    private List<List<List<String>>> readLiteralHistoryPages(List<R89ReadBatch.Range> ranges)throws IOException{
+        if(ranges.isEmpty()||ranges.size()>R89ReadBatch.HISTORY_GROUP)throw new IOException("Invalid raw grouped range");
+        if(ranges.size()==1){
+            R89ReadBatch.Range r=ranges.get(0);
+            return Collections.singletonList(readRawRange("A"+r.first+":L"+r.last,false,true));
+        }
+        String fields="spreadsheetId,sheets(properties(title),data(startRow,startColumn,rowData(values(userEnteredValue))))";
+        StringBuilder url=new StringBuilder(spreadsheet+"?fields="+encode(fields));
+        for(R89ReadBatch.Range r:ranges)url.append("&ranges=").append(encode(r.a1(SheetsSnapshot.TAB,"L")));
+        try{return R81GridJson.parsePages(request("GET",url.toString(),null,"raw history grouped",R89ReadBatch.HISTORY_TIMEOUT),trackerId,ranges);}
+        catch(JSONException e){throw new IOException("Invalid raw grouped response",e);}
+    }
     private boolean exactLedger(R80BulkIndex index)throws IOException{
         R80BulkIndex fresh=new R80BulkIndex(index.scope);
-        PagedSheetRead.visit(gridRows(),R85HistoryRead.RAW_PAGE,
+        if(observedRevisions)visitLiteralHistory(fresh);
+        else PagedSheetRead.visit(gridRows(),R85HistoryRead.RAW_PAGE,
             (a,b)->readRawRange("A"+a+":L"+b,false,true),fresh::observe);
         return index.sameHistory(fresh);
     }

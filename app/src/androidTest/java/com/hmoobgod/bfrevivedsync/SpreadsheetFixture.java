@@ -44,7 +44,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private List<List<String>> roster = Collections.emptyList();
     private long revision = 1;
     private int reads, writes, appends, rosterWrites;
-    private int ledgerPageReads;
+    private int ledgerPageReads, ledgerReadRequests;
     private boolean advanceOnNextLedgerPage;
     private Fault nextAppend = Fault.NONE;
     private String corruptRange;
@@ -102,6 +102,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     synchronized int appends() { return appends; }
     synchronized int rosterWrites() { return rosterWrites; }
     synchronized int ledgerPageReads() { return ledgerPageReads; }
+    synchronized int ledgerReadRequests() { return ledgerReadRequests; }
     synchronized int ledgerPages() {
         return (Math.max(2000, ledger.size()) + R85HistoryRead.RAW_PAGE - 1) / R85HistoryRead.RAW_PAGE;
     }
@@ -316,7 +317,8 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         String tab = range(ranges.get(0)).group(1);
         boolean isLedger = SheetsSnapshot.TAB.equals(tab);
         if (isLedger && last(range(ranges.get(0))) > 1) {
-            ledgerPageReads++;
+            ledgerPageReads += ranges.size();
+            ledgerReadRequests++;
             if (advanceOnNextLedgerPage) {
                 advanceOnNextLedgerPage = false;
                 revision++;

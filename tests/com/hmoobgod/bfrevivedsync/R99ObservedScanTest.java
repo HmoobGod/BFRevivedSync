@@ -42,6 +42,22 @@ public final class R99ObservedScanTest {
         check(rows.size()==133588,"production ledger row count");
         R80BulkIndex expected=scan(rows);
         check(expected.projection().get(0).get(3).equals("4079")&&expected.projection().get(0).get(6).equals("5117"),"current and historical membership");
+        R80BulkIndex grouped=new R80BulkIndex(SCOPE);
+        int[] requests={0},fallbacks={0};
+        PagedSheetRead.Reader reader=(a,b)->a>rows.size()?Collections.emptyList():rows.subList(a-1,Math.min(b,rows.size()));
+        PagedSheetRead.visitGrouped(rows.size()+855,R85HistoryRead.RAW_PAGE,
+            (a,b)->{fallbacks[0]++;return reader.read(a,b);},ranges->{
+                requests[0]++;List<List<List<String>>> pages=new ArrayList<>();
+                for(R89ReadBatch.Range range:ranges)pages.add(reader.read(range.first,range.last));
+                return pages;
+            },grouped::observe);
+        check(expected.sameHistory(grouped)&&expected.projection().equals(grouped.projection()),"grouped exact literal history parity");
+        check(requests[0]==14&&fallbacks[0]==0,"27 logical pages in 14 bounded groups");
+        R80BulkIndex fallback=new R80BulkIndex(SCOPE);
+        requests[0]=0;
+        PagedSheetRead.visitGrouped(rows.size()+855,R85HistoryRead.RAW_PAGE,
+            (a,b)->{fallbacks[0]++;return reader.read(a,b);},ranges->{requests[0]++;throw new PagedSheetRead.TooLarge();},fallback::observe);
+        check(expected.sameHistory(fallback)&&fallbacks[0]==27&&requests[0]==14,"oversize falls back to complete single pages");
         long[] revisions={230,230};int[] reads={0},scans={0};
         R80BulkIndex recovered=R94Reconcile.readObservedIndex(229,()->revisions[reads[0]++],()->{scans[0]++;return scan(rows);});
         check(scans[0]==2&&recovered.version()==230&&expected.sameHistory(recovered),"discard moved scan; retain only complete stable scan");

@@ -118,6 +118,35 @@ public final class AndroidRuntimeTest {
 
     @Test public void sheetsPublicationUsesIndexedReadbackAndStopsOnErrors() throws Exception {
         R95PreAppendFlowTest.main(new String[0]);
+        // Exercise the actual native JSON parser, not just grouped list fixtures.
+        List<R89ReadBatch.Range> ranges=java.util.Arrays.asList(new R89ReadBatch.Range(1,1),new R89ReadBatch.Range(2,2));
+        JSONObject first=literalPage(0,"first"),second=literalPage(1,"second");
+        List<List<List<String>>> pages=R81GridJson.parsePages(literalGroup(second,first),"fixture",ranges);
+        assertEquals("first",pages.get(0).get(0).get(0));
+        assertEquals("second",pages.get(1).get(0).get(0));
+        assertEquals(12,pages.get(0).get(0).size());
+        rejectsLiteralGroup(literalGroup(first,first),ranges);
+        rejectsLiteralGroup(literalGroup(first,literalPage(2,"wrong offset")),ranges);
+        rejectsLiteralGroup(literalGroup(first,second).put("spreadsheetId","wrong"),ranges);
+        rejectsLiteralGroup(literalGroup(first,literalPage(1,"wrong column").put("startColumn",1)),ranges);
+        rejectsLiteralGroup(literalGroup(first,literalPage(1,"invalid offset").put("startRow",1.5)),ranges);
+        rejectsLiteralGroup(literalGroup(first,literalPage(1,"invalid rows").put("rowData","not an array")),ranges);
+        JSONObject formula=literalPage(1,"not literal");
+        formula.getJSONArray("rowData").getJSONObject(0).getJSONArray("values").getJSONObject(0)
+            .put("userEnteredValue",new JSONObject().put("formulaValue","=1"));
+        rejectsLiteralGroup(literalGroup(first,formula),ranges);
+    }
+    private static JSONObject literalPage(int start,String value)throws Exception{
+        return new JSONObject().put("startRow",start).put("rowData",new JSONArray().put(new JSONObject().put("values",
+            new JSONArray().put(new JSONObject().put("userEnteredValue",new JSONObject().put("stringValue",value))))));
+    }
+    private static JSONObject literalGroup(JSONObject a,JSONObject b)throws Exception{
+        return new JSONObject().put("spreadsheetId","fixture").put("sheets",new JSONArray().put(new JSONObject()
+            .put("properties",new JSONObject().put("title",SheetsSnapshot.TAB)).put("data",new JSONArray().put(a).put(b))));
+    }
+    private static void rejectsLiteralGroup(JSONObject response,List<R89ReadBatch.Range> ranges)throws Exception{
+        try{R81GridJson.parsePages(response,"fixture",ranges);throw new AssertionError("Malformed literal group accepted");}
+        catch(java.io.IOException expected){}
     }
 
     @Test public void syncAllExercisesSheetsWireAndRecovers() throws Exception {
@@ -388,9 +417,11 @@ public final class AndroidRuntimeTest {
         assertForegroundMatchesPrivateExport(sheets);
         int writes = sheets.writes();
         int ledgerReads = sheets.ledgerPageReads();
+        int ledgerRequests = sheets.ledgerReadRequests();
         sync("foreground-ai-coalesced-unchanged", sheets, "AI tables unchanged and verified.");
         assertEquals(writes, sheets.writes());
         assertEquals("Unchanged cache hit requires one exact ledger pass", sheets.ledgerPages(), sheets.ledgerPageReads() - ledgerReads);
+        assertEquals("Exact ledger pages grouped without omission", (sheets.ledgerPages()+1)/2, sheets.ledgerReadRequests()-ledgerRequests);
 
         String pointer = sheets.foregroundPointer();
         String previous = sheets.editFirstLevel("149");
