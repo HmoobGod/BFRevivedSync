@@ -10,11 +10,14 @@ final class R103LedgerFixture {
     private static final long OLD=1796710000000L, CURRENT=OLD+1000;
 
     private static ProvisionalUnitSnapshot snapshot(boolean dense,long at,String level)throws IOException{
+        return snapshot(dense,at,level,false);
+    }
+    private static ProvisionalUnitSnapshot snapshot(boolean dense,long at,String level,boolean oneChange)throws IOException{
         int first=dense?1:1039, last=dense?5000:5117;
         List<R73BulkData.Record> records=new ArrayList<>();
         for(int i=first;i<=last;i++){
             Map<String,String> m=new TreeMap<>();
-            m.put("unit_id","123");m.put("name","Synthetic Unit "+(i%250));m.put("level",level);m.put("omni_boost","3");
+            m.put("unit_id","123");m.put("name","Synthetic Unit "+(i%250));m.put("level",oneChange&&i!=first?"150":level);m.put("omni_boost","3");
             if(dense){
                 for(String key:new String[]{"max_level","rarity","cost","bb_level","sbb_level","exp","sphere_slots","imp_hp","imp_atk","imp_def","imp_rec","sp_spent","sp_available","sp_max","sp_selected_count"})m.put(key,"1");
                 m.put("type","Anima");
@@ -24,6 +27,9 @@ final class R103LedgerFixture {
             records.add(new R73BulkData.Record("UNITS",Integer.toString(i),m));
         }
         return ProvisionalUnitSnapshot.createBulk(at,last-first+1,SCOPE,records);
+    }
+    static ProvisionalUnitSnapshot nextSnapshot()throws IOException{
+        return snapshot(false,CURRENT+2000,"151",true);
     }
     static List<List<String>> rows()throws IOException{
         List<List<String>> rows=new ArrayList<>(ROWS);
@@ -52,6 +58,14 @@ final class R103LedgerFixture {
         List<List<String>> rows=rows();
         PagedSheetRead.visit(GRID_ROWS,R85HistoryRead.RAW_PAGE,(a,b)->a>rows.size()?Collections.emptyList():rows.subList(a-1,Math.min(b,rows.size())),index::observe);
         checkIndex(index);
+        ProvisionalUnitSnapshot next=nextSnapshot();
+        if(index.delta(next).rows().size()!=3)throw new AssertionError("combined fixture must append exactly three rows");
+        index.version(234);
+        List<List<String>> roster=index.projection();
+        Map<String,List<List<String>>> tables=AiBuildView.build(index,roster,new AiTables.Proof(null,AiTables.Stage.compare(index,roster,234,234)),true);
+        if(tables.size()!=8||tables.get("Current roster").size()!=4080||tables.get("Unit builds").size()!=4080
+            ||!tables.get("Metadata").contains(Arrays.asList("historical_copy_count","1038")))throw new AssertionError("combined fixture table shape");
+        System.out.println("Combined fixture baseline PASS: eight tables, 4079 current, 1038 historical, next delta three rows");
         System.out.println("R103 dense ledger fixture PASS: "+index.lastRow()+" rows, "+index.fieldCount()+" fields, 4079 current, 1038 historical, unchanged and natural delta");
     }
 }

@@ -700,6 +700,129 @@ public final class AndroidRuntimeTest {
         assertForegroundMatchesPrivateExport(sheets);
     }
 
+    @Test public void privateCombinedProductionRecovery() throws Exception {
+        org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
+        assertEquals("com.hmoobgod.bfrevivedsync.acceptance",PACKAGE);
+        Context context=instrumentation.getTargetContext();
+        AiForegroundStage.clearPrivateState(context);
+        ProvisionalCheckpointFile.bulkIndex(context).delete();
+        ProvisionalCheckpointFile.projectionReceipt(context).delete();
+        ProvisionalCheckpointFile.verifiedRoster(context).delete();
+        GoogleSheetsTransport.clearBulkIndex();
+        SpreadsheetFixture sheets=new SpreadsheetFixture(true,true);
+        sheets.seedCombinedLedger();
+        final String tracker=SpreadsheetFixture.TRACKER,scope=R103LedgerFixture.SCOPE;
+        final String oldPointer=sheets.foregroundPointer();
+        final List<List<String>> original=sheets.ledger();
+        assertEquals(R103LedgerFixture.ROWS,original.size());
+        assertForegroundTablesScale(sheets,4079,1038);
+        ProvisionalUnitSnapshot capture=R103LedgerFixture.nextSnapshot();
+        GoogleSheetsTransport transport=combinedTransport(context,sheets);
+        AiForegroundStage stage=new AiForegroundStage(context,transport,tracker,scope);
+        sheets.advanceDuringSourceAfterRosterWrite();
+        assertEquals(SheetsWriter.Outcome.WRITTEN,new SheetsWriter(transport).publishBulk(capture,new R79BulkUpload.Progress(s->{})));
+        assertEquals(1,sheets.postRosterRevisionRaces());
+        assertEquals(1,sheets.appends());assertEquals(1,sheets.rosterWrites());
+        List<List<String>> committed=sheets.ledger();
+        assertEquals(original,committed.subList(0,original.size()));
+        assertEquals(original.size()+3,committed.size());
+        assertNotNull(ProvisionalCheckpointFile.bulkIndex(context).read());
+        assertNull(ProvisionalCheckpointFile.projectionReceipt(context).read());
+        sheets.foregroundFault("uncommitted allocation");
+        org.junit.Assert.assertThrows(IOException.class,stage::publishLatest);
+        assertEquals(0,sheets.aiAllocations());
+        assertEquals(oldPointer,sheets.foregroundPointer());
+        assertEquals(scope,AiForegroundStage.pendingScope(context,tracker));
+        // Refuse actual literal source, layout and pointer changes with zero writes.
+        int beforeRefusal=sheets.writes();
+        sheets.replaceFixturePointer("unrelated pointer");
+        try{org.junit.Assert.assertThrows(IOException.class,()->AiBackgroundPublication.resumeAuthorized(context,tracker,scope,sheets.transport(),()->{}));}
+        finally{sheets.replaceFixturePointer(oldPointer);}
+        sheets.unexpectedFixtureGrid(true);
+        try{org.junit.Assert.assertThrows(IOException.class,()->AiBackgroundPublication.resumeAuthorized(context,tracker,scope,sheets.transport(),()->{}));}
+        finally{sheets.unexpectedFixtureGrid(false);}
+        String prior=sheets.editFirstLevel("139");
+        try{org.junit.Assert.assertThrows(IOException.class,()->AiBackgroundPublication.resumeAuthorized(context,tracker,scope,sheets.transport(),()->{}));}
+        finally{sheets.editFirstLevel(prior);}
+        assertEquals(beforeRefusal,sheets.writes());
+        assertEquals(scope,AiForegroundStage.pendingScope(context,tracker));
+        sheets.schedulePublicationRaces();
+        AiForegroundStage.Planning planning=AiForegroundStage.stablePlanning(sheets.transport().foregroundStageBackend(""),1);
+        assertEquals(oldPointer,planning.oldPointer);assertEquals(1,sheets.publicationRaceCount());
+        // First pending data batch never commits. The next response is lost
+        // after committing the same batch; the third attempt must not repost it.
+        sheets.foregroundFault("uncommitted write");
+        org.junit.Assert.assertThrows(IOException.class,()->AiBackgroundPublication.resumeAuthorized(context,tracker,scope,sheets.transport(),()->{}));
+        assertEquals(1,sheets.aiAllocations());assertEquals(0,sheets.aiValueWrites());
+        assertTrue(AiStageFileJournal.foregroundJournal(context).load().pending);
+        assertEquals(oldPointer,sheets.foregroundPointer());
+        sheets.foregroundFault("lost write");
+        org.junit.Assert.assertThrows(IOException.class,()->AiBackgroundPublication.resumeAuthorized(context,tracker,scope,sheets.transport(),()->{}));
+        assertTrue(sheets.aiValueWrites()>0);assertEquals(oldPointer,sheets.foregroundPointer());
+        assertTrue(AiStageFileJournal.foregroundJournal(context).load().pending);
+        assertTrue(AiBackgroundPublication.resumeAuthorized(context,tracker,scope,sheets.transport(),()->{}));
+        assertEquals(1,sheets.aiAllocations());assertEquals(1,sheets.aiPointerWrites());
+        assertEquals(6,sheets.publicationRaceCount());
+        assertEquals(committed,sheets.ledger());assertEquals(1,sheets.appends());assertEquals(1,sheets.rosterWrites());
+        assertNull(AiForegroundStage.pendingScope(context,tracker));
+        assertForegroundTablesScale(sheets,4079,1038);
+        assertNotEquals(oldPointer,sheets.foregroundPointer());
+        // Compare every published table against the real durable ledger source.
+        assertCombinedSource(context,sheets);
+        int writes=sheets.writes(),reads=sheets.reads();
+        GoogleSheetsTransport repeat=combinedTransport(context,sheets);
+        assertTrue(new AiForegroundStage(context,repeat,tracker,scope).verifyCachedUnchanged(capture,new R79BulkUpload.Progress(s->{})));
+        assertEquals(writes,sheets.writes());assertEquals(committed,sheets.ledger());
+        assertEquals(1,sheets.aiPointerWrites());assertEquals(1,sheets.rosterWrites());
+        Log.i("BF-Sync-Benchmark","combined-production-recovery rows="+committed.size()+" current=4079 historical=1038"
+            +" revision_moves="+sheets.publicationRaceCount()+" total_gets="+sheets.reads()+" total_posts="+writes
+            +" unchanged_gets="+(sheets.reads()-reads)+" unchanged_posts=0 appends="+sheets.appends());
+    }
+
+    private static GoogleSheetsTransport combinedTransport(Context context,SpreadsheetFixture sheets)throws IOException{
+        GoogleSheetsTransport transport=sheets.transport();
+        ProvisionalCheckpointFile receipt=ProvisionalCheckpointFile.projectionReceipt(context);
+        transport.indexCheckpoint(ProvisionalCheckpointFile.bulkIndex(context));
+        transport.projectionJournal(new R91ProjectionReceipt.Journal(){
+            public byte[] load()throws IOException{return receipt.read();}
+            public void save(byte[] bytes)throws IOException{receipt.write(bytes);}
+            public void clear()throws IOException{receipt.delete();}
+        });
+        assertEquals(SheetsSnapshot.HEADER,transport.readHeader());
+        transport.verifyAiDestination();
+        return transport;
+    }
+
+    private static void assertForegroundTablesScale(SpreadsheetFixture sheets,int current,int historical)throws Exception{
+        Map<String,List<List<String>>> tables=sheets.verifiedAiTables();
+        assertEquals(8,tables.size());
+        assertEquals(current+1,tables.get("Current roster").size());
+        assertEquals(current+1,tables.get("Unit builds").size());
+        assertEquals(68,tables.get("Unit builds").get(0).size());
+        assertTrue(tables.get("Metadata").contains(java.util.Arrays.asList("historical_copy_count",Integer.toString(historical))));
+    }
+
+    private static void assertCombinedSource(Context context,SpreadsheetFixture sheets)throws Exception{
+        R80BulkIndex index=R80BulkIndex.decodeLocalCheckpoint(ProvisionalCheckpointFile.bulkIndex(context).read(),
+            SpreadsheetFixture.TRACKER,R103LedgerFixture.SCOPE);
+        assertEquals(sheets.ledger().size(),index.lastRow());
+        assertEquals(R103LedgerFixture.FIELDS,index.fieldCount());
+        assertEquals(sheets.roster(),index.projection());
+        Map<String,List<List<String>>> expected=AiInventorySnapshot.verifiedTables(index);
+        long published=new JSONObject(sheets.foregroundPointer()).getLong("source_revision");
+        Map<String,List<List<String>>> actual=sheets.verifiedAiTables();
+        for(String name:AiStagePlan.NAMES){
+            List<List<String>> rows=expected.get(name);
+            if(name.equals("Metadata")){
+                List<List<String>> normalized=new java.util.ArrayList<>();
+                for(List<String> row:rows)normalized.add(row.get(0).equals("final_revision")||row.get(0).equals("ledger_revision")
+                    ?java.util.Arrays.asList(row.get(0),Long.toString(published)):row);
+                rows=normalized;
+            }
+            assertEquals(name,AiStagePlan.tableDigest(rows),AiStagePlan.tableDigest(actual.get(name)));
+        }
+    }
+
     @Test public void privatePendingPublicationRecoversUntouchedRanges() throws Exception {
         org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
         AndroidStageProtocol.runPendingRecovery(instrumentation.getTargetContext());

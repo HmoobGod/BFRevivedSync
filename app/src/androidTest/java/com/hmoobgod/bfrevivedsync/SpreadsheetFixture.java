@@ -50,6 +50,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private int reads, writes, appends, rosterWrites;
     private int ledgerPageReads, ledgerReadRequests;
     private int allocatedLedgerRows, groupedFaults;
+    private boolean productionHeapPolicy;
     private long largestResponseBytes;
     private final java.util.ArrayDeque<GroupedReadFault> readFaults = new java.util.ArrayDeque<>();
     private boolean advanceOnNextLedgerPage;
@@ -146,6 +147,36 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
             && SheetsSnapshot.HEADER.equals(rows.get(0)), "Invalid benchmark seed");
         ledger.clear(); ledger.addAll(rows); allocatedLedgerRows=gridRows; revision=234;
     }
+    // Seed an already-published fictional generation; all subsequent reads
+    // and writes go through the actual Android transport. No remote I/O.
+    synchronized void seedCombinedLedger() throws IOException {
+        require(stage==null&&foreground!=null&&observedRevisions&&ledger.size()==1&&roster.isEmpty()
+            &&foreground.grids.size()==1,"Combined fixture must start empty");
+        ledger.clear();ledger.addAll(R103LedgerFixture.rows());allocatedLedgerRows=R103LedgerFixture.GRID_ROWS;
+        revision=234;productionHeapPolicy=true;
+        R80BulkIndex index=new R80BulkIndex(R103LedgerFixture.SCOPE);
+        PagedSheetRead.visit(allocatedLedgerRows,R85HistoryRead.RAW_PAGE,
+            (a,b)->a>ledger.size()?Collections.emptyList():ledger.subList(a-1,Math.min(b,ledger.size())),index::observe);
+        R103LedgerFixture.checkIndex(index);
+        index.version(revision);roster=new ArrayList<>(index.projection());index.projectionProof(R88Projection.digest(roster));
+        Map<String,List<List<String>>> tables=AiInventorySnapshot.verifiedTables(index);
+        List<AiStagePlan.Grid> layout=new ArrayList<>(foreground.grids.values());
+        layout.add(new AiStagePlan.Grid(1,allocatedLedgerRows,12,"manual"));
+        layout.add(new AiStagePlan.Grid(R88Projection.ID,roster.size(),R88Projection.WIDTH,"manual"));
+        layout.add(new AiStagePlan.Grid(19,2,2,"manual"));
+        Map<String,Integer> targets=new HashMap<>();
+        int id=20000;
+        for(String name:AiStagePlan.NAMES){
+            List<List<String>> rows=tables.get(name);targets.put(name,id);
+            AiStagePlan.Grid grid=new AiStagePlan.Grid(id++,rows.size(),rows.get(0).size(),"stage:fg-234-fixture");
+            layout.add(grid);
+        }
+        AiStagePlan plan=AiStagePlan.foreground(tables,layout,targets,foreground.pointerId,"","fg-234-fixture",
+            AiStageJson.digest(index.encodeCheckpoint(TRACKER)),revision,revision);
+        for(AiStagePlan.Grid grid:layout)if(grid.owner.startsWith("stage:"))foreground.grids.put(grid.id,grid);
+        for(String name:AiStagePlan.NAMES)foreground.values.put(targets.get(name),new ArrayList<>(tables.get(name)));
+        replaceFixturePointer(plan.pointer.rows.get(0).get(0));
+    }
     synchronized void groupedReadFaults(GroupedReadFault... faults) { readFaults.addAll(Arrays.asList(faults)); }
     synchronized int groupedFaults() { return groupedFaults; }
     synchronized long largestResponseBytes() { return largestResponseBytes; }
@@ -212,7 +243,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
             new R79BulkUpload.Pacer(() -> ticks[0], delay -> ticks[0] += delay), foreground != null, observedRevisions);
         // Existing deterministic wire tests exercise the grouping path; the
         // production benchmark also explicitly tests low and actual headroom.
-        result.fixtureLedgerHeadroom(()->Long.MAX_VALUE);
+        if(!productionHeapPolicy)result.fixtureLedgerHeadroom(()->Long.MAX_VALUE);
         return result;
     }
 
