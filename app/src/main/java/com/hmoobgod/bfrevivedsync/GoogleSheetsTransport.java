@@ -42,6 +42,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     boolean hasPendingProjection() throws IOException {
         return projectionJournal == null || projectionJournal.load() != null;
     }
+    private long preAppendVerifiedRevision=-1;
     private String diskState="not used";
     void indexCheckpoint(ProvisionalCheckpointFile file){indexFile=file;}
     private void deleteIndexFile(){if(indexFile!=null)try{indexFile.delete();}catch(IOException|RuntimeException ignored){}}
@@ -350,7 +351,9 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             long verified=R112StableRead.prove(index.version(),this::revision,at->{
                 // The plan still binds the original full history. A delayed revision
                 // may be adopted only after the same literal history is proven.
-                if(at!=index.version()&&!exactLedger(index))throw new IOException("Literal source ledger mismatch");
+                if(preAppendVerifiedRevision>0&&at!=preAppendVerifiedRevision)
+                    verifyPublicationSource(index,index.projection(),at);
+                else if(at!=index.version()&&!exactLedger(index))throw new IOException("Literal source ledger mismatch");
                 return at;
             });
             if(verified!=index.version()){index.version(verified);index.projectionProof("");}
@@ -467,6 +470,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         String proof=R88Projection.digest(index.projection());
         if(index.canReuseProjection(proof,index.version())&&revision()==index.version()){
             preAppendProjection="already verified";
+            preAppendVerifiedRevision=index.version();
             return index;
         }
         // A counter-only update cannot alter the roster. Repair a stale view
@@ -478,6 +482,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             throw new IOException("Roster repair not confirmed; account-only append deferred");
         }
         preAppendProjection="exact readback verified before account append";
+        preAppendVerifiedRevision=index.version();
         R80BulkIndex fresh=readBulkIndex(index.scope);
         recoverPendingProjection(fresh);
         return fresh;
@@ -513,6 +518,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                     checkSourceRevision(at,"Source revision changed during verification");
                 }
                 public void verifiedUnchanged(long verifiedRevision){
+                    if(observedRevisions)writtenRevision[0]=verifiedRevision;
                     if(index.writes()==0&&index.version()==verifiedRevision)index.projectionProof(proof);
                 }
                 public void verifiedWrite(long verifiedRevision,boolean cleanAcknowledgement){

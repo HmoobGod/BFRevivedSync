@@ -57,9 +57,14 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private int postRosterRevisionRaces;
     private boolean publicationRaces;
     private boolean allocationSourceRace,postAllocationRace,dataReadbackRace,pointerReadbackRace;
-    private boolean dataRaceArmed,prewriteRaceArmed;
+    private boolean planningRaceArmed,dataRaceArmed,prewriteRaceArmed;
     private int publicationRaceCount,revisionReadsUntilMove;
-    synchronized void schedulePublicationRaces(){publicationRaces=true;publicationRaceCount=0;dataRaceArmed=true;prewriteRaceArmed=true;}
+    synchronized void schedulePublicationRaces(){scheduleLargePublicationRaces();planningRaceArmed=true;}
+    synchronized void scheduleLargePublicationRaces(){publicationRaces=true;publicationRaceCount=0;dataRaceArmed=true;prewriteRaceArmed=true;}
+    private long fixtureRevision(){
+        if(revisionReadsUntilMove>0&&--revisionReadsUntilMove==0){publicationRaceCount++;revision++;}
+        return revision;
+    }
     synchronized int publicationRaceCount(){return publicationRaceCount;}
     synchronized void replaceFixturePointer(String value){foreground.values.get(foreground.pointerId).set(0,Collections.singletonList(value));}
     synchronized void unexpectedFixtureGrid(boolean add){
@@ -167,7 +172,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         foreground.revisionDuringMetadata = true;
         foreground.watchNextBatch = true;
         return new AiStageSheetsBackend(TRACKER, plan.source, new AiStageSheetsBackend.Sheets() {
-            @Override public long revision() { return revision; }
+            @Override public long revision() { return fixtureRevision(); }
             @Override public JSONObject metadata() throws IOException {
                 try { return foreground.metadata(); }
                 catch (JSONException e) { throw new IOException(e); }
@@ -265,8 +270,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                     if(foreground!=null && foreground.fault.equals("revision unavailable 503")){
                         foreground.fault="";return new Reply(503,new JSONObject());
                     }
-                    if(revisionReadsUntilMove>0&&--revisionReadsUntilMove==0){publicationRaceCount++;revision++;}
-                    return ok(new JSONObject().put("id", TRACKER).put("version", Long.toString(revision)).put("trashed", false));
+                    return ok(new JSONObject().put("id", TRACKER).put("version", Long.toString(fixtureRevision())).put("trashed", false));
                 }
                 require("sheets.googleapis.com".equals(uri.getHost()), "Unexpected fixture GET host");
                 if (path.equals(SHEETS)) {
@@ -578,11 +582,11 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
             literalReads++;
             // One revision at planning pointer read, one during allocation source proof.
             // The schedule is armed only after a durable source has been prepared by the test.
-            if(publicationRaces&&publicationRaceCount==0&&ranges.size()==1&&range(ranges.get(0)).matches()
+            if(publicationRaces&&planningRaceArmed&&ranges.size()==1&&range(ranges.get(0)).matches()
                     &&ranges.get(0).contains(AiStageSheetsBackend.POINTER_TITLE)){
-                publicationRaceCount++;revision++;allocationSourceRace=true;
+                planningRaceArmed=false;publicationRaceCount++;revision++;allocationSourceRace=true;
             }
-            if(publicationRaces&&prewriteRaceArmed&&publicationRaceCount>=3&&ranges.size()>1
+            if(publicationRaces&&prewriteRaceArmed&&!planningRaceArmed&&!allocationSourceRace&&!postAllocationRace&&ranges.size()>1
                     &&ranges.stream().anyMatch(s->s.contains(AiStageSheetsBackend.POINTER_TITLE))){
                 prewriteRaceArmed=false;revisionReadsUntilMove=2;
             }

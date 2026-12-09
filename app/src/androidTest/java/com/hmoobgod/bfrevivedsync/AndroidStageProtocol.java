@@ -115,8 +115,10 @@ final class AndroidStageProtocol {
         assertFalse(journal.load().pending);
         assertEquals("", sheets.foregroundPointer());
         sheets.foregroundFault("coalesced write");
+        sheets.scheduleLargePublicationRaces();
         AiStagedPublisher.Receipt result = AiStagedPublisher.publishObserved(plan, backend, new AiStageFileJournal(receipt));
-        assertEquals(21L, result.revision);
+        assertEquals(3,sheets.publicationRaceCount());
+        assertEquals(24L, result.revision);
         assertEquals(122, sheets.aiValueWrites());
         assertEquals(122, sheets.aiWritesAtFirstPointer());
         assertEquals(1, sheets.aiPointerWrites());
@@ -124,7 +126,7 @@ final class AndroidStageProtocol {
         assertEquals(copies + 1, sheets.verifiedAiTables().get("Current roster").size());
         assertEquals(plan.pointer.rows.get(0).get(0), sheets.foregroundPointer());
         int writes = sheets.writes(), reads = sheets.aiLiteralReads();
-        assertTrue("Use bounded multi-range reads", reads < 165);
+        assertTrue("Use bounded multi-range reads including repeated exact pointer proof", reads < 220);
         assertTrue("Use bounded multi-range writes", writes < 42);
         Log.i("BF-Sync-Benchmark", "observed-publication-4079 copies=" + copies + " data_chunks=" + plan.chunks.size()
             + " reads_before_first_new_post=" + sheets.aiLiteralReadsAtNextBatch()
@@ -132,16 +134,16 @@ final class AndroidStageProtocol {
         AiStagedPublisher.publishObserved(plan, backend, new AiStageFileJournal(receipt));
         assertEquals("Completed replay writes nothing", writes, sheets.writes());
         AiStagePlan same = AiStagePlan.foreground(tables, layout, Collections.emptyMap(), 901,
-            sheets.foregroundPointer(), "live-scale-verify", hex('a'), 18, 21);
+            sheets.foregroundPointer(), "live-scale-verify", hex('a'), 18, 24);
         int beforeUnchanged = sheets.aiLiteralReads();
         long unchangedStart = SystemClock.elapsedRealtime();
-        assertEquals(21L, AiStagedPublisher.verifyUnchangedObserved(same, backend));
+        assertEquals(24L, AiStagedPublisher.verifyUnchangedObserved(same, backend));
         int unchangedReads = sheets.aiLiteralReads() - beforeUnchanged;
         assertTrue("Large unchanged generation uses larger read-only groups", unchangedReads <= 22);
         Log.i("BF-Sync-Benchmark", "observed-unchanged-4079 copies=" + copies + " literal_gets=" + unchangedReads
             + " wall_ms=" + (SystemClock.elapsedRealtime() - unchangedStart));
         sheets.foregroundFault("wide literal response timeout");
-        assertEquals(21L, AiStagedPublisher.verifyUnchangedObserved(same, backend));
+        assertEquals(24L, AiStagedPublisher.verifyUnchangedObserved(same, backend));
         assertEquals(writes, sheets.writes());
         journal.clear();
     }
