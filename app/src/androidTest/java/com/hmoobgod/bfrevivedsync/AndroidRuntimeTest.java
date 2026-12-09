@@ -566,6 +566,15 @@ public final class AndroidRuntimeTest {
 
     @Test public void privateProjectionHandoffRecoversDelayedRevision() throws Exception {
         org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
+        assertEquals("com.hmoobgod.bfrevivedsync.acceptance",PACKAGE);
+        // This method uses a fresh in-process workbook, not another method's
+        // private acceptance fixture. Clear ONLY the emulator test package state.
+        Context fixtureContext=instrumentation.getTargetContext();
+        AiForegroundStage.clearPrivateState(fixtureContext);
+        ProvisionalCheckpointFile.bulkIndex(fixtureContext).delete();
+        ProvisionalCheckpointFile.projectionReceipt(fixtureContext).delete();
+        ProvisionalCheckpointFile.verifiedRoster(fixtureContext).delete();
+        assertTrue(fixtureContext.getSharedPreferences("bulk_append_receipts",Context.MODE_PRIVATE).edit().clear().commit());
         SpreadsheetFixture sheets=new SpreadsheetFixture(true,true);
         launchFixture(200,72,true,profile(72,140));
         Field authorization=MainActivity.class.getDeclaredField("sheetsAuthorization");
