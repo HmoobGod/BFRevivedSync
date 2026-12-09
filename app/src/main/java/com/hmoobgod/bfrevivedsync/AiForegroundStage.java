@@ -118,9 +118,10 @@ final class AiForegroundStage {
         String source = AiStageJson.digest(snapshot);
         AiStageSheetsBackend backend = transport.foregroundStageBackend(source, index);
         try {
-            AiStagedPublisher.Inspection observed = backend.inspect();
-            int pointer = pointerId(observed.grids);
-            String oldPointer = backend.pointer(pointer);
+            Planning planning = stablePlanning(backend, 1);
+            AiStagedPublisher.Inspection observed = planning.observed;
+            int pointer = planning.pointer;
+            String oldPointer = planning.oldPointer;
             if (!R94Reconcile.canVerifySavedReceipt(index.version(), observed.revision) || oldPointer.isEmpty()
                     || !matchesReceipt(oldPointer, index.version(), source)) {
                 transport.observedCacheStatus("publication receipt missing, changed, or revision regressed");
@@ -147,13 +148,13 @@ final class AiForegroundStage {
         long revision = index.version();
         String source = AiStageJson.digest(snapshot);
         AiStageSheetsBackend backend = transport.foregroundStageBackend(source, index);
-        AiStagedPublisher.Inspection observed = backend.inspect();
         boolean observedRevisions = transport.usesObservedRevisions();
+        Planning planning = observedRevisions ? stablePlanning(backend, revision) : strictPlanning(backend);
+        AiStagedPublisher.Inspection observed = planning.observed;
         require(observedRevisions ? observed.revision >= revision : observed.revision == revision,
             "Ledger revision changed before AI publication");
-        int pointer = pointerId(observed.grids);
-        String oldPointer = backend.pointer(pointer);
-        require(backend.inspect().revision == observed.revision, "AI pointer changed during planning");
+        int pointer = planning.pointer;
+        String oldPointer = planning.oldPointer;
         if (!observedRevisions && matchesReceipt(oldPointer, revision, source)) return "AI tables unchanged and verified.";
         Map<String, List<List<String>>> tables = AiInventorySnapshot.verifiedTables(index);
         Map<String, AiStagePlan.ActiveTable> prior = AiStagePlan.active(oldPointer, observed.grids);
@@ -245,13 +246,29 @@ final class AiForegroundStage {
             before.removeAll(additions);
             boolean needsAllocation = observedRevisions ? !intent.layout.equals(observed.grids) : observed.revision == intent.revision;
             if (needsAllocation) {
-                require(journal.load() == null && before.equals(observed.grids), "AI allocation base changed");
-                if (observedRevisions) backend.verifySource(observed.revision);
-                require(intent.oldPointer.equals(backend.pointer(intent.pointer))
-                    && backend.inspect().revision == observed.revision, "AI allocation base changed");
-                // A lost response leaves the intent. Recovery compares the full
-                // planned layout with the actual grid IDs, owners and dimensions.
-                transport.createAiStageGrids(additions);
+                boolean allocate;
+                if (observedRevisions) {
+                    allocate = R112StableRead.prove(Math.max(intent.revision, observed.revision),
+                        backend::observedRevision, at -> {
+                            AiStagedPublisher.Inspection fresh = backend.inspectFresh();
+                            R112StableRead.sameRevision(at, fresh.revision);
+                            // A previous allocation may have committed despite its lost response.
+                            // The publisher will independently prove this exact complete layout.
+                            if (intent.layout.equals(fresh.grids)) return false;
+                            require(journal.load() == null && before.equals(fresh.grids), "AI allocation base changed");
+                            require(intent.oldPointer.equals(backend.pointer(intent.pointer)), "AI allocation base changed");
+                            backend.verifySource(at);
+                            return true;
+                        });
+                } else {
+                    require(journal.load() == null && before.equals(observed.grids), "AI allocation base changed");
+                    require(intent.oldPointer.equals(backend.pointer(intent.pointer))
+                        && backend.inspect().revision == observed.revision, "AI allocation base changed");
+                    allocate = true;
+                }
+                // One POST after a stable read-only preflight. Uncertain outcomes
+                // are reconciled via the durable intent, never reposted here.
+                if (allocate) transport.createAiStageGrids(additions);
             }
         } catch (IOException e) {
             throw AiStagedPublisher.during("grid allocation and ownership", e);
@@ -262,6 +279,32 @@ final class AiForegroundStage {
         if (!checkpoint.isEmpty()) saveReceipt(plan.pointer.rows.get(0).get(0), receipt.revision, checkpoint);
         intentFile.delete();
         try { sourceFile.delete(); } catch (IOException ignored) { /* pending intent is already retired */ }
+    }
+
+    static final class Planning {
+        final AiStagedPublisher.Inspection observed;
+        final int pointer;
+        final String oldPointer;
+        Planning(AiStagedPublisher.Inspection observed,int pointer,String oldPointer) {
+            this.observed=observed;this.pointer=pointer;this.oldPointer=oldPointer;
+        }
+    }
+    static Planning stablePlanning(AiStageSheetsBackend backend,long minimum)throws IOException {
+        return R112StableRead.prove(minimum,backend::observedRevision,at -> {
+            AiStagedPublisher.Inspection observed=backend.inspectFresh();
+            R112StableRead.sameRevision(at,observed.revision);
+            int pointer=pointerId(observed.grids);
+            String old=backend.pointer(pointer);
+            AiStagePlan.active(old,observed.grids);
+            return new Planning(observed,pointer,old);
+        });
+    }
+    private static Planning strictPlanning(AiStageSheetsBackend backend)throws IOException {
+        AiStagedPublisher.Inspection observed=backend.inspect();
+        int pointer=pointerId(observed.grids);
+        String old=backend.pointer(pointer);
+        require(backend.inspect().revision==observed.revision,"AI pointer changed during planning");
+        return new Planning(observed,pointer,old);
     }
 
     private static List<String> changed(Map<String, List<List<String>>> tables, Map<String, AiStagePlan.ActiveTable> prior) {

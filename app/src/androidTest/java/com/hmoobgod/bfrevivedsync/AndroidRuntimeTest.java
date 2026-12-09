@@ -36,6 +36,7 @@ import org.junit.runner.RunWith;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.lang.reflect.Field;
 import java.util.Collections;
@@ -154,8 +155,22 @@ public final class AndroidRuntimeTest {
         String single=benchmarkLedger("production-ledger-single",rows,false,false,27,()->Long.MAX_VALUE);
         String grouped=benchmarkLedger("production-ledger-grouped",rows,true,false,14,()->Long.MAX_VALUE);
         assertEquals("Complete literal checkpoint differs",single,grouped);
-        String recovered=benchmarkLedger("production-ledger-fallback",rows,true,true,18,()->Long.MAX_VALUE);
+        String recovered=benchmarkLedger("production-ledger-fallback",rows,true,true,28,()->Long.MAX_VALUE);
         assertEquals("Fallback must preserve complete literal checkpoint",single,recovered);
+        SpreadsheetFixture oversized=new SpreadsheetFixture(false,true);
+        oversized.seedBenchmarkLedger(rows,R103LedgerFixture.GRID_ROWS);
+        oversized.groupedReadFaults(SpreadsheetFixture.GroupedReadFault.OVERSIZE);
+        GoogleSheetsTransport bounded=oversized.transport();bounded.fixtureLedgerHeadroom(()->Long.MAX_VALUE);
+        R80BulkIndex first=bounded.readBulkIndex(R103LedgerFixture.SCOPE);
+        assertEquals(28,oversized.ledgerReadRequests());assertEquals(1,oversized.groupedFaults());
+        assertEquals(single,AiStageJson.digest(first.encodeCheckpoint(SpreadsheetFixture.TRACKER)));
+        first=null;
+        oversized.advanceDuringNextLedgerRead();
+        R80BulkIndex second=bounded.readBulkIndex(R103LedgerFixture.SCOPE);
+        assertEquals(28+54,oversized.ledgerReadRequests());assertEquals(1,oversized.groupedFaults());
+        assertEquals(235L,second.version());R103LedgerFixture.checkIndex(second);
+        assertEquals(0,oversized.writes());
+        second=null;bounded=null;oversized=null;
         String low=benchmarkLedger("production-ledger-low-headroom",rows,true,false,27,()->0L);
         assertEquals("Low heap path must preserve complete literal checkpoint",single,low);
         int adaptiveReads=Runtime.getRuntime().maxMemory()<R89ReadBatch.MIN_GROUP_HEAP?27:-1;
@@ -193,7 +208,7 @@ public final class AndroidRuntimeTest {
         assertEquals(27,sheets.ledgerPageReads());
         if(expectedReads>=0)assertEquals(expectedReads,sheets.ledgerReadRequests());
         else assertTrue(sheets.ledgerReadRequests()>=14&&sheets.ledgerReadRequests()<=27);
-        assertEquals(sheets.ledgerReadRequests()+3,sheets.reads());assertEquals(0,sheets.writes());assertEquals(faults?2:0,sheets.groupedFaults());
+        assertEquals(sheets.ledgerReadRequests()+3,sheets.reads());assertEquals(0,sheets.writes());assertEquals(faults?1:0,sheets.groupedFaults());
         R103LedgerFixture.checkIndex(index);
         String proof=AiStageJson.digest(index.encodeCheckpoint(SpreadsheetFixture.TRACKER));
         Log.i("BF-Sync-Benchmark",phase+" rows="+index.lastRow()+" fields="+index.fieldCount()
@@ -645,6 +660,43 @@ public final class AndroidRuntimeTest {
         assertNotNull(ProvisionalCheckpointFile.bulkIndex(context).read());
         assertRoster(sheets,74,"142");
         assertForegroundTables(sheets,74,0);
+        assertForegroundMatchesPrivateExport(sheets);
+
+        // First interrupt allocation before it commits, leaving the genuine saved intent.
+        launchFixture(200,75,true,profile(75,143,9002));
+        sheets.foregroundFault("uncommitted allocation");
+        int allocations=sheets.aiAllocations(),beforePointers=sheets.aiPointerWrites();
+        sync("foreground-ai-allocation-untouched",sheets,"Sync needs attention");
+        assertEquals(allocations,sheets.aiAllocations());
+        String savedScope=AiForegroundStage.pendingScope(context,SpreadsheetFixture.TRACKER);
+        assertNotNull(savedScope);
+        List<List<String>> latest=sheets.ledger();
+        int latestAppends=sheets.appends();
+        int writesBeforeRefusals=sheets.writes();
+        String oldPointer=sheets.foregroundPointer();
+        sheets.replaceFixturePointer("unrelated pointer");
+        try { org.junit.Assert.assertThrows(IOException.class,()->AiBackgroundPublication.resumeAuthorized(context,SpreadsheetFixture.TRACKER,savedScope,sheets.transport(),()->{})); }
+        finally { sheets.replaceFixturePointer(oldPointer); }
+        sheets.unexpectedFixtureGrid(true);
+        try { org.junit.Assert.assertThrows(IOException.class,()->AiBackgroundPublication.resumeAuthorized(context,SpreadsheetFixture.TRACKER,savedScope,sheets.transport(),()->{})); }
+        finally { sheets.unexpectedFixtureGrid(false); }
+        String priorLevel=sheets.editFirstLevel("139");
+        try { org.junit.Assert.assertThrows(IOException.class,()->AiBackgroundPublication.resumeAuthorized(context,SpreadsheetFixture.TRACKER,savedScope,sheets.transport(),()->{})); }
+        finally { sheets.editFirstLevel(priorLevel); }
+        assertEquals(writesBeforeRefusals,sheets.writes());
+        assertEquals(savedScope,AiForegroundStage.pendingScope(context,SpreadsheetFixture.TRACKER));
+        sheets.schedulePublicationRaces();
+        AiForegroundStage.Planning planning=AiForegroundStage.stablePlanning(sheets.transport().foregroundStageBackend(""),1);
+        assertEquals(oldPointer,planning.oldPointer);
+        assertEquals(1,sheets.publicationRaceCount());
+        // New transport and stage objects read the persisted intent and source.
+        assertTrue(AiBackgroundPublication.resumeAuthorized(context,SpreadsheetFixture.TRACKER,savedScope,sheets.transport(),()->{}));
+        assertEquals(allocations+1,sheets.aiAllocations());
+        assertEquals(beforePointers+1,sheets.aiPointerWrites());
+        assertEquals("Planning, allocation source, metadata, write fence, data and pointer readback races",6,sheets.publicationRaceCount());
+        assertEquals(latest,sheets.ledger());assertEquals(latestAppends,sheets.appends());
+        assertNull(AiForegroundStage.pendingScope(context,SpreadsheetFixture.TRACKER));
+        assertForegroundTables(sheets,75,0);
         assertForegroundMatchesPrivateExport(sheets);
     }
 

@@ -55,6 +55,17 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private boolean advanceOnNextLedgerPage;
     private boolean postRosterRaceArmed,postRosterRacePending;
     private int postRosterRevisionRaces;
+    private boolean publicationRaces;
+    private boolean allocationSourceRace,postAllocationRace,dataReadbackRace,pointerReadbackRace;
+    private boolean dataRaceArmed,prewriteRaceArmed;
+    private int publicationRaceCount,revisionReadsUntilMove;
+    synchronized void schedulePublicationRaces(){publicationRaces=true;publicationRaceCount=0;dataRaceArmed=true;prewriteRaceArmed=true;}
+    synchronized int publicationRaceCount(){return publicationRaceCount;}
+    synchronized void replaceFixturePointer(String value){foreground.values.get(foreground.pointerId).set(0,Collections.singletonList(value));}
+    synchronized void unexpectedFixtureGrid(boolean add){
+        if(add)foreground.add(new AiStagePlan.Grid(29000,2,2,"stage:fixture-extra"));
+        else {foreground.grids.remove(29000);foreground.values.remove(29000);}
+    }
     private Fault nextAppend = Fault.NONE;
     private String corruptRange;
     private final Stage stage;
@@ -254,6 +265,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                     if(foreground!=null && foreground.fault.equals("revision unavailable 503")){
                         foreground.fault="";return new Reply(503,new JSONObject());
                     }
+                    if(revisionReadsUntilMove>0&&--revisionReadsUntilMove==0){publicationRaceCount++;revision++;}
                     return ok(new JSONObject().put("id", TRACKER).put("version", Long.toString(revision)).put("trashed", false));
                 }
                 require("sheets.googleapis.com".equals(uri.getHost()), "Unexpected fixture GET host");
@@ -375,6 +387,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
             ledgerPageReads += ranges.size();
             ledgerReadRequests++;
             if(postRosterRacePending){postRosterRacePending=false;postRosterRevisionRaces++;revision++;}
+            if(allocationSourceRace){allocationSourceRace=false;publicationRaceCount++;revision++;}
             if (advanceOnNextLedgerPage) {
                 advanceOnNextLedgerPage = false;
                 revision++;
@@ -453,6 +466,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                     .put("developerMetadata", new JSONArray().put(marker)));
             }
             if (fault.equals("stale revision")) { revision++; fault = ""; }
+            if(postAllocationRace){postAllocationRace=false;publicationRaceCount++;revision++;}
             if (revisionDuringMetadata) {
                 revisionDuringMetadata = false;
                 revision++;
@@ -481,8 +495,10 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                 require(title(grid).equals(tab.getString("title")), "AI grid title");
                 additions.add(grid);
             }
+            if(fault.equals("uncommitted allocation")){fault="";throw new SocketTimeoutException("Synthetic allocation response lost before commit");}
             for (AiStagePlan.Grid grid : additions) add(grid);
             allocations++;
+            if(publicationRaces)postAllocationRace=true;
             if (!observedRevisions) revision++;
             if (fault.equals("lost allocation")) {
                 fault = "";
@@ -512,6 +528,10 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                     require(entries.length() == 1, "Pointer must have its own POST");
                     pointer = true;
                 }
+            }
+            if(publicationRaces){
+                if(pointer)pointerReadbackRace=true;
+                else if(dataRaceArmed){dataRaceArmed=false;dataReadbackRace=true;}
             }
             if (!observedRevisions) revision++;
             if (fault.equals("coalesced write")) { revision += 2; fault = ""; }
@@ -556,6 +576,18 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                 throw new SocketTimeoutException("Synthetic grouped read exceeded server time");
             }
             literalReads++;
+            // One revision at planning pointer read, one during allocation source proof.
+            // The schedule is armed only after a durable source has been prepared by the test.
+            if(publicationRaces&&publicationRaceCount==0&&ranges.size()==1&&range(ranges.get(0)).matches()
+                    &&ranges.get(0).contains(AiStageSheetsBackend.POINTER_TITLE)){
+                publicationRaceCount++;revision++;allocationSourceRace=true;
+            }
+            if(publicationRaces&&prewriteRaceArmed&&publicationRaceCount>=3&&ranges.size()>1
+                    &&ranges.stream().anyMatch(s->s.contains(AiStageSheetsBackend.POINTER_TITLE))){
+                prewriteRaceArmed=false;revisionReadsUntilMove=2;
+            }
+            if(dataReadbackRace){dataReadbackRace=false;publicationRaceCount++;revision++;}
+            if(pointerReadbackRace){pointerReadbackRace=false;publicationRaceCount++;revision++;publicationRaces=false;}
             Map<Integer, JSONObject> byId = new java.util.LinkedHashMap<>();
             // GridData may be grouped by tab and returned in a different order.
             for (int i = ranges.size() - 1; i >= 0; i--) {

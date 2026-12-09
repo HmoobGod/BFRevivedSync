@@ -101,6 +101,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         summary.append("\nRevision samples: ").append(revisions).append("; write accounting: ").append(revisionAccounting).append(".");
         summary.append("\nPacing wait ").append(pacingNanos/1000000).append(" ms; projection construction ").append(projectionBuildNanos/1000000).append(" ms; local checkpoint ").append(checkpointNanos/1000000).append(" ms (").append(diskState).append(").");
         summary.append("\nProjection plan: ").append(projectionPlan).append("; receipt: ").append(projectionReceiptState).append("; post-publication cache: ").append(projectionCache).append("; pre-append roster: ").append(preAppendProjection).append(".");
+        summary.append("\nGrouped ledger fallback: ").append(literalGroupFallback).append(".");
         for(Map.Entry<String,long[]> entry:stages.entrySet()){long[] s=entry.getValue();summary.append("\n").append(entry.getKey()).append(": ").append(s[0]).append(" requests, ").append(s[1]/1000000).append(" ms, ").append(s[2]).append(" failed.");}
         return summary.toString();
     }
@@ -192,6 +193,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     void verifyAiDestination() throws IOException {
         if (TrackerBinding.PRIVATE_ACCEPTANCE || foregroundAi) {
             AiStageSheetsBackend backend = stageBackend("", true);
+            if(observedRevisions){AiForegroundStage.stablePlanning(backend,1);return;}
             AiStagedPublisher.Inspection workbook = backend.inspect();
             int pointer = AiForegroundStage.pointerId(workbook.grids);
             AiStagePlan.active(backend.pointer(pointer), workbook.grids);
@@ -344,7 +346,15 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     }
     @Override public boolean membershipEnabled(){return true;}
     @Override public void beginIndexedWrites(R80BulkIndex index)throws IOException{
-        if(index.version()>0&&revision()!=index.version())throw new IOException("Tracker changed before publication");
+        if(observedRevisions){
+            long verified=R112StableRead.prove(index.version(),this::revision,at->{
+                // The plan still binds the original full history. A delayed revision
+                // may be adopted only after the same literal history is proven.
+                if(at!=index.version()&&!exactLedger(index))throw new IOException("Literal source ledger mismatch");
+                return at;
+            });
+            if(verified!=index.version()){index.version(verified);index.projectionProof("");}
+        }else if(index.version()>0&&revision()!=index.version())throw new IOException("Tracker changed before publication");
     }
     @Override public void appendIndexed(R80BulkIndex index,List<List<String>> rows)throws IOException{
         deleteIndexFile();
@@ -373,9 +383,11 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         if(connections==LIVE_CONNECTION)throw new IllegalStateException("Live heap policy cannot be overridden");
         ledgerHeadroom=Objects.requireNonNull(sample);
     }
+    private boolean literalGroupsDisabled;
+    private String literalGroupFallback="none";
     private void visitLiteralHistory(R80BulkIndex index)throws IOException{
         PagedSheetRead.visitGrouped(gridRows(),R85HistoryRead.RAW_PAGE,
-            (a,b)->readRawRange("A"+a+":L"+b,false,true),this::readLiteralHistoryPages,()->R89ReadBatch.groupWithinHeadroom(ledgerHeadroom.getAsLong()),index::observe);
+            (a,b)->readRawRange("A"+a+":L"+b,false,true),this::readLiteralHistoryPages,()->!literalGroupsDisabled&&R89ReadBatch.groupWithinHeadroom(ledgerHeadroom.getAsLong()),index::observe);
     }
     private List<List<List<String>>> readLiteralHistoryPages(List<R89ReadBatch.Range> ranges)throws IOException{
         if(ranges.isEmpty()||ranges.size()>R89ReadBatch.HISTORY_GROUP)throw new IOException("Invalid raw grouped range");
@@ -387,6 +399,11 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         StringBuilder url=new StringBuilder(spreadsheet+"?fields="+encode(fields));
         for(R89ReadBatch.Range r:ranges)url.append("&ranges=").append(encode(r.a1(SheetsSnapshot.TAB,"L")));
         try{return R81GridJson.parsePages(request("GET",url.toString(),null,"raw history grouped",R89ReadBatch.HISTORY_TIMEOUT),trackerId,ranges);}
+        catch(PagedSheetRead.TooLarge|SocketTimeoutException bounded){
+            literalGroupsDisabled=true;
+            literalGroupFallback=bounded instanceof PagedSheetRead.TooLarge?"response size limit":"request timeout";
+            throw bounded;
+        }
         catch(JSONException e){throw new IOException("Invalid raw grouped response",e);}
     }
     private boolean exactLedger(R80BulkIndex index)throws IOException{
@@ -432,7 +449,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     }
     @Override public void recoverPendingProjection(R80BulkIndex index)throws IOException{
         if(!TrackerBinding.APPROVED.equals(trackerId)||projectionJournal==null)return;
-        if(R91ProjectionReceipt.recover(projectionJournal,trackerId,index.scope,projectionReader()))
+        if(R91ProjectionReceipt.recover(projectionJournal,trackerId,index.scope,projectionReader(),observedRevisions?index.version():0))
             projectionReceiptState="previous write verified before append";
     }
 
@@ -475,7 +492,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             if(!projectionReady||index.version()<=0)throw new IOException("projection concurrent edit");
             if(projectionJournal==null)throw new IOException("projection receipt unavailable");
             final R88Projection.IO projectionIO=projectionReader();
-            if(R91ProjectionReceipt.recover(projectionJournal,trackerId,index.scope,projectionIO))projectionReceiptState="previous write verified";
+            if(R91ProjectionReceipt.recover(projectionJournal,trackerId,index.scope,projectionIO,observedRevisions?index.version():0))projectionReceiptState="previous write verified";
             if(!observedRevisions&&index.canReuseProjection(proof,index.version())){
                 if(revision()!=index.version())throw new IOException("projection concurrent edit");
                 return "Spreadsheet roster: unchanged; prior exact readback at identical revision.";
@@ -491,6 +508,10 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                 public long revision()throws IOException{return GoogleSheetsTransport.this.revision();}
                 public List<List<String>> read(int first,int last)throws IOException{return readProjection(first,last);}
                 public List<List<List<String>>> readPages(List<R89ReadBatch.Range> ranges)throws IOException{return readProjectionPages(ranges);}
+                public void verifyLedger(long at)throws IOException{
+                    if(at<index.version()||!exactLedger(index))throw new IOException("Literal source ledger mismatch");
+                    checkSourceRevision(at,"Source revision changed during verification");
+                }
                 public void verifiedUnchanged(long verifiedRevision){
                     if(index.writes()==0&&index.version()==verifiedRevision)index.projectionProof(proof);
                 }
@@ -514,10 +535,19 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                             try{request("POST",spreadsheet+":batchUpdate",R91ProjectionJson.expansion(capacity,needed),"roster grid expansion",120000);}
                             catch(SheetsRateLimit e){throw e;}
                             catch(IOException|JSONException uncertain){cleanExpansion[0]=false;/* verify outcome; no repeat */}
-                            long expandedRevision=revision();
-                            if(expandedRevision<=0||projectionCapacity()!=needed||
-                                !R88Projection.validate(R88Projection.readAll(projectionIO,needed),index.scope).equals(prior)||
-                                revision()!=expandedRevision)throw new IOException("projection expansion unconfirmed");
+                            if(observedRevisions){
+                                R112StableRead.prove(index.version(),GoogleSheetsTransport.this::revision,at->{
+                                    if(projectionCapacity()!=needed||!R88Projection.validate(R88Projection.readAll(projectionIO,needed),index.scope).equals(prior))
+                                        throw new IOException("projection expansion unconfirmed");
+                                    if(at!=index.version()&&!exactLedger(index))throw new IOException("Literal source ledger mismatch");
+                                    return true;
+                                });
+                            }else{
+                                long expandedRevision=revision();
+                                if(expandedRevision<=0||projectionCapacity()!=needed||
+                                    !R88Projection.validate(R88Projection.readAll(projectionIO,needed),index.scope).equals(prior)||
+                                    revision()!=expandedRevision)throw new IOException("projection expansion unconfirmed");
+                            }
                             expansionWrites[0]=1;
                         }
                     }
@@ -528,7 +558,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                     catch(SheetsRateLimit limited){projectionJournal.clear();projectionReceiptState="rate limited; no write";throw limited;}
                     catch(JSONException e){throw new IOException("projection response",e);}
                 }
-            },index.version());
+            },index.version(),observedRevisions);
             if(!observedRevisions&&projectionJournal.load()!=null){projectionJournal.clear();projectionReceiptState="write verified";}
             if(observedRevisions){
                 long rosterRevision=writtenRevision[0]>0?writtenRevision[0]:projectionBase;

@@ -20,3 +20,7 @@ javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tes
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R108PendingRecoveryTest
 javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R110SourceProofTest.java
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R110SourceProofTest
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R112StableReadTest.java
+java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R112StableReadTest
+java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R88ProjectionTest
+java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R91ProjectionReceiptTest

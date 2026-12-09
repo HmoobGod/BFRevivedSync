@@ -96,6 +96,7 @@ final class AiStagedPublisher {
         String detail = failure.getCause().getMessage();
         if (detail != null) {
             switch (detail) {
+                case "Read-only revision proof did not settle":
                 case "AI allocation base changed":
                 case "AI grid visibility changed":
                 case "source or grid changed":
@@ -252,16 +253,16 @@ final class AiStagedPublisher {
         for (int attempt = 0; attempt < 3; attempt++) {
             long before = inspect(true);
             require(before >= minimum, "AI revision regressed");
-            boolean complete;
             try {
                 proof.check(before);
-                complete = true;
-            } catch (ObservationMoved moved) {
-                complete = false;
+            } catch (R110SourceProof.Moved moved) {
+                require(moved.observed < 0 || moved.observed > before, "AI revision regressed");
+                minimum = Math.max(before, moved.observed);
+                continue;
             }
             long after = backend.observedRevision();
             require(after >= before, "AI revision regressed");
-            if (complete && after == before) return after;
+            if (after == before) return after;
             minimum = after;
         }
         throw new RevisionNotSettled();
@@ -339,7 +340,7 @@ final class AiStagedPublisher {
                     : plan.chunks.subList(next, end);
                 String label = pointer ? "pointer" : "chunks " + (next + 1) + "–" + end + " of " + pointerIndex;
                 phase = label + " preflight";
-                long before = observe(revision, observed -> {
+                Proof preflightProof = observed -> {
                     if (pointer) {
                         backend.verifySource(observed);
                         confirmedRows();
@@ -354,16 +355,8 @@ final class AiStagedPublisher {
                         }
                         compareWithPointer(batch, true);
                     }
-                });
-                journal.save(new Progress(plan.fingerprint, next, before, batch.size()));
-                try {
-                    if (backend.observedRevision() != before) throw new RevisionNotSettled();
-                } catch (IOException preflight) {
-                    // This attempt sent nothing. An older uncertain intent must
-                    // remain armed until its final outcome is proven.
-                    if (!repairing) save(next, before, false);
-                    throw preflight;
-                }
+                };
+                long before = armStableBatch(next, revision, batch.size(), repairing, preflightProof);
                 phase = label + " write and readback";
                 try {
                     backend.writeBatch(batch);
@@ -385,6 +378,26 @@ final class AiStagedPublisher {
         } catch (IOException e) {
             throw during(phase, e);
         }
+    }
+
+    /** A revision move after arming is still before any POST. Re-prove rather
+     * than retry a write. Preserve an older uncertain pending intent. */
+    private long armStableBatch(int next,long minimum,int count,boolean repairing,Proof proof)throws IOException {
+        for(int attempt=0;attempt<3;attempt++) {
+            long before=observe(minimum,proof);
+            journal.save(new Progress(plan.fingerprint,next,before,count));
+            long after;
+            try { after=backend.observedRevision(); }
+            catch(IOException failed) {
+                if(!repairing)save(next,before,false);
+                throw failed;
+            }
+            if(after==before)return before;
+            if(!repairing)save(next,before,false);
+            require(after>before,"AI revision regressed");
+            minimum=after;
+        }
+        throw new RevisionNotSettled();
     }
 
     private void confirmedRows() throws IOException {

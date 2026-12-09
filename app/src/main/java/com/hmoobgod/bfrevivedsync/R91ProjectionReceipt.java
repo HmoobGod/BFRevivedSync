@@ -34,9 +34,20 @@ final class R91ProjectionReceipt {
     }
     interface Journal{byte[] load()throws IOException;void save(byte[] bytes)throws IOException;void clear()throws IOException;}
     static boolean recover(Journal journal,String tracker,String scope,R88Projection.IO io)throws IOException{
+        return recover(journal,tracker,scope,io,0);
+    }
+    static boolean recover(Journal journal,String tracker,String scope,R88Projection.IO io,long minimum)throws IOException{
         byte[] bytes=journal.load();if(bytes==null)return false;
         R91ProjectionReceipt receipt=decode(bytes);
         if(!receipt.tracker.equals(tracker)||!receipt.scope.equals(scope))throw new IOException("projection receipt scope");
+        if(minimum>0){
+            R112StableRead.prove(minimum,io::revision,at->{
+                int actual=io.capacity();
+                if(actual!=receipt.capacity||!receipt.matches(tracker,scope,actual,R88Projection.readAll(io,actual)))throw new IOException("projection receipt pending");
+                return true;
+            });
+            journal.clear();return true;
+        }
         long before=io.revision();if(before<=0)throw new IOException("projection revision unavailable");
         int actual=io.capacity();
         if(actual!=receipt.capacity||!receipt.matches(tracker,scope,actual,R88Projection.readAll(io,actual))||io.revision()!=before)throw new IOException("projection receipt pending");

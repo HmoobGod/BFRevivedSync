@@ -70,6 +70,7 @@ final class R88Projection {
             for(R89ReadBatch.Range r:ranges)pages.add(read(r.first,r.last));
             return pages;
         }
+        default void verifyLedger(long revision)throws IOException{throw new IOException("projection source proof unavailable");}
         default void verifiedUnchanged(long revision){}
         default void verifiedWrite(long revision,boolean cleanAcknowledgement){}
         void replace(int capacity,List<List<String>> rows)throws IOException;
@@ -79,9 +80,13 @@ final class R88Projection {
         return publish(scope,rows,io,-1);
     }
     static String publish(String scope,List<List<String>> rows,IO io,long expectedRevision)throws IOException{
-        validate(rows,scope);
-        long before=io.revision();if(before<=0)throw new IOException("projection revision unavailable");
-        if(expectedRevision>0&&before!=expectedRevision)throw new IOException("projection concurrent edit");
+        return publish(scope,rows,io,expectedRevision,false);
+    }
+    private static final class Base {
+        final long revision; final int capacity; final List<List<String>> prior;
+        Base(long revision,int capacity,List<List<String>> prior){this.revision=revision;this.capacity=capacity;this.prior=prior;}
+    }
+    private static Base readBase(String scope,List<List<String>> rows,IO io,long revision)throws IOException{
         int capacity=io.capacity();
         if(capacity!=-1&&(capacity<3||capacity>MAX_ROWS))throw new IOException("projection capacity");
         List<List<String>> prior=null;
@@ -89,13 +94,29 @@ final class R88Projection {
             prior=validate(readAll(io,capacity),scope);
             long oldAt=Long.parseLong(prior.get(0).get(2)),newAt=Long.parseLong(rows.get(0).get(2));
             if(oldAt>newAt||oldAt==newAt&&!prior.get(0).get(4).equals(rows.get(0).get(4)))throw new IOException("projection newer or conflicting membership");
-            if(prior.equals(rows)){
-                if(io.revision()!=before)throw new IOException("projection concurrent edit");
-                io.verifiedUnchanged(before);
-                return "Spreadsheet roster: unchanged; exact readback verified.";
-            }
         }
-        if(io.revision()!=before)throw new IOException("projection concurrent edit");
+        return new Base(revision,capacity,prior);
+    }
+    static String publish(String scope,List<List<String>> rows,IO io,long expectedRevision,boolean observed)throws IOException{
+        validate(rows,scope);
+        final Base base;
+        if(observed){
+            base=R112StableRead.prove(expectedRevision,io::revision,at->{
+                if(at!=expectedRevision)io.verifyLedger(at);
+                return readBase(scope,rows,io,at);
+            });
+        }else{
+            long before=io.revision();if(before<=0)throw new IOException("projection revision unavailable");
+            if(expectedRevision>0&&before!=expectedRevision)throw new IOException("projection concurrent edit");
+            base=readBase(scope,rows,io,before);
+            if(io.revision()!=before)throw new IOException("projection concurrent edit");
+        }
+        int capacity=base.capacity;
+        List<List<String>> prior=base.prior;
+        if(prior!=null&&prior.equals(rows)){
+            io.verifiedUnchanged(base.revision);
+            return "Spreadsheet roster: unchanged; exact readback verified.";
+        }
         // One atomic Sheets batchUpdate. Never blindly repeat a failed write.
         IOException uncertain=null;
         try{io.replaceDelta(capacity,prior,rows);}catch(SheetsRateLimit limited){throw limited;}catch(IOException e){uncertain=e;}
