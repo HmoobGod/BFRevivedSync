@@ -6,12 +6,12 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
-/** Bounded streaming decoder for the same literal ledger GridData as R81GridJson.
+/** Bounded streaming decoder for literal ledger and roster GridData.
  * Retain compact page rows, not the per-cell JSON object tree or response string.
  * Never admit a page until its entire envelope and positions have been checked. */
 final class R115LiteralStream {
     private static void require(boolean ok)throws IOException {
-        if(!ok)throw new IOException("Invalid literal history response");
+        if(!ok)throw new IOException("Invalid literal grid response");
     }
     private static String string(JsonReader in)throws IOException{
         require(in.peek()==JsonToken.STRING);return in.nextString();
@@ -29,10 +29,17 @@ final class R115LiteralStream {
         List<List<String>> rows=Collections.emptyList();
     }
     static List<List<List<String>>> parse(InputStream source,String tracker,List<R89ReadBatch.Range> ranges)throws IOException{
-        require(!ranges.isEmpty()&&ranges.size()<=R89ReadBatch.HISTORY_GROUP);
+        return parse(source,tracker,ranges,false);
+    }
+    static List<List<List<String>>> parseRoster(InputStream source,String tracker,List<R89ReadBatch.Range> ranges)throws IOException{
+        return parse(source,tracker,ranges,true);
+    }
+    private static List<List<List<String>>> parse(InputStream source,String tracker,List<R89ReadBatch.Range> ranges,boolean roster)throws IOException{
+        require(!ranges.isEmpty()&&ranges.size()<=(roster?R89ReadBatch.PROJECTION_GROUP:R89ReadBatch.HISTORY_GROUP));
         int maxRows=0;
         for(R89ReadBatch.Range range:ranges){
-            new R81RawReadback.Range("A"+range.first+":L"+range.last,false,true);
+            if(roster)require(range.last<=R88Projection.MAX_ROWS&&range.size()<=R88Projection.PAGE);
+            else new R81RawReadback.Range("A"+range.first+":L"+range.last,false,true);
             maxRows=Math.max(maxRows,range.size());
         }
         try(JsonReader in=new JsonReader(new InputStreamReader(source,StandardCharsets.UTF_8))){
@@ -42,7 +49,7 @@ final class R115LiteralStream {
                 switch(name(in,seen)){
                     case "spreadsheetId":identity=string(in);break;
                     case "sheets":
-                        in.beginArray();require(in.hasNext());grids=sheet(in,ranges.size(),maxRows);require(!in.hasNext());in.endArray();break;
+                        in.beginArray();require(in.hasNext());grids=sheet(in,ranges.size(),maxRows,roster);require(!in.hasNext());in.endArray();break;
                     default:in.skipValue();
                 }
             }
@@ -53,52 +60,70 @@ final class R115LiteralStream {
             List<List<List<String>>> result=new ArrayList<>();
             for(R89ReadBatch.Range range:ranges){
                 Grid grid=starts.remove(range.first-1);require(grid!=null);
-                result.add(R81RawReadback.normalize(new R81RawReadback.Range("A"+range.first+":L"+range.last,false,true),grid.start,grid.column,grid.rows));
+                if(roster){
+                    require(grid.column==0&&grid.rows.size()<=range.size());
+                    List<List<String>> padded=new ArrayList<>(range.size());
+                    for(List<String> row:grid.rows){
+                        while(row.size()<R88Projection.WIDTH)row.add("");
+                        padded.add(row);
+                    }
+                    while(padded.size()<range.size())padded.add(R88Projection.blank());
+                    result.add(padded);
+                }else result.add(R81RawReadback.normalize(new R81RawReadback.Range("A"+range.first+":L"+range.last,false,true),grid.start,grid.column,grid.rows));
             }
             return result;
-        }catch(IllegalStateException|NumberFormatException e){throw new IOException("Invalid literal history response",e);}
+        }catch(IllegalStateException|NumberFormatException e){throw new IOException("Invalid literal grid response",e);}
     }
-    private static List<Grid> sheet(JsonReader in,int count,int maxRows)throws IOException{
-        String title=null;List<Grid> grids=null;Set<String> seen=new HashSet<>();in.beginObject();
+    private static List<Grid> sheet(JsonReader in,int count,int maxRows,boolean roster)throws IOException{
+        String title=null;int sheetId=-1;List<Grid> grids=null;Set<String> seen=new HashSet<>();in.beginObject();
         while(in.hasNext())switch(name(in,seen)){
             case "properties":
                 Set<String> props=new HashSet<>();in.beginObject();while(in.hasNext()){
-                    if(name(in,props).equals("title"))title=string(in);else in.skipValue();
+                    String key=name(in,props);
+                    if(key.equals("title"))title=string(in);
+                    else if(roster&&key.equals("sheetId"))sheetId=position(in);
+                    else in.skipValue();
                 }in.endObject();break;
             case "data":
                 grids=new ArrayList<>();in.beginArray();while(in.hasNext()){
-                    require(grids.size()<count);grids.add(grid(in,maxRows));
+                    require(grids.size()<count);grids.add(grid(in,maxRows,roster));
                 }in.endArray();break;
             default:in.skipValue();
         }
-        in.endObject();require(SheetsSnapshot.TAB.equals(title)&&grids!=null&&grids.size()==count);return grids;
+        in.endObject();require((roster?R88Projection.TAB:SheetsSnapshot.TAB).equals(title)&&grids!=null&&grids.size()==count);
+        if(roster)require(sheetId==R88Projection.ID);
+        return grids;
     }
-    private static Grid grid(JsonReader in,int maxRows)throws IOException{
+    private static Grid grid(JsonReader in,int maxRows,boolean roster)throws IOException{
         Grid grid=new Grid();Set<String> seen=new HashSet<>();in.beginObject();
         while(in.hasNext())switch(name(in,seen)){
             case "startRow":grid.start=position(in);break;
             case "startColumn":grid.column=position(in);break;
             case "rowData":
                 grid.rows=new ArrayList<>();in.beginArray();while(in.hasNext()){
-                    require(grid.rows.size()<maxRows);grid.rows.add(row(in));
+                    require(grid.rows.size()<maxRows);grid.rows.add(row(in,roster));
                 }in.endArray();break;
             default:in.skipValue();
         }
         in.endObject();return grid;
     }
-    private static List<String> row(JsonReader in)throws IOException{
-        List<String> row=new ArrayList<>(12);boolean seenValues=false;in.beginObject();
+    private static List<String> row(JsonReader in,boolean roster)throws IOException{
+        int width=roster?R88Projection.WIDTH:12;
+        List<String> row=new ArrayList<>(width);boolean seenValues=false;in.beginObject();
         while(in.hasNext()){
             if(!in.nextName().equals("values")){in.skipValue();continue;}
             require(!seenValues);seenValues=true;in.beginArray();while(in.hasNext()){
-                require(row.size()<12);row.add(cell(in));
+                require(row.size()<width);row.add(cell(in,roster));
             }in.endArray();
         }
         in.endObject();return row;
     }
-    private static String cell(JsonReader in)throws IOException{
+    private static String cell(JsonReader in,boolean roster)throws IOException{
         String value="";boolean seenValue=false;in.beginObject();while(in.hasNext()){
-            if(!in.nextName().equals("userEnteredValue")){in.skipValue();continue;}
+            String key=in.nextName();
+            // Presence of either annotation is forbidden on a managed roster.
+            if(roster)require(!key.equals("note")&&!key.equals("dataValidation"));
+            if(!key.equals("userEnteredValue")){in.skipValue();continue;}
             require(!seenValue);seenValue=true;in.beginObject();
             if(in.hasNext()){require(in.nextName().equals("stringValue"));value=string(in);require(!in.hasNext());}
             in.endObject();

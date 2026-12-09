@@ -149,6 +149,45 @@ public final class AndroidRuntimeTest {
         formula.getJSONArray("rowData").getJSONObject(0).getJSONArray("values").getJSONObject(0)
             .put("userEnteredValue",new JSONObject().put("formulaValue","=1"));
         rejectsLiteralGroup(literalGroup(first,formula),ranges);
+        verifyRosterStreaming();
+    }
+    private static void verifyRosterStreaming()throws Exception{
+        List<R89ReadBatch.Range> ranges=java.util.Arrays.asList(new R89ReadBatch.Range(1,2),new R89ReadBatch.Range(3,4));
+        JSONObject first=literalPage(0,"first"),second=literalPage(2,"second");
+        JSONObject book=literalGroup(second,first);
+        JSONObject props=book.getJSONArray("sheets").getJSONObject(0).getJSONObject("properties");
+        props.put("title",R88Projection.TAB).put("sheetId",R88Projection.ID);
+        List<List<List<String>>> expected=R88ProjectionJson.parsePages(book,"fixture",ranges);
+        assertEquals(expected,streamRoster(book,ranges));
+        assertEquals(2,expected.get(0).size());
+        assertEquals(R88Projection.blank(),expected.get(0).get(1));
+        JSONObject one=new JSONObject().put("spreadsheetId","fixture").put("sheets",new JSONArray().put(new JSONObject()
+            .put("properties",props).put("data",new JSONArray().put(first))));
+        assertEquals(Collections.singletonList(expected.get(0)),streamRoster(one,Collections.singletonList(ranges.get(0))));
+        props.put("sheetId",R88Projection.ID+1);
+        org.junit.Assert.assertThrows(IOException.class,()->streamRoster(book,ranges));
+        props.put("sheetId",R88Projection.ID).put("title",SheetsSnapshot.TAB);
+        org.junit.Assert.assertThrows(IOException.class,()->streamRoster(book,ranges));
+        props.put("title",R88Projection.TAB);
+        JSONObject cell=first.getJSONArray("rowData").getJSONObject(0).getJSONArray("values").getJSONObject(0);
+        for(String key:new String[]{"note","dataValidation"}){
+            cell.put(key,JSONObject.NULL);
+            org.junit.Assert.assertThrows(IOException.class,()->streamRoster(book,ranges));
+            cell.remove(key);
+        }
+        cell.put("userEnteredValue",new JSONObject().put("formulaValue","=1"));
+        org.junit.Assert.assertThrows(IOException.class,()->streamRoster(book,ranges));
+        cell.put("userEnteredValue",new JSONObject().put("stringValue","first"));
+        second.put("startRow",0);
+        org.junit.Assert.assertThrows(IOException.class,()->streamRoster(book,ranges));
+        second.put("startRow",2).put("startColumn",1);
+        org.junit.Assert.assertThrows(IOException.class,()->streamRoster(book,ranges));
+        second.put("startColumn",0);
+        first.put("rowData",new JSONArray().put(new JSONObject()).put(new JSONObject()).put(new JSONObject()));
+        org.junit.Assert.assertThrows(IOException.class,()->streamRoster(book,ranges));
+    }
+    private static List<List<List<String>>> streamRoster(JSONObject json,List<R89ReadBatch.Range> ranges)throws IOException{
+        return R115LiteralStream.parseRoster(new ByteArrayInputStream(json.toString().getBytes(StandardCharsets.UTF_8)),"fixture",ranges);
     }
     private static JSONObject literalPage(int start,String value)throws Exception{
         return new JSONObject().put("startRow",start).put("rowData",new JSONArray().put(new JSONObject().put("values",
@@ -728,6 +767,7 @@ public final class AndroidRuntimeTest {
         GoogleSheetsTransport.clearBulkIndex();
         SpreadsheetFixture sheets=new SpreadsheetFixture(true,true);
         sheets.seedCombinedLedger();
+        logCombinedHeap("seeded",sheets);
         final String tracker=SpreadsheetFixture.TRACKER,scope=R103LedgerFixture.SCOPE;
         final String oldPointer=sheets.foregroundPointer();
         final List<List<String>> original=sheets.ledger();
@@ -743,6 +783,7 @@ public final class AndroidRuntimeTest {
         List<List<String>> committed=sheets.ledger();
         assertEquals(original,committed.subList(0,original.size()));
         assertEquals(original.size()+3,committed.size());
+        logCombinedHeap("ledger-roster-committed",sheets);
         assertNotNull(ProvisionalCheckpointFile.bulkIndex(context).read());
         assertNull(ProvisionalCheckpointFile.projectionReceipt(context).read());
         sheets.foregroundFault("uncommitted allocation");
@@ -750,6 +791,7 @@ public final class AndroidRuntimeTest {
         assertEquals(0,sheets.aiAllocations());
         assertEquals(oldPointer,sheets.foregroundPointer());
         assertEquals(scope,AiForegroundStage.pendingScope(context,tracker));
+        logCombinedHeap("allocation-interrupted",sheets);
         // Refuse actual literal source, layout and pointer changes with zero writes.
         int beforeRefusal=sheets.writes();
         sheets.replaceFixturePointer("unrelated pointer");
@@ -762,6 +804,7 @@ public final class AndroidRuntimeTest {
         try{org.junit.Assert.assertThrows(IOException.class,()->AiBackgroundPublication.resumeAuthorized(context,tracker,scope,sheets.transport(),()->{}));}
         finally{sheets.editFirstLevel(prior);}
         assertEquals(beforeRefusal,sheets.writes());
+        logCombinedHeap("conflicts-refused",sheets);
         assertEquals(scope,AiForegroundStage.pendingScope(context,tracker));
         sheets.schedulePublicationRaces();
         AiForegroundStage.Planning planning=AiForegroundStage.stablePlanning(sheets.transport().foregroundStageBackend(""),1);
@@ -776,6 +819,7 @@ public final class AndroidRuntimeTest {
         sheets.foregroundFault("lost write");
         org.junit.Assert.assertThrows(IOException.class,()->AiBackgroundPublication.resumeAuthorized(context,tracker,scope,sheets.transport(),()->{}));
         assertTrue(sheets.aiValueWrites()>0);assertEquals(oldPointer,sheets.foregroundPointer());
+        logCombinedHeap("committed-batch-response-lost",sheets);
         assertTrue(AiStageFileJournal.foregroundJournal(context).load().pending);
         assertTrue(AiBackgroundPublication.resumeAuthorized(context,tracker,scope,sheets.transport(),()->{}));
         assertEquals(1,sheets.aiAllocations());assertEquals(1,sheets.aiPointerWrites());
@@ -784,6 +828,7 @@ public final class AndroidRuntimeTest {
         assertNull(AiForegroundStage.pendingScope(context,tracker));
         assertForegroundTablesScale(sheets,4079,1038);
         assertNotEquals(oldPointer,sheets.foregroundPointer());
+        logCombinedHeap("recovery-published",sheets);
         // Compare every published table against the real durable ledger source.
         assertCombinedSource(context,sheets);
         int writes=sheets.writes(),reads=sheets.reads();
@@ -794,6 +839,12 @@ public final class AndroidRuntimeTest {
         Log.i("BF-Sync-Benchmark","combined-production-recovery rows="+committed.size()+" current=4079 historical=1038"
             +" revision_moves="+sheets.publicationRaceCount()+" total_gets="+sheets.reads()+" total_posts="+writes
             +" unchanged_gets="+(sheets.reads()-reads)+" unchanged_posts=0 appends="+sheets.appends());
+    }
+
+    private static void logCombinedHeap(String phase,SpreadsheetFixture sheets){
+        Runtime runtime=Runtime.getRuntime();
+        Log.i("BF-Sync-Benchmark","combined-phase="+phase+" heap_used_bytes="+(runtime.totalMemory()-runtime.freeMemory())
+            +" heap_limit_bytes="+runtime.maxMemory()+" gets="+sheets.reads()+" posts="+sheets.writes());
     }
 
     private static GoogleSheetsTransport combinedTransport(Context context,SpreadsheetFixture sheets)throws IOException{

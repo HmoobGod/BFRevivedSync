@@ -635,7 +635,8 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             String fields="spreadsheetId,sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(userEnteredValue,note,dataValidation))))";
             StringBuilder url=new StringBuilder(spreadsheet+"?fields="+encode(fields));
             for(R89ReadBatch.Range r:ranges)url.append("&ranges=").append(encode(r.a1(R88Projection.TAB,"I")));
-            try{return R88ProjectionJson.parsePages(request("GET",url.toString(),null,"roster grouped raw readback",20000),trackerId,ranges);}
+            try{return request("GET",url.toString(),null,"roster grouped raw readback",20000,
+                in->R115LiteralStream.parseRoster(in,trackerId,ranges));}
             catch(SocketTimeoutException|PagedSheetRead.TooLarge bounded){/* retain original bounded reads */}
             catch(JSONException e){throw new IOException("Invalid grouped projection response",e);}
         }
@@ -652,8 +653,9 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     private List<List<String>> readProjection(int first,int last)throws IOException{
         try{
             String cells="'"+R88Projection.TAB+"'!A"+first+":I"+last;
-            JSONObject result=request("GET",spreadsheet+"?ranges="+encode(cells)+"&fields="+encode("spreadsheetId,sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(userEnteredValue,note,dataValidation))))"),null,"roster raw readback",15000);
-            return R88ProjectionJson.parse(result,trackerId,first,last);
+            List<R89ReadBatch.Range> ranges=Collections.singletonList(new R89ReadBatch.Range(first,last));
+            return request("GET",spreadsheet+"?ranges="+encode(cells)+"&fields="+encode("spreadsheetId,sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(userEnteredValue,note,dataValidation))))"),null,"roster raw readback",15000,
+                in->R115LiteralStream.parseRoster(in,trackerId,ranges)).get(0);
         }catch(JSONException e){throw new IOException("projection raw response",e);}
     }
     private int gridRows()throws IOException{
