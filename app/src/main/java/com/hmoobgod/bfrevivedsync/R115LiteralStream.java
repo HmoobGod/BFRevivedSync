@@ -6,7 +6,7 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
-/** Bounded streaming decoder for literal ledger and roster GridData.
+/** Bounded streaming decoder for literal ledger, roster and AI GridData.
  * Retain compact page rows, not the per-cell JSON object tree or response string.
  * Never admit a page until its entire envelope and positions have been checked. */
 final class R115LiteralStream {
@@ -95,25 +95,27 @@ final class R115LiteralStream {
         return grids;
     }
     private static Grid grid(JsonReader in,int maxRows,boolean roster)throws IOException{
+        return grid(in,maxRows,roster?R88Projection.WIDTH:12,roster,false);
+    }
+    private static Grid grid(JsonReader in,int maxRows,int width,boolean annotated,boolean strict)throws IOException{
         Grid grid=new Grid();Set<String> seen=new HashSet<>();in.beginObject();
         while(in.hasNext())switch(name(in,seen)){
-            case "startRow":grid.start=position(in);break;
-            case "startColumn":grid.column=position(in);break;
+            case "startRow":grid.start=strict?integerPosition(in):position(in);break;
+            case "startColumn":grid.column=strict?integerPosition(in):position(in);break;
             case "rowData":
                 grid.rows=new ArrayList<>();in.beginArray();while(in.hasNext()){
-                    require(grid.rows.size()<maxRows);grid.rows.add(row(in,roster));
+                    require(grid.rows.size()<maxRows);grid.rows.add(row(in,width,annotated));
                 }in.endArray();break;
             default:in.skipValue();
         }
         in.endObject();return grid;
     }
-    private static List<String> row(JsonReader in,boolean roster)throws IOException{
-        int width=roster?R88Projection.WIDTH:12;
+    private static List<String> row(JsonReader in,int width,boolean annotated)throws IOException{
         List<String> row=new ArrayList<>(width);boolean seenValues=false;in.beginObject();
         while(in.hasNext()){
             if(!in.nextName().equals("values")){in.skipValue();continue;}
             require(!seenValues);seenValues=true;in.beginArray();while(in.hasNext()){
-                require(row.size()<width);row.add(cell(in,roster));
+                require(row.size()<width);row.add(cell(in,annotated));
             }in.endArray();
         }
         in.endObject();return row;
@@ -128,6 +130,61 @@ final class R115LiteralStream {
             if(in.hasNext()){require(in.nextName().equals("stringValue"));value=string(in);require(!in.hasNext());}
             in.endObject();
         }in.endObject();return value;
+    }
+    static final class AiRange {
+        final int sheet,start,count,width;
+        AiRange(int sheet,int start,int count,int width){this.sheet=sheet;this.start=start;this.count=count;this.width=width;}
+        long key(){return ((long)sheet<<32)|start;}
+    }
+    private static int integerPosition(JsonReader in)throws IOException{
+        require(in.peek()==JsonToken.NUMBER);
+        String token=in.nextString();require(token.matches("0|[1-9][0-9]{0,9}"));
+        long value=Long.parseLong(token);require(value<=Integer.MAX_VALUE);return (int)value;
+    }
+    /** Same AI range identity and literal-cell checks as the object decoder.
+     * Retain only compact rows; no response tree, string or byte buffer. */
+    static List<List<List<String>>> parseAi(InputStream source,String tracker,List<AiRange> ranges)throws IOException{
+        require(!ranges.isEmpty()&&ranges.size()<=AiStagePlan.VERIFY_CHUNKS);
+        Map<Long,AiRange> pending=new HashMap<>();int maxRows=0,maxWidth=0,cells=0;
+        for(AiRange r:ranges){
+            require(r.sheet>=0&&r.start>=0&&r.count>0&&r.count<=AiStagePlan.MAX_ROWS&&r.width>0
+                &&(long)r.count*r.width<=AiStagePlan.MAX_CELLS&&(long)r.start+r.count<=Integer.MAX_VALUE);
+            require(pending.put(r.key(),r)==null);maxRows=Math.max(maxRows,r.count);maxWidth=Math.max(maxWidth,r.width);cells+=r.count*r.width;
+        }
+        require(cells<=AiStagePlan.VERIFY_CELLS);
+        Map<Long,List<List<String>>> received=new HashMap<>();Set<Integer> ids=new HashSet<>();
+        try(JsonReader in=new JsonReader(new InputStreamReader(source,StandardCharsets.UTF_8))){
+            String identity=null;Set<String> seen=new HashSet<>();in.beginObject();
+            while(in.hasNext())switch(name(in,seen)){
+                case "spreadsheetId":identity=string(in);break;
+                case "sheets":
+                    in.beginArray();while(in.hasNext()){
+                        require(ids.size()<ranges.size());int id=-1;List<Grid> blocks=null;Set<String> tabKeys=new HashSet<>();
+                        in.beginObject();while(in.hasNext())switch(name(in,tabKeys)){
+                            case "properties":
+                                Set<String> props=new HashSet<>();in.beginObject();while(in.hasNext()){
+                                    if(name(in,props).equals("sheetId"))id=integerPosition(in);else in.skipValue();
+                                }in.endObject();break;
+                            case "data":
+                                blocks=new ArrayList<>();in.beginArray();while(in.hasNext()){
+                                    require(blocks.size()<pending.size());blocks.add(grid(in,maxRows,maxWidth,true,true));
+                                }in.endArray();break;
+                            default:in.skipValue();
+                        }in.endObject();require(id>=0&&ids.add(id)&&blocks!=null&&!blocks.isEmpty());
+                        for(Grid block:blocks){
+                            long key=((long)id<<32)|block.start;AiRange r=pending.remove(key);
+                            require(r!=null&&block.column==0&&block.rows.size()<=r.count);
+                            List<List<String>> padded=new ArrayList<>(r.count);
+                            for(List<String> row:block.rows){require(row.size()<=r.width);while(row.size()<r.width)row.add("");padded.add(row);}
+                            while(padded.size()<r.count)padded.add(Collections.nCopies(r.width,""));
+                            received.put(key,padded);
+                        }
+                    }in.endArray();break;
+                default:in.skipValue();
+            }
+            in.endObject();require(in.peek()==JsonToken.END_DOCUMENT&&tracker.equals(identity)&&pending.isEmpty());
+            List<List<List<String>>> result=new ArrayList<>(ranges.size());for(AiRange r:ranges)result.add(received.get(r.key()));return result;
+        }catch(IllegalStateException|NumberFormatException e){throw new IOException("Invalid literal AI response",e);}
     }
     /** Limit decompressed bytes, including whitespace/trailing data, as before. */
     static InputStream bounded(InputStream source,int limit){

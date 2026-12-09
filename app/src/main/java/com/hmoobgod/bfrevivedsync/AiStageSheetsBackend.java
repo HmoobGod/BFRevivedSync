@@ -36,6 +36,9 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
             require(ranges.size() == 1, "Grouped AI readback unavailable");
             return read(ranges.get(0));
         }
+        // Legacy simulated adapters can keep the object decoder. Live transport
+        // supplies compact literal pages through the same inspected ranges.
+        default List<List<List<String>>> readLiteralRanges(List<String> ranges,List<R115LiteralStream.AiRange> specs)throws IOException{return null;}
         void write(byte[] payload) throws IOException;
         default void verifySource(long revision) throws IOException {}
     }
@@ -172,7 +175,11 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
 
     private List<List<String>> readCells(int id, int start, int count, int width) throws IOException {
         try {
-            JSONArray tabs = sheets(sheets.read(range(id, start, count, width)));
+            String cells=range(id,start,count,width);
+            List<List<List<String>>> literal=sheets.readLiteralRanges(java.util.Collections.singletonList(cells),
+                java.util.Collections.singletonList(new R115LiteralStream.AiRange(id,start,count,width)));
+            if(literal!=null){require(literal.size()==1,"Incomplete AI readback ranges");return literal.get(0);}
+            JSONArray tabs = sheets(sheets.read(cells));
             require(tabs.length() == 1, "Unexpected AI readback tabs");
             JSONObject tab = tabs.getJSONObject(0);
             require(integer(tab.getJSONObject("properties"), "sheetId") == id, "Wrong AI readback tab");
@@ -214,13 +221,21 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
         try {
             List<String> ranges = new ArrayList<>(chunks.size());
             Map<Long, Integer> pending = new HashMap<>();
+            List<R115LiteralStream.AiRange> specs=new ArrayList<>(chunks.size());
             int count = 0;
             for (AiStagePlan.Chunk chunk : chunks) {
                 require(pending.put(rangeKey(chunk.sheet, chunk.start), ranges.size()) == null, "Duplicate AI readback range");
                 ranges.add(range(chunk.sheet, chunk.start, chunk.rows.size(), chunk.width()));
+                specs.add(new R115LiteralStream.AiRange(chunk.sheet,chunk.start,chunk.rows.size(),chunk.width()));
                 count += chunk.rows.size() * chunk.width();
             }
             require(count <= cellLimit, "AI readback cell budget");
+            List<List<List<String>>> literal=sheets.readLiteralRanges(ranges,specs);
+            if(literal!=null){
+                require(literal.size()==expected.size(),"Incomplete AI readback ranges");
+                for(int i=0;i<literal.size();i++)require(literal.get(i).equals(expected.get(i)),"literal readback mismatch");
+                return;
+            }
             JSONArray tabs = sheets(sheets.readRanges(ranges));
             Set<Integer> seen = new HashSet<>();
             for (int i = 0; i < tabs.length(); i++) {

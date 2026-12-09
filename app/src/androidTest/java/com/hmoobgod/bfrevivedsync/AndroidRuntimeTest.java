@@ -150,6 +150,32 @@ public final class AndroidRuntimeTest {
             .put("userEnteredValue",new JSONObject().put("formulaValue","=1"));
         rejectsLiteralGroup(literalGroup(first,formula),ranges);
         verifyRosterStreaming();
+        verifyAiStreaming();
+    }
+    private static void verifyAiStreaming()throws Exception{
+        List<R115LiteralStream.AiRange> ranges=java.util.Arrays.asList(new R115LiteralStream.AiRange(20000,0,2,2),
+            new R115LiteralStream.AiRange(20001,0,1,1),new R115LiteralStream.AiRange(20000,2,1,3));
+        JSONObject first=literalPage(0,"first"),last=literalPage(2,"last"),other=literalPage(0,"other");
+        JSONObject one=new JSONObject().put("data",new JSONArray().put(last).put(first)).put("properties",new JSONObject().put("sheetId",20000));
+        JSONObject two=new JSONObject().put("properties",new JSONObject().put("sheetId",20001)).put("data",new JSONArray().put(other));
+        JSONObject book=new JSONObject().put("sheets",new JSONArray().put(two).put(one)).put("spreadsheetId","fixture");
+        List<List<List<String>>> expected=java.util.Arrays.asList(java.util.Arrays.asList(java.util.Arrays.asList("first",""),java.util.Arrays.asList("","")),
+            Collections.singletonList(Collections.singletonList("other")),Collections.singletonList(java.util.Arrays.asList("last","","")));
+        assertEquals(expected,streamAi(book,ranges));
+        book.put("spreadsheetId","wrong");org.junit.Assert.assertThrows(IOException.class,()->streamAi(book,ranges));book.put("spreadsheetId","fixture");
+        two.getJSONObject("properties").put("sheetId",20000);org.junit.Assert.assertThrows(IOException.class,()->streamAi(book,ranges));
+        two.getJSONObject("properties").put("sheetId",20001);
+        last.put("startRow",0);org.junit.Assert.assertThrows(IOException.class,()->streamAi(book,ranges));last.put("startRow",2);
+        other.put("startColumn",1);org.junit.Assert.assertThrows(IOException.class,()->streamAi(book,ranges));other.put("startColumn",0);
+        JSONObject cell=other.getJSONArray("rowData").getJSONObject(0).getJSONArray("values").getJSONObject(0);
+        for(String key:new String[]{"note","dataValidation"}){cell.put(key,JSONObject.NULL);org.junit.Assert.assertThrows(IOException.class,()->streamAi(book,ranges));cell.remove(key);}
+        cell.put("userEnteredValue",new JSONObject().put("formulaValue","=1"));org.junit.Assert.assertThrows(IOException.class,()->streamAi(book,ranges));
+        cell.put("userEnteredValue",new JSONObject().put("stringValue","other"));
+        other.getJSONArray("rowData").getJSONObject(0).getJSONArray("values").put(new JSONObject());
+        org.junit.Assert.assertThrows(IOException.class,()->streamAi(book,ranges));
+    }
+    private static List<List<List<String>>> streamAi(JSONObject json,List<R115LiteralStream.AiRange> ranges)throws IOException{
+        return R115LiteralStream.parseAi(new ByteArrayInputStream(json.toString().getBytes(StandardCharsets.UTF_8)),"fixture",ranges);
     }
     private static void verifyRosterStreaming()throws Exception{
         List<R89ReadBatch.Range> ranges=java.util.Arrays.asList(new R89ReadBatch.Range(1,2),new R89ReadBatch.Range(3,4));
@@ -832,10 +858,12 @@ public final class AndroidRuntimeTest {
         // Compare every published table against the real durable ledger source.
         assertCombinedSource(context,sheets);
         int writes=sheets.writes(),reads=sheets.reads();
+        logCombinedHeap("before-unchanged-repeat",sheets);
         GoogleSheetsTransport repeat=combinedTransport(context,sheets);
         assertTrue(new AiForegroundStage(context,repeat,tracker,scope).verifyCachedUnchanged(capture,new R79BulkUpload.Progress(s->{})));
         assertEquals(writes,sheets.writes());assertEquals(committed,sheets.ledger());
         assertEquals(1,sheets.aiPointerWrites());assertEquals(1,sheets.rosterWrites());
+        logCombinedHeap("unchanged-repeat-verified",sheets);
         Log.i("BF-Sync-Benchmark","combined-production-recovery rows="+committed.size()+" current=4079 historical=1038"
             +" revision_moves="+sheets.publicationRaceCount()+" total_gets="+sheets.reads()+" total_posts="+writes
             +" unchanged_gets="+(sheets.reads()-reads)+" unchanged_posts=0 appends="+sheets.appends());

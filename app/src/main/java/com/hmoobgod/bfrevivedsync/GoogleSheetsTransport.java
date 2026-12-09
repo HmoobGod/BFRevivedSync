@@ -228,6 +228,14 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                 return stageRequest("GET",query.toString(),null,"AI stage literal readback");
             }
 
+            @Override public List<List<List<String>>> readLiteralRanges(List<String> ranges,List<R115LiteralStream.AiRange> specs)throws IOException{
+                StringBuilder query=new StringBuilder("?fields=").append(encode(AiStageSheetsBackend.READ_FIELDS));
+                for(String range:ranges)query.append("&ranges=").append(encode(range));
+                try{return request("GET",spreadsheet+query,null,"AI stage literal readback",20_000,
+                    in->R115LiteralStream.parseAi(in,trackerId,specs));}
+                catch(JSONException e){throw new IOException("Invalid AI stage response",e);}
+            }
+
             @Override public void write(byte[] payload) throws IOException {
                 stageRequest("POST", "/values:batchUpdateByDataFilter", payload, "AI stage RAW write");
             }
