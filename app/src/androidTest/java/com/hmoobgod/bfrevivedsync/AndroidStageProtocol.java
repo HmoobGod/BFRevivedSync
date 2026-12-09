@@ -146,6 +146,80 @@ final class AndroidStageProtocol {
         journal.clear();
     }
 
+    static void runPendingRecovery(Context context) throws Exception {
+        Map<String, List<List<String>>> tables = fixture(3);
+        setStageRevision(tables, 18);
+        List<AiStagePlan.Grid> layout = new ArrayList<>(Arrays.asList(
+            new AiStagePlan.Grid(1, 2000, 12, "manual"),
+            new AiStagePlan.Grid(19, 2, 2, "manual"),
+            new AiStagePlan.Grid(901, 1, 1, "pointer")));
+        Map<String, Integer> targets = new HashMap<>();
+        for (String name : NAMES) stageTarget(tables, layout, targets, name, 20_000 + targets.size(), "pending-repair");
+        AiStagePlan plan = AiStagePlan.foreground(tables, layout, targets, 901, "", "pending-repair", hex('a'), 18, 19);
+        File file = new File(context.getNoBackupFilesDir(), "ai-pending-recovery-test.json");
+        AiStageFileJournal journal = new AiStageFileJournal(file);
+        journal.clear();
+        SpreadsheetFixture sheets = new SpreadsheetFixture(true, true);
+        AiStageSheetsBackend backend = sheets.observedStage(plan);
+        journal.save(new AiStagedPublisher.Progress(plan.fingerprint, 0, 18, true));
+        // Old singleton pending chunk really committed; the next batch never did.
+        sheets.foregroundFault("uncommitted write");
+        assertThrows(java.net.SocketTimeoutException.class, () -> AiStagedPublisher.publishObserved(plan, backend, journal));
+        AiStagedPublisher.Progress saved = new AiStageFileJournal(file).load();
+        assertEquals(1, saved.next);
+        assertTrue(saved.pendingCount > 1);
+        assertEquals(1, sheets.aiValueWrites());
+        assertEquals("", sheets.foregroundPointer());
+        int writes = sheets.writes();
+        // A mismatching source must not disarm the pending intent.
+        sheets.foregroundFault("source mismatch");
+        assertThrows(IOException.class, () -> AiStagedPublisher.publishObserved(plan, backend, journal));
+        assertEquals(writes, sheets.writes());
+        assertEquals(saved.pendingCount, journal.load().pendingCount);
+        sheets.foregroundFault("uncommitted pointer");
+        assertThrows(java.net.SocketTimeoutException.class, () -> AiStagedPublisher.publishObserved(plan, backend, new AiStageFileJournal(file)));
+        assertEquals(plan.chunks.size(), sheets.aiValueWrites());
+        assertEquals(plan.chunks.size(), journal.load().next);
+        assertEquals(1, journal.load().pendingCount);
+        assertEquals("", sheets.foregroundPointer());
+        assertEquals(0, sheets.aiPointerWrites());
+        // An unrelated pointer is never replaced, even when all tables match.
+        sheets.alterObservedCell(plan.pointer, "unrelated pointer");
+        writes = sheets.writes();
+        assertThrows(IOException.class, () -> AiStagedPublisher.publishObserved(plan, backend, journal));
+        assertEquals(writes, sheets.writes());
+        assertTrue(journal.load().pending);
+        sheets.alterObservedCell(plan.pointer, "");
+        sheets.foregroundFault("lost write");
+        assertThrows(java.net.SocketTimeoutException.class, () -> AiStagedPublisher.publishObserved(plan, backend, journal));
+        assertEquals(1, sheets.aiPointerWrites());
+        assertEquals(plan.chunks.size(), sheets.aiWritesAtFirstPointer());
+        writes = sheets.writes();
+        AiStagedPublisher.publishObserved(plan, backend, new AiStageFileJournal(file));
+        assertEquals(writes, sheets.writes());
+        assertEquals(plan.pointer.rows.get(0).get(0), sheets.foregroundPointer());
+        assertEquals(plan.chunks.size()+1, journal.load().next);
+        assertFalse(journal.load().pending);
+        journal.clear();
+
+        // Mixed outcomes and completed-prefix corruption must remain fail closed.
+        for (boolean mixed : new boolean[]{true,false}) {
+            SpreadsheetFixture unsafe = new SpreadsheetFixture(true,true);
+            AiStageSheetsBackend target = unsafe.observedStage(plan);
+            if (mixed) target.write(plan.chunks.get(1));
+            else unsafe.alterObservedCell(plan.chunks.get(0), "changed completed range");
+            journal.save(new AiStagedPublisher.Progress(plan.fingerprint, 1, 18, 2));
+            int before = unsafe.writes();
+            assertThrows(IOException.class, () -> AiStagedPublisher.publishObserved(plan,target,journal));
+            assertEquals(before,unsafe.writes());
+            assertEquals(1,journal.load().next);
+            assertEquals(2,journal.load().pendingCount);
+            assertEquals("",unsafe.foregroundPointer());
+            journal.clear();
+        }
+        Log.i("BF-Sync-Benchmark", "R108 pending repair: untouched batch, source refusal, pointer refusal, committed pointer, mixed and completed-prefix refusal passed");
+    }
+
     static void runSheetsWire() throws IOException {
         AiStagePlan staged = plan(fixture(3), "new", hex('a'), REVISION, true);
         GoogleSheetsTransport live = new GoogleSheetsTransport(GoogleSheetsTransport.STAGED_TEST_WORKBOOK,

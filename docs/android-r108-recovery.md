@@ -1,0 +1,9 @@
+# R108 observed-revision pending publication recovery
+
+R107/V92 requires all pending ranges to equal their planned written content, even when the saved intent preceded an interrupted request. This can strand an untouched batch. R108 changes only the observed-revision foreground publisher used by the app (including authorized pending background recovery). The old strict offline protocol is unchanged.
+
+A stable observation must match the exact source ledger and roster, managed layout, confirmed prefix, and original pointer. For a pending data batch, every literal cell must match either the expected written batch or the untouched blank batch. A mix of the two, a partial row, nonliteral cell, or any differing completed range is refused. For a pending pointer, all staged and retained table rows must match before accepting the planned pointer or its exact old value. An unrelated pointer is refused.
+
+If committed, advance the journal without rewriting. If untouched, keep the old uncertain intent armed and repeat the ordinary exact preflight (including source, completed prefix, retained tables and pointer in the same stable interval). Reissue only the same bounded RAW range group, not a new or expanded batch. A late original response writes the same literal bytes under the single-exclusive-writer assumption; if a later read sees the committed outcome, do not repost. Quota or cancellation of the recovery attempt leaves the older pending intent armed. Readback and pointer-last publication remain mandatory. No change to the plan fingerprint, journal schema, source format, or managed grid layout.
+
+This is not a general repair for edited completed data or mixed writes. No atomic compare-and-set or lock across external spreadsheet writers is available. Conflicting source, layout, pointer or partial batch requires diagnosis. Never clear private data or delete staging grids to force success.

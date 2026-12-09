@@ -49,7 +49,7 @@ test_methods=(
     retainsAndClearsSessionAfterProcessRestart
 )
 if [[ "$variant" == privateAcceptance ]]; then
-    test_methods=(privateAcceptanceRejectsOtherWorkbooksBeforeWrites privateSyncRecoversCoalescedRevisionsAndExistingGrids privateObservedPublicationFinishes4079CopiesAnd122Chunks)
+    test_methods=(privateAcceptanceRejectsOtherWorkbooksBeforeWrites privateSyncRecoversCoalescedRevisionsAndExistingGrids privateObservedPublicationFinishes4079CopiesAnd122Chunks privatePendingPublicationRecoversUntouchedRanges)
 fi
 
 failed=0

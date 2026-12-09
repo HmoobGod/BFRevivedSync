@@ -101,6 +101,13 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     synchronized long observedRevision() { return revision; }
     synchronized void advanceObservedRevision(long value) { revision = value; }
     synchronized String foregroundPointer() { return foreground.pointer(); }
+    synchronized void alterObservedCell(AiStagePlan.Chunk chunk, String value) {
+        List<List<String>> rows = foreground.values.get(chunk.sheet);
+        List<String> row = new ArrayList<>(rows.get(chunk.start));
+        if (row.isEmpty()) row.addAll(Collections.nCopies(chunk.width(), ""));
+        row.set(0, value);
+        rows.set(chunk.start, row);
+    }
     synchronized Map<String,List<List<String>>> verifiedAiTables() throws JSONException { return foreground.verifiedTables(); }
 
     synchronized void fault(Fault fault) { nextAppend = fault; }
@@ -172,6 +179,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
             }
             @Override public void verifySource(long at) throws IOException {
                 if (at != revision) throw new AiStagedPublisher.ObservationMoved("Synthetic source revision");
+                if (foreground.fault.equals("source mismatch")) throw new IOException("Literal source ledger mismatch");
             }
         }, true, true);
     }
@@ -483,6 +491,12 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                 watchNextBatch = false;
             }
             if (fault.equals("quota")) { fault = ""; return new Reply(429, new JSONObject()); }
+            if (fault.equals("uncommitted write") || (fault.equals("uncommitted pointer")
+                    && entries.length() == 1 && entries.getJSONObject(0).getJSONObject("dataFilter")
+                        .getJSONObject("gridRange").getInt("sheetId") == pointerId)) {
+                fault = "";
+                throw new SocketTimeoutException("Synthetic response lost before commit");
+            }
             require(entries.length() <= AiStagePlan.BATCH_CHUNKS, "AI write group size");
             boolean pointer = false;
             for (int i = 0; i < entries.length(); i++) {

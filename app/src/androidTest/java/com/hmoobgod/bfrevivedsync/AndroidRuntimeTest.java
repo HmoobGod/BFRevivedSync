@@ -475,7 +475,16 @@ public final class AndroidRuntimeTest {
         assertTrue(AiStageFileJournal.foregroundJournal(context).load().pending);
         assertEquals(scope,AiForegroundStage.pendingScope(context,SpreadsheetFixture.TRACKER));
         assertEquals("",sheets.foregroundPointer());
-        // Reconcile the already committed group instead of reposting it.
+        // Reconcile the committed group, then lose the next request before commit.
+        int committedValues = sheets.aiValueWrites();
+        sheets.foregroundFault("uncommitted write");
+        org.junit.Assert.assertThrows(java.net.SocketTimeoutException.class,()->AiBackgroundPublication.resumeAuthorized(
+            context,SpreadsheetFixture.TRACKER,scope,sheets.transport(),()->{}));
+        assertEquals(committedValues,sheets.aiValueWrites());
+        assertTrue(AiStageFileJournal.foregroundJournal(context).load().pending);
+        assertEquals(scope,AiForegroundStage.pendingScope(context,SpreadsheetFixture.TRACKER));
+        assertEquals("",sheets.foregroundPointer());
+        // Actual source ledger and roster proof must pass before filling untouched ranges.
         sheets.foregroundFault("delayed metadata revision");
         assertTrue(AiBackgroundPublication.resumeAuthorized(context, SpreadsheetFixture.TRACKER, scope,
             sheets.transport(), () -> {}));
@@ -553,6 +562,11 @@ public final class AndroidRuntimeTest {
         visible("AI publication stopped at pointer preflight.");
         assertEquals(pointer, sheets.foregroundPointer());
         assertEquals(2, sheets.aiPointerWrites());
+    }
+
+    @Test public void privatePendingPublicationRecoversUntouchedRanges() throws Exception {
+        org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
+        AndroidStageProtocol.runPendingRecovery(instrumentation.getTargetContext());
     }
 
     @Test public void privateObservedPublicationFinishes4079CopiesAnd122Chunks() throws Exception {

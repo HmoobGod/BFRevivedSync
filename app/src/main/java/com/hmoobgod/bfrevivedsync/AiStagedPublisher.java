@@ -105,6 +105,7 @@ final class AiStagedPublisher {
                 case "Existing AI grids require their saved publication intent":
                 case "AI revision regressed":
                 case "revision changed":
+                case "Pending AI batch differs from both complete outcomes":
                 case "literal readback mismatch":
                 case "staged generation mismatch":
                 case "retained AI table mismatch":
@@ -288,23 +289,44 @@ final class AiStagedPublisher {
                 && progress.revision >= plan.sourceRevision), "journal does not match plan");
 
             phase = progress == null ? "staged grid and source preflight" : "pending or completed ranges";
-            final int verified = next + pending;
+            final int completed = next;
+            final int[] recovered = {completed};
             long revision = observe(progress == null ? plan.sourceRevision : progress.revision, observed -> {
                 backend.verifySource(observed);
-                if (verified == total) {
+                recovered[0] = completed;
+                if (completed == total) {
                     confirmedRows();
                     match(plan.pointer, plan.pointer.rows);
+                } else if (completed == pointerIndex && pending == 1) {
+                    // Both pointer outcomes require exact proof of every table.
+                    confirmedRows();
+                    AiPendingRecovery proof = new AiPendingRecovery();
+                    proof.observe(read(plan.pointer), oldPointer(), plan.pointer.rows);
+                    if (proof.state() == AiPendingRecovery.State.COMMITTED) recovered[0] = total;
                 } else {
-                    compareConfirmed(plan.chunks.subList(0, verified));
+                    // A durable pending marker is not evidence that its write reached Sheets.
+                    // Never relax the proof of the already-confirmed prefix.
+                    compareConfirmed(plan.chunks.subList(0, completed));
                     match(plan.pointer, oldPointer());
+                    if (pending > 0) {
+                        AiPendingRecovery proof = new AiPendingRecovery();
+                        for (AiStagePlan.Chunk chunk : plan.chunks.subList(completed, completed + pending))
+                            proof.observe(read(chunk), blank(chunk), chunk.rows);
+                        if (proof.state() == AiPendingRecovery.State.COMMITTED) recovered[0] += pending;
+                        else compareConfirmed(plan.retained);
+                    }
                 }
             });
-            next = verified;
-            save(next, revision, false);
+            next = recovered[0];
+            final boolean retryUntouched = pending > 0 && next == completed;
+            // Keep the original uncertain intent armed until the retry has been
+            // proven. A crash or a delayed original commit must remain recoverable.
+            if (!retryUntouched) save(next, revision, false);
 
             while (next < total) {
                 boolean pointer = next == pointerIndex;
-                int end = pointer ? total : AiStagePlan.batchEnd(plan.chunks, next);
+                boolean repairing = retryUntouched && next == completed;
+                int end = pointer ? total : repairing ? completed + pending : AiStagePlan.batchEnd(plan.chunks, next);
                 List<AiStagePlan.Chunk> batch = pointer ? Collections.singletonList(plan.pointer)
                     : plan.chunks.subList(next, end);
                 String label = pointer ? "pointer" : "chunks " + (next + 1) + "–" + end + " of " + pointerIndex;
@@ -314,21 +336,31 @@ final class AiStagedPublisher {
                         backend.verifySource(observed);
                         confirmedRows();
                         match(plan.pointer, oldPointer());
-                    } else compareWithPointer(batch, true);
+                    } else {
+                        // Re-prove the source, prefix and retained tables in the
+                        // same stable interval as the retry's blank-range check.
+                        if (repairing) {
+                            backend.verifySource(observed);
+                            compareConfirmed(plan.chunks.subList(0, completed));
+                            compareConfirmed(plan.retained);
+                        }
+                        compareWithPointer(batch, true);
+                    }
                 });
                 journal.save(new Progress(plan.fingerprint, next, before, batch.size()));
                 try {
                     if (backend.observedRevision() != before) throw new RevisionNotSettled();
                 } catch (IOException preflight) {
-                    // Nothing has reached Sheets, so this pending marker can be disarmed.
-                    save(next, before, false);
+                    // This attempt sent nothing. An older uncertain intent must
+                    // remain armed until its final outcome is proven.
+                    if (!repairing) save(next, before, false);
                     throw preflight;
                 }
                 phase = label + " write and readback";
                 try {
                     backend.writeBatch(batch);
                 } catch (QuotaRejected | WorkStopped rejected) {
-                    save(next, before, false);
+                    if (!repairing) save(next, before, false);
                     throw rejected;
                 }
                 revision = observe(before, observed -> {
