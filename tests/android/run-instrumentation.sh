@@ -49,7 +49,7 @@ test_methods=(
     retainsAndClearsSessionAfterProcessRestart
 )
 if [[ "$variant" == privateAcceptance ]]; then
-    test_methods=(privateAcceptanceRejectsOtherWorkbooksBeforeWrites privateSyncRecoversCoalescedRevisionsAndExistingGrids privateObservedPublicationFinishes4079CopiesAnd122Chunks privatePendingPublicationRecoversUntouchedRanges)
+    test_methods=(privateAcceptanceRejectsOtherWorkbooksBeforeWrites privateSyncRecoversCoalescedRevisionsAndExistingGrids privateObservedPublicationFinishes4079CopiesAnd122Chunks privatePendingPublicationRecoversUntouchedRanges privateProjectionHandoffRecoversDelayedRevision)
 fi
 
 failed=0
@@ -63,6 +63,7 @@ for method in "${test_methods[@]}"; do
     if [[ "$method" == syncAllExercisesSheetsWireAndRecovers || "$method" == stagedPublicationMatchesPythonAndReplaysFaults ]]; then limit=200; fi
     if [[ "$method" == syncAllPublishesAndRecoversEightForegroundAiTables || "$method" == privateSyncRecoversCoalescedRevisionsAndExistingGrids ]]; then limit=420; fi
     if [[ "$method" == privateObservedPublicationFinishes4079CopiesAnd122Chunks ]]; then limit=420; fi
+    if [[ "$method" == privateProjectionHandoffRecoversDelayedRevision ]]; then limit=420; fi
     if [[ "$method" == productionSizedLiteralLedgerBenchmark ]]; then limit=600; fi
     if timeout "${limit}s" adb shell am instrument -w -e class "$test_class#$method" \
         "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$evidence/$method.txt" &&

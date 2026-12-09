@@ -68,8 +68,9 @@ final class AiStagedPublisher {
         WorkStopped() { super("Background publication stopped before the next request"); }
     }
 
-    static final class ObservationMoved extends IOException {
-        ObservationMoved(String message) { super(message); }
+    static final class ObservationMoved extends R110SourceProof.Moved {
+        ObservationMoved(String message) { this(message,-1); }
+        ObservationMoved(String message,long observed) { super(message,observed); }
     }
 
     static final class PublicationFailure extends IOException {
@@ -110,6 +111,13 @@ final class AiStagedPublisher {
                 case "staged generation mismatch":
                 case "retained AI table mismatch":
                 case "journal does not match plan":
+                case "Source revision unavailable or regressed":
+                case "Source revision did not settle after roster verification":
+                case "Verified ledger checkpoint could not be saved":
+                case "projection concurrent edit":
+                case "projection receipt pending":
+                case "projection readback mismatch":
+                case "projection revision unavailable":
                 case "Verified ledger snapshot is unavailable":
                 case "AI Sheets changed during metadata read":
                     return "AI publication stopped at " + failure.phase + ". " + detail + ".";

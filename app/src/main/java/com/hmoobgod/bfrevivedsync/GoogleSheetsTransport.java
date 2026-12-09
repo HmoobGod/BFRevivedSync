@@ -52,6 +52,19 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         catch(IOException|RuntimeException ignored){deleteIndexFile();diskState="optional save rejected";}
         finally{checkpointNanos+=System.nanoTime()-start;}
     }
+    /** AI publication needs a durable, readback-verified source, not an optional cache. */
+    private void saveRequiredSource(R80BulkIndex index)throws IOException{
+        long start=System.nanoTime();
+        try{
+            if(indexFile==null||index.writes()!=0||index.version()<=0||index.projectionProof().isEmpty())
+                throw new IOException("source checkpoint not eligible");
+            indexFile.write(index.encodeCheckpoint(trackerId));
+            diskState="saved exact revision";
+        }catch(IOException|RuntimeException failed){
+            diskState="required source save rejected";
+            throw new IOException("Verified ledger checkpoint could not be saved",failed);
+        }finally{checkpointNanos+=System.nanoTime()-start;}
+    }
     private int gets,posts;
     private long getNanos,postNanos,maxNanos;
     private String indexMode="not used",cacheAdmission="not checked",cacheLookup="not checked";
@@ -386,13 +399,18 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
 
     private void verifyPublicationSource(R80BulkIndex index,List<List<String>> rows,long expected)throws IOException{
         if(expected<index.version())throw new IOException("AI revision regressed");
-        if(revision()!=expected)throw new AiStagedPublisher.ObservationMoved("Source revision changed before verification");
+        checkSourceRevision(expected,"Source revision changed before verification");
         if(!exactLedger(index))throw new IOException("Literal source ledger mismatch");
         R88Projection.IO io=projectionReader();
         int capacity=io.capacity();
         if(capacity<rows.size()||!rows.equals(R88Projection.validate(R88Projection.readAll(io,capacity),index.scope)))
             throw new IOException("Literal source roster mismatch");
-        if(revision()!=expected)throw new AiStagedPublisher.ObservationMoved("Source revision changed during verification");
+        checkSourceRevision(expected,"Source revision changed during verification");
+    }
+    private void checkSourceRevision(long expected,String message)throws IOException{
+        long seen=revision();
+        if(seen<expected)throw new IOException("Source revision unavailable or regressed");
+        if(seen!=expected)throw new AiStagedPublisher.ObservationMoved(message,seen);
     }
     @Override public void finishBulkIndex(R80BulkIndex index)throws IOException{
         projectionReady=false;
@@ -447,7 +465,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         recoverPendingProjection(fresh);
         return fresh;
     }
-    @Override public String publishProjection(R80BulkIndex index){
+    @Override public String publishProjection(R80BulkIndex index)throws IOException{
         if(!TrackerBinding.APPROVED.equals(trackerId))return "Spreadsheet roster: not enabled for this tracker.";
         try{
             long started=System.nanoTime();
@@ -511,14 +529,20 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                     catch(JSONException e){throw new IOException("projection response",e);}
                 }
             },index.version());
-            if(projectionJournal.load()!=null){projectionJournal.clear();projectionReceiptState="write verified";}
+            if(!observedRevisions&&projectionJournal.load()!=null){projectionJournal.clear();projectionReceiptState="write verified";}
             if(observedRevisions){
                 long rosterRevision=writtenRevision[0]>0?writtenRevision[0]:projectionBase;
-                long candidate=revision();
-                if(candidate<rosterRevision)throw new IOException("projection revision unavailable");
-                verifyPublicationSource(index,rows,candidate);
+                projectionCache="roster readback verified; source proof pending";
+                final int[] attempts={0};
+                long candidate=R110SourceProof.prove(rosterRevision,this::revision,at->{
+                    projectionCache="roster readback verified; source proof attempt "+(++attempts[0]);
+                    verifyPublicationSource(index,rows,at);
+                });
                 index.version(candidate);index.projectionProof(proof);
-                saveIndexFile(index);projectionCache="saved exact ledger and roster snapshot";
+                if(foregroundAi)saveRequiredSource(index);else saveIndexFile(index);
+                projectionCache="saved exact ledger and roster snapshot; source proofs "+attempts[0];
+                // Retire the verified write receipt only after the required source is durable.
+                if(projectionJournal.load()!=null){projectionJournal.clear();projectionReceiptState="write verified";}
             }else if(writtenRevision[0]>0){
                 // Optional cache only. A verified roster remains successful even if
                 // the provider's version is stale or the optional check fails.
@@ -535,6 +559,11 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             return status;
         }catch(IOException|RuntimeException e){
             clearBulkIndex();deleteIndexFile();
+            if(foregroundAi&&observedRevisions){
+                // Do not proceed to AI publication with a missing or stale source.
+                IOException failure=e instanceof IOException?(IOException)e:new IOException("Projection operation failed",e);
+                throw AiStagedPublisher.during("roster source and checkpoint",failure);
+            }
             return "Spreadsheet roster: not confirmed; ledger verified. Existing manual tabs and history retained. Reason: "+R91ProjectionReceipt.reason(e)+". Retry Sync All to reconcile; unresolved writes are not repeated.";
         }
     }

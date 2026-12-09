@@ -53,6 +53,8 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private long largestResponseBytes;
     private final java.util.ArrayDeque<GroupedReadFault> readFaults = new java.util.ArrayDeque<>();
     private boolean advanceOnNextLedgerPage;
+    private boolean postRosterRaceArmed,postRosterRacePending;
+    private int postRosterRevisionRaces;
     private Fault nextAppend = Fault.NONE;
     private String corruptRange;
     private final Stage stage;
@@ -98,6 +100,8 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         return ids;
     }
     synchronized void advanceDuringNextLedgerRead() { advanceOnNextLedgerPage = true; }
+    synchronized void advanceDuringSourceAfterRosterWrite() { postRosterRaceArmed=true; }
+    synchronized int postRosterRevisionRaces() { return postRosterRevisionRaces; }
     synchronized long observedRevision() { return revision; }
     synchronized void advanceObservedRevision(long value) { revision = value; }
     synchronized String foregroundPointer() { return foreground.pointer(); }
@@ -302,6 +306,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                         && target.getInt("endRowIndex") == roster.size(), "Wrong managed grid");
                     roster = rows(entry.getJSONArray("values"), R88Projection.WIDTH, false);
                     rosterWrites++;
+                    if(postRosterRaceArmed){postRosterRaceArmed=false;postRosterRacePending=true;}
                     if (!observedRevisions) revision++;
                     return ok(new JSONObject());
                 }
@@ -369,6 +374,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         if (isLedger && last(range(ranges.get(0))) > 1) {
             ledgerPageReads += ranges.size();
             ledgerReadRequests++;
+            if(postRosterRacePending){postRosterRacePending=false;postRosterRevisionRaces++;revision++;}
             if (advanceOnNextLedgerPage) {
                 advanceOnNextLedgerPage = false;
                 revision++;

@@ -564,6 +564,46 @@ public final class AndroidRuntimeTest {
         assertEquals(2, sheets.aiPointerWrites());
     }
 
+    @Test public void privateProjectionHandoffRecoversDelayedRevision() throws Exception {
+        org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
+        SpreadsheetFixture sheets=new SpreadsheetFixture(true,true);
+        launchFixture(200,72,true,profile(72,140));
+        Field authorization=MainActivity.class.getDeclaredField("sheetsAuthorization");
+        authorization.setAccessible(true);
+        instrumentation.runOnMainSync(()->{
+            try{authorization.set(activity,(Runnable)()->activity.syncAuthorizedSheets(sheets.transport()));}
+            catch(IllegalAccessException e){throw new AssertionError(e);}
+        });
+        sheets.foregroundFault("lost write");
+        sync("foreground-ai-handoff-pending",sheets,"Sync needs attention");
+        Context context=instrumentation.getTargetContext();
+        assertNotNull(AiForegroundStage.pendingScope(context,SpreadsheetFixture.TRACKER));
+        assertEquals("",sheets.foregroundPointer());
+        assertEquals(0,sheets.aiPointerWrites());
+        assertEquals(1,sheets.rosterWrites());
+        List<List<String>> prior=sheets.ledger();
+        click("Close");
+        // Recovery of the previous publication precedes a real membership delta.
+        launchFixture(200,73,true,profile(73,141,9002));
+        sheets.advanceDuringSourceAfterRosterWrite();
+        sync("foreground-ai-handoff-natural-delta",sheets,"All eight AI tables verified.");
+        assertEquals(1,sheets.postRosterRevisionRaces());
+        assertEquals(2,sheets.rosterWrites());
+        assertEquals(2,sheets.aiPointerWrites());
+        assertNull(AiForegroundStage.pendingScope(context,SpreadsheetFixture.TRACKER));
+        assertNull(ProvisionalCheckpointFile.projectionReceipt(context).read());
+        assertTrue(sheets.ledger().size()>prior.size());
+        assertEquals(prior,sheets.ledger().subList(0,prior.size()));
+        assertRoster(sheets,73,"141");
+        assertForegroundTables(sheets,73,0);
+        assertForegroundMatchesPrivateExport(sheets);
+        int writes=sheets.writes(),appends=sheets.appends();
+        String pointer=sheets.foregroundPointer();
+        sync("foreground-ai-handoff-repeat",sheets,"AI tables unchanged and verified.");
+        assertEquals(writes,sheets.writes());assertEquals(appends,sheets.appends());
+        assertEquals(pointer,sheets.foregroundPointer());
+    }
+
     @Test public void privatePendingPublicationRecoversUntouchedRanges() throws Exception {
         org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
         AndroidStageProtocol.runPendingRecovery(instrumentation.getTargetContext());

@@ -20,7 +20,7 @@ final class R80BulkIndex {
         default boolean membershipEnabled(){return false;}
         default void recoverPendingProjection(R80BulkIndex index)throws IOException{}
         default R80BulkIndex repairBeforeAccountAppend(R80BulkIndex index)throws IOException{return index;}
-        default String publishProjection(R80BulkIndex index){return "";}
+        default String publishProjection(R80BulkIndex index)throws IOException{return "";}
     }
     interface AppendIO {
         String append(List<List<String>> rows)throws IOException;
