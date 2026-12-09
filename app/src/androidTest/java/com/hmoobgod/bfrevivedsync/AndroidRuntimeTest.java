@@ -126,6 +126,19 @@ public final class AndroidRuntimeTest {
         assertEquals("first",pages.get(0).get(0).get(0));
         assertEquals("second",pages.get(1).get(0).get(0));
         assertEquals(12,pages.get(0).get(0).size());
+        assertEquals(pages,streamLiteral(literalGroup(second,first).toString(),ranges));
+        // The stream may see data before its identity; no page is admitted until
+        // the entire response (including trailing bytes) has been validated.
+        JSONObject single=new JSONObject().put("sheets",new JSONArray().put(new JSONObject()
+            .put("data",new JSONArray().put(first)).put("properties",new JSONObject().put("title",SheetsSnapshot.TAB))))
+            .put("spreadsheetId","fixture");
+        assertEquals(Collections.singletonList(pages.get(0)),streamLiteral(single.toString(),Collections.singletonList(ranges.get(0))));
+        org.junit.Assert.assertThrows(IOException.class,()->streamLiteral(literalGroup(first,second).toString()+" {}",ranges));
+        org.junit.Assert.assertThrows(IOException.class,()->streamLiteral(literalGroup(first,second).toString().replace("\"spreadsheetId\":", "\"spreadsheetId\":\"fixture\",\"spreadsheetId\":"),ranges));
+        org.junit.Assert.assertThrows(PagedSheetRead.TooLarge.class,()->{
+            java.io.InputStream limited=R115LiteralStream.bounded(new java.io.ByteArrayInputStream(new byte[5]),4);
+            while(limited.read()!=-1){}
+        });
         rejectsLiteralGroup(literalGroup(first,first),ranges);
         rejectsLiteralGroup(literalGroup(first,literalPage(2,"wrong offset")),ranges);
         rejectsLiteralGroup(literalGroup(first,second).put("spreadsheetId","wrong"),ranges);
@@ -148,6 +161,10 @@ public final class AndroidRuntimeTest {
     private static void rejectsLiteralGroup(JSONObject response,List<R89ReadBatch.Range> ranges)throws Exception{
         try{R81GridJson.parsePages(response,"fixture",ranges);throw new AssertionError("Malformed literal group accepted");}
         catch(java.io.IOException expected){}
+        org.junit.Assert.assertThrows(IOException.class,()->streamLiteral(response.toString(),ranges));
+    }
+    private static List<List<List<String>>> streamLiteral(String json,List<R89ReadBatch.Range> ranges)throws IOException{
+        return R115LiteralStream.parse(new java.io.ByteArrayInputStream(json.getBytes(java.nio.charset.StandardCharsets.UTF_8)),"fixture",ranges);
     }
 
     @Test public void productionSizedLiteralLedgerBenchmark() throws Exception {

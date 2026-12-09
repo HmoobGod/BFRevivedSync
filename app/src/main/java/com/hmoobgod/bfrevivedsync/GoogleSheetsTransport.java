@@ -401,7 +401,8 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         String fields="spreadsheetId,sheets(properties(title),data(startRow,startColumn,rowData(values(userEnteredValue))))";
         StringBuilder url=new StringBuilder(spreadsheet+"?fields="+encode(fields));
         for(R89ReadBatch.Range r:ranges)url.append("&ranges=").append(encode(r.a1(SheetsSnapshot.TAB,"L")));
-        try{return R81GridJson.parsePages(request("GET",url.toString(),null,"raw history grouped",R89ReadBatch.HISTORY_TIMEOUT),trackerId,ranges);}
+        try{return request("GET",url.toString(),null,"raw history grouped",R89ReadBatch.HISTORY_TIMEOUT,
+            in->R115LiteralStream.parse(in,trackerId,ranges));}
         catch(PagedSheetRead.TooLarge|SocketTimeoutException bounded){
             literalGroupsDisabled=true;
             literalGroupFallback=bounded instanceof PagedSheetRead.TooLarge?"response size limit":"request timeout";
@@ -684,8 +685,15 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         new R81RawReadback.Range(cells,header,history);
         String fields="spreadsheetId,sheets(properties(title),data(startRow,startColumn,rowData(values(userEnteredValue))))";
         try{
-            JSONObject result=request("GET",spreadsheet+"?ranges="+encode("'"+SheetsSnapshot.TAB+"'!"+cells)+"&fields="+encode(fields),null,history?"raw history primary":header?"raw header":"raw readback",history?R85HistoryRead.RAW_TIMEOUT:R81RawReadback.RAW_TIMEOUT_MS);
-            return R81GridJson.parse(result,trackerId,cells,header,history);
+            String url=spreadsheet+"?ranges="+encode("'"+SheetsSnapshot.TAB+"'!"+cells)+"&fields="+encode(fields);
+            if(history){
+                R81RawReadback.Range range=new R81RawReadback.Range(cells,false,true);
+                List<R89ReadBatch.Range> ranges=Collections.singletonList(new R89ReadBatch.Range(range.first,range.last));
+                return request("GET",url,null,"raw history primary",R85HistoryRead.RAW_TIMEOUT,
+                    in->R115LiteralStream.parse(in,trackerId,ranges)).get(0);
+            }
+            JSONObject result=request("GET",url,null,header?"raw header":"raw readback",R81RawReadback.RAW_TIMEOUT_MS);
+            return R81GridJson.parse(result,trackerId,cells,header,false);
         }catch(JSONException e){throw new IOException("Invalid raw grid response",e);}
     }
     private List<List<String>> readAlternateRange(String cells)throws IOException{
@@ -732,6 +740,14 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         return request(method,url,body,stage,120000);
     }
     private JSONObject request(String method,String url,byte[] body,String stage,int timeout)throws IOException,JSONException {
+        return request(method,url,body,stage,timeout,in->{
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);
+            return new JSONObject(out.toString("UTF-8"));
+        });
+    }
+    private interface ResponseReader<T>{T read(InputStream in)throws IOException,JSONException;}
+    private <T> T request(String method,String url,byte[] body,String stage,int timeout,ResponseReader<T> decoder)throws IOException,JSONException {
         final long started=System.nanoTime();
         final boolean writing="POST".equals(method);
         boolean success=false;
@@ -758,8 +774,8 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             if(code==429)throw QUOTA.record(c.getHeaderField("Retry-After"));
             if(SheetsTransientFailure.unavailable(code))throw new SheetsTransientFailure(code);
             if(code<200||code>=300)throw new IOException("Sheets request failed (HTTP "+code+")");
-            try(InputStream raw=c.getInputStream();InputStream in="gzip".equalsIgnoreCase(c.getContentEncoding())?new java.util.zip.GZIPInputStream(raw):raw;ByteArrayOutputStream out=new ByteArrayOutputStream()){
-                byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>EvidenceStore.LIMIT)throw new PagedSheetRead.TooLarge();out.write(buf,0,n);}JSONObject result=new JSONObject(out.toString("UTF-8"));success=true;return result;
+            try(InputStream raw=c.getInputStream();InputStream in="gzip".equalsIgnoreCase(c.getContentEncoding())?new java.util.zip.GZIPInputStream(raw):raw){
+                T result=decoder.read(R115LiteralStream.bounded(in,EvidenceStore.LIMIT));success=true;return result;
             }
         }finally{
             c.disconnect();
