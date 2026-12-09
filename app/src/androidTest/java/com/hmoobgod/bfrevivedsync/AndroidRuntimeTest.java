@@ -611,6 +611,41 @@ public final class AndroidRuntimeTest {
         sync("foreground-ai-handoff-repeat",sheets,"AI tables unchanged and verified.");
         assertEquals(writes,sheets.writes());assertEquals(appends,sheets.appends());
         assertEquals(pointer,sheets.foregroundPointer());
+
+        // Exercise the actual Android AtomicFile failure, not a mock save result.
+        // Only the private acceptance package uses this synthetic file obstacle.
+        launchFixture(200,74,true,profile(74,142,9002));
+        File obstacle=new File(context.getNoBackupFilesDir(),"bulk-index-r89.bin.new");
+        assertTrue(obstacle.mkdir());
+        File guard=new File(obstacle,"fixture-only");
+        assertTrue(guard.createNewFile());
+        int oldAiWrites=sheets.aiValueWrites(),oldPointerWrites=sheets.aiPointerWrites();
+        int oldRosterWrites=sheets.rosterWrites();
+        try {
+            sync("foreground-ai-handoff-storage-failure",sheets,"Verified ledger checkpoint could not be saved");
+            assertEquals(oldRosterWrites+1,sheets.rosterWrites());
+            assertEquals(oldAiWrites,sheets.aiValueWrites());
+            assertEquals(oldPointerWrites,sheets.aiPointerWrites());
+            assertEquals(pointer,sheets.foregroundPointer());
+            assertNotNull(ProvisionalCheckpointFile.projectionReceipt(context).read());
+            assertNull(AiForegroundStage.pendingScope(context,SpreadsheetFixture.TRACKER));
+        } finally {
+            assertTrue(guard.delete());
+            assertTrue(obstacle.delete());
+        }
+        List<List<String>> committed=sheets.ledger();
+        int committedAppends=sheets.appends(),committedRosterWrites=sheets.rosterWrites();
+        click("Close");
+        sync("foreground-ai-handoff-storage-recovered",sheets,"All eight AI tables verified.");
+        assertEquals(committed,sheets.ledger());
+        assertEquals(committedAppends,sheets.appends());
+        assertEquals(committedRosterWrites,sheets.rosterWrites());
+        assertEquals(oldPointerWrites+1,sheets.aiPointerWrites());
+        assertNull(ProvisionalCheckpointFile.projectionReceipt(context).read());
+        assertNotNull(ProvisionalCheckpointFile.bulkIndex(context).read());
+        assertRoster(sheets,74,"142");
+        assertForegroundTables(sheets,74,0);
+        assertForegroundMatchesPrivateExport(sheets);
     }
 
     @Test public void privatePendingPublicationRecoversUntouchedRanges() throws Exception {
