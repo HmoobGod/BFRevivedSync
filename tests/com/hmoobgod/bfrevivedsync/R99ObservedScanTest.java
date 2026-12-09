@@ -42,6 +42,31 @@ public final class R99ObservedScanTest {
         check(rows.size()==133588,"production ledger row count");
         R80BulkIndex expected=scan(rows);
         check(expected.projection().get(0).get(3).equals("4079")&&expected.projection().get(0).get(6).equals("5117"),"current and historical membership");
+        R80BulkIndex.HistoryProof literal=new R80BulkIndex.HistoryProof();
+        PagedSheetRead.Reader all=(a,b)->a>rows.size()?Collections.emptyList():rows.subList(a-1,Math.min(b,rows.size()));
+        PagedSheetRead.visit(rows.size()+855,R85HistoryRead.RAW_PAGE,all,literal::observe);
+        check(literal.matches(expected),"digest-only full ledger parity");
+        expected.version(234);
+        check(literal.matches(R80BulkIndex.decodeLocalCheckpoint(expected.encodeCheckpoint("fixture"),"fixture",SCOPE)),"digest-only checkpoint parity");
+        R80BulkIndex.HistoryProof groupedProof=new R80BulkIndex.HistoryProof();
+        PagedSheetRead.visitGrouped(rows.size()+855,R85HistoryRead.RAW_PAGE,all,ranges->{
+            List<List<List<String>>> pages=new ArrayList<>();for(R89ReadBatch.Range range:ranges)pages.add(all.read(range.first,range.last));return pages;
+        },groupedProof::observe);
+        check(groupedProof.matches(expected),"digest-only grouped parity");
+        R80BulkIndex.HistoryProof edited=new R80BulkIndex.HistoryProof(),shorter=new R80BulkIndex.HistoryProof(),swapped=new R80BulkIndex.HistoryProof();
+        int legacy=rows.indexOf(opaque);
+        for(int i=1;i<rows.size();i++){
+            List<String> row=rows.get(i);
+            if(i==legacy){List<String> changed=new ArrayList<>(row);changed.set(8,"foreign scope edit");edited.observe(changed);}else edited.observe(row);
+            if(i<rows.size()-1)shorter.observe(row);
+            swapped.observe(rows.get(i==1?2:i==2?1:i));
+        }
+        check(!edited.matches(expected),"digest-only detects unrelated scope edit");
+        check(!shorter.matches(expected),"digest-only detects truncation");
+        check(!swapped.matches(expected),"digest-only detects reordering");
+        literal.observe(opaque);check(!literal.matches(expected),"digest-only detects extra row");
+        reject(()->new R80BulkIndex.HistoryProof().observe(Collections.singletonList("bad")),"Unexpected managed row shape or gap");
+
         R80BulkIndex grouped=new R80BulkIndex(SCOPE);
         int[] requests={0},fallbacks={0};
         PagedSheetRead.Reader reader=(a,b)->a>rows.size()?Collections.emptyList():rows.subList(a-1,Math.min(b,rows.size()));

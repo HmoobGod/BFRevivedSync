@@ -330,7 +330,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                 scans[0]++;
                 indexMode="full history scan (observed attempt "+scans[0]+")";
                 R80BulkIndex fresh=new R80BulkIndex(scope);
-                visitLiteralHistory(fresh);
+                visitLiteralHistory(fresh::observe);
                 return fresh;
             });
             indexMode+=" ("+observed.lastRow()+" rows, "+observed.fieldCount()+" latest fields)";
@@ -388,9 +388,9 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     }
     private boolean literalGroupsDisabled;
     private String literalGroupFallback="none";
-    private void visitLiteralHistory(R80BulkIndex index)throws IOException{
+    private void visitLiteralHistory(PagedSheetRead.Visitor visitor)throws IOException{
         PagedSheetRead.visitGrouped(gridRows(),R85HistoryRead.RAW_PAGE,
-            (a,b)->readRawRange("A"+a+":L"+b,false,true),this::readLiteralHistoryPages,()->!literalGroupsDisabled&&R89ReadBatch.groupWithinHeadroom(ledgerHeadroom.getAsLong()),index::observe);
+            (a,b)->readRawRange("A"+a+":L"+b,false,true),this::readLiteralHistoryPages,()->!literalGroupsDisabled&&R89ReadBatch.groupWithinHeadroom(ledgerHeadroom.getAsLong()),visitor);
     }
     private List<List<List<String>>> readLiteralHistoryPages(List<R89ReadBatch.Range> ranges)throws IOException{
         if(ranges.isEmpty()||ranges.size()>R89ReadBatch.HISTORY_GROUP)throw new IOException("Invalid raw grouped range");
@@ -410,11 +410,11 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         catch(JSONException e){throw new IOException("Invalid raw grouped response",e);}
     }
     private boolean exactLedger(R80BulkIndex index)throws IOException{
-        R80BulkIndex fresh=new R80BulkIndex(index.scope);
-        if(observedRevisions)visitLiteralHistory(fresh);
+        R80BulkIndex.HistoryProof proof=new R80BulkIndex.HistoryProof();
+        if(observedRevisions)visitLiteralHistory(proof::observe);
         else PagedSheetRead.visit(gridRows(),R85HistoryRead.RAW_PAGE,
-            (a,b)->readRawRange("A"+a+":L"+b,false,true),fresh::observe);
-        return index.sameHistory(fresh);
+            (a,b)->readRawRange("A"+a+":L"+b,false,true),proof::observe);
+        return proof.matches(index);
     }
 
     private void verifyPublicationSource(R80BulkIndex index,List<List<String>> rows,long expected)throws IOException{

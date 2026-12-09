@@ -42,14 +42,29 @@ final class R80BulkIndex {
     private static MessageDigest newHistoryHasher(){
         try{return MessageDigest.getInstance("SHA-256");}catch(NoSuchAlgorithmException e){throw new AssertionError(e);}
     }
-    private void hashRow(List<String> row){
-        historyHasher.update(historyDigest);
+    private static byte[] hashRow(MessageDigest hasher,byte[] previous,List<String> row){
+        hasher.update(previous);
         for(String cell:row){
             byte[] b=cell.getBytes(StandardCharsets.UTF_8);int n=b.length;
-            historyHasher.update((byte)(n>>>24));historyHasher.update((byte)(n>>>16));
-            historyHasher.update((byte)(n>>>8));historyHasher.update((byte)n);historyHasher.update(b);
+            hasher.update((byte)(n>>>24));hasher.update((byte)(n>>>16));
+            hasher.update((byte)(n>>>8));hasher.update((byte)n);hasher.update(b);
         }
-        historyDigest=historyHasher.digest();
+        return hasher.digest();
+    }
+    /** Full literal readback needs only the existing ordered digest and row count.
+     * Do not rebuild a second latest-field map beside a live publication plan.
+     * PagedSheetRead still verifies the header, shape, gaps and full grid bounds. */
+    static final class HistoryProof {
+        private final MessageDigest hasher=newHistoryHasher();
+        private byte[] digest=new byte[32];
+        private int last=1;
+        void observe(List<String> row)throws IOException{
+            validateRow(row,last);
+            digest=hashRow(hasher,digest,row);last++;
+        }
+        boolean matches(R80BulkIndex expected){
+            return expected!=null&&last==expected.last&&MessageDigest.isEqual(digest,expected.historyDigest);
+        }
     }
     boolean sameHistory(R80BulkIndex other){
         return other!=null&&scope.equals(other.scope)&&last==other.last&&MessageDigest.isEqual(historyDigest,other.historyDigest);
@@ -81,11 +96,14 @@ final class R80BulkIndex {
     }
     boolean completeMembershipAvailable(){return membership.latest!=null&&membership.cacheable();}
     private static String key(List<String> row){return row.get(2)+":"+row.get(5)+":"+row.get(7);}
-    void observe(List<String> row)throws IOException{
+    private static void validateRow(List<String> row,int last)throws IOException{
         if(row==null||row.size()!=SheetsSnapshot.HEADER.size()||row.get(0)==null||row.get(0).isEmpty())throw new IOException("Unexpected managed row shape or gap");
         if(last>=PagedSheetRead.MAX_ROWS)throw new IOException("Invalid managed grid row count");
         if(row.contains(null))throw new IOException("Unexpected managed row shape or gap");
-        hashRow(row);
+    }
+    void observe(List<String> row)throws IOException{
+        validateRow(row,last);
+        historyDigest=hashRow(historyHasher,historyDigest,row);
         last++;tail=Collections.unmodifiableList(new ArrayList<>(row));ids.add(row.get(0));
         membership.observe(row);
         if(!scope.equals(row.get(1))||!R73BulkData.SOURCE.equals(row.get(10))||
