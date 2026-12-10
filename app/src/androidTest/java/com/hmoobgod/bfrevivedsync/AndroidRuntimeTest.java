@@ -1066,6 +1066,10 @@ public final class AndroidRuntimeTest {
         }
     }
 
+    @Test public void compactReaderUsesBoundedLiteralTransport() throws Exception {
+        AndroidStageProtocol.runCompactReader(instrumentation.getTargetContext());
+    }
+
     @Test public void stagedPublicationMatchesPythonAndReplaysFaults() throws Exception {
         AndroidStageProtocol.run(instrumentation.getTargetContext());
     }

@@ -1,7 +1,7 @@
 name: Android emulator
 on:
   push:
-    branches: [main, r95-android-instrumentation, r96-android-sync, r97-android-staged, r97-simulated-staging-transport, r98-foreground-release, r98-private-acceptance, r98-production-preflight, r99-production-reconcile, r100-receipt-rebind, r101-literal-group, r103-production-benchmark, r104-heap-aware, r105-background-retry, r106-conservative-heap, r107-v92-candidate, r108-pending-recovery, r109-v93-recovery, r110-source-handoff, r111-v94-source-recovery, r112-revision-recovery, r113-combined-recovery, r114-digest-proof, r115-stream-literal, r116-stream-roster, r117-stream-ai, r118-v95-candidate]
+    branches: [main, r95-android-instrumentation, r96-android-sync, r97-android-staged, r97-simulated-staging-transport, r98-foreground-release, r98-private-acceptance, r98-production-preflight, r99-production-reconcile, r100-receipt-rebind, r101-literal-group, r103-production-benchmark, r104-heap-aware, r105-background-retry, r106-conservative-heap, r107-v92-candidate, r108-pending-recovery, r109-v93-recovery, r110-source-handoff, r111-v94-source-recovery, r112-revision-recovery, r113-combined-recovery, r114-digest-proof, r115-stream-literal, r116-stream-roster, r117-stream-ai, r118-v95-candidate, r131-compact-bundle]
     paths: ['app/**', 'tests/android/**', 'tests/com/**', 'offline/ai/**', '*.gradle', 'gradle.properties', '.github/workflows/android-emulator.yml']
   pull_request:
     branches: [main, r95-account-envelope]

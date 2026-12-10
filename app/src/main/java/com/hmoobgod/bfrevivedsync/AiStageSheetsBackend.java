@@ -208,6 +208,50 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
         }finally{if(!success)spool.close();}
     }
 
+    /** Explicit synthetic-only compact read session. Production foreground paths cannot
+     * opt in accidentally; no writes or pointer migration. Close releases private spools. */
+    CompactReadSession compactSyntheticReader(java.io.File privateDir,int pointerId)throws IOException{
+        require(!foreground && GoogleSheetsTransport.STAGED_TEST_WORKBOOK.equals(tracker),"compact synthetic workbook required");
+        return new CompactReadSession(privateDir,pointerId);
+    }
+    final class CompactReadSession implements AiCompactBundle.Backend, java.io.Closeable {
+        private final java.io.File dir;
+        private final int pointerId;
+        private final List<AiCompactSpool> spools=new ArrayList<>();
+        private AiStagedPublisher.Inspection observed;
+        private boolean closed;
+        CompactReadSession(java.io.File dir,int pointerId){this.dir=dir;this.pointerId=pointerId;}
+        @Override public AiCompactBundle.Observation inspect()throws IOException{
+            require(!closed,"compact session closed");
+            AiStagedPublisher.Inspection fresh=inspectFresh();
+            require(fresh.grids.contains(new AiStagePlan.Grid(pointerId,1,1,"pointer")),"compact pointer ownership");
+            String value=pointer(pointerId);
+            require(sheets.revision()==fresh.revision,"compact pointer observation moved");
+            List<AiCompactBundle.Grid> layout=new ArrayList<>();
+            for(AiStagePlan.Grid g:fresh.grids)layout.add(new AiCompactBundle.Grid(g.id,g.rows,g.cols,g.owner));
+            observed=fresh;return new AiCompactBundle.Observation(value,fresh.source,fresh.revision,layout);
+        }
+        @Override public AiCompactDetails.Rows rows(int sheet)throws IOException{
+            require(!closed&&observed!=null,"compact observation required");
+            AiStagePlan.Grid selected=null;for(AiStagePlan.Grid g:observed.grids)if(g.id==sheet)selected=g;
+            require(selected!=null&&selected.owner.matches("stage:[A-Za-z0-9_-]{1,64}"),"compact read ownership");
+            final AiStagePlan.Grid grid=selected;
+            return (start,count,sink)->{
+                require(!closed&&start>=0&&count>0&&(long)start+count<=grid.rows&&count<=AiStagePlan.MAX_ROWS&&(long)count*grid.cols<=AiStagePlan.MAX_CELLS,"compact literal page");
+                List<List<String>> rows=readCells(sheet,start,count,grid.cols);require(rows.size()==count,"compact literal page count");
+                for(List<String> row:rows)sink.row(row);
+            };
+        }
+        @Override public AiCompactDetails.Rows physical(AiCompactBundle.Grid grid,String sha)throws IOException{
+            require(!closed&&observed!=null,"compact observation required");
+            AiCompactSpool spool=spoolCompactSource(dir,new AiStagePlan.Grid(grid.id,grid.rows,grid.cols,grid.owner),sha,observed.revision);
+            spools.add(spool);return spool;
+        }
+        @Override public void close()throws IOException{
+            closed=true;IOException error=null;for(AiCompactSpool spool:spools)try{spool.close();}catch(IOException e){if(error==null)error=e;else error.addSuppressed(e);}spools.clear();if(error!=null)throw error;
+        }
+    }
+
     private String range(int id, int start, int count, int width) throws IOException {
         String sheet = names == null ? null : names.get(id);
         require(sheet != null, "AI range has no inspected tab");

@@ -335,6 +335,77 @@ final class AndroidStageProtocol {
         targets.put(name, id);
     }
 
+    static void runCompactReader(Context context) throws Exception {
+        final int copies=5867, total=1+copies*28;
+        AiCompactDetails.Rows base=(start,count,sink)->{
+            for(int i=start;i<start+count;i++){
+                if(i==0)sink.row(AiCompactDetails.HEADER);
+                else sink.row(Arrays.asList(Integer.toString((i-1)/28+1),"field"+((i-1)%28),"001","LAST_RECORDED","123","fixture"));
+            }
+        };
+        AiCompactDetails.HashRows all=new AiCompactDetails.HashRows();
+        List<AiCompactDetails.Group> groups=new ArrayList<>();
+        for(int i=0;i<=copies;i++){
+            int start=i==0?0:1+(i-1)*28,n=i==0?1:28;
+            AiCompactDetails.HashRows group=new AiCompactDetails.HashRows();
+            base.read(start,n,row->{byte[] b=AiStageJson.encode(row);all.add(b);group.add(b);});
+            groups.add(new AiCompactDetails.Group(i==0?"HEADER":Integer.toString(i),"base",start,n,group.finish()));
+        }
+        List<AiCompactDetails.Span> spans=new ArrayList<>();
+        for(Object v:AiCompactDetails.compact(groups)){List<?> a=(List<?>)v;spans.add(new AiCompactDetails.Span((String)a.get(0),(Integer)a.get(1),(Integer)a.get(2),(String)a.get(3)));}
+        String sha=all.finish();
+        Map<String,AiCompactDetails.Rows> inputs=Collections.singletonMap("base",base);
+        AiCompactDetails.State state=new AiCompactDetails.State(hex('a'),hex('d'),221,9242230L,sha,total,
+            Collections.singletonMap("base",new AiCompactDetails.Source(total,sha)),spans);
+        Map<String,AiCompactDetails.Rows> direct=new HashMap<>();Map<String,AiCompactDetails.Source> sizes=new HashMap<>();Map<String,Integer> widths=new HashMap<>();
+        for(Map.Entry<String,List<List<String>>> e:AiCompactBundleTest.direct().entrySet()){
+            direct.put(e.getKey(),AiCompactDetailsTest.memory(e.getValue()));sizes.put(e.getKey(),new AiCompactDetails.Source(e.getValue().size(),AiCompactBundleTest.h(e.getValue())));widths.put(e.getKey(),e.getValue().get(0).size());
+        }
+        AiCompactBundleTest.Book book=new AiCompactBundleTest.Book(state,inputs,direct,sizes,widths,hex('b'),hex('c'));
+        String tracker=GoogleSheetsTransport.STAGED_TEST_WORKBOOK,pointer=AiCompactBundleTest.text(book.pointer);
+        int[] pages={0},metadata={0},writes={0};long[] revision={500};boolean[] move={false};
+        AiStageSheetsBackend backend=new AiStageSheetsBackend(tracker,state.source,new AiStageSheetsBackend.Sheets(){
+            public long revision(){return revision[0];}
+            public JSONObject metadata()throws IOException{
+                metadata[0]++;
+                try{
+                    JSONArray tabs=new JSONArray();for(AiCompactBundle.Grid g:book.grids){
+                        JSONObject props=new JSONObject().put("sheetId",g.id).put("title","Fixture "+g.id).put("sheetType","GRID").put("gridProperties",new JSONObject().put("rowCount",g.rows).put("columnCount",g.cols));
+                        JSONArray owner=new JSONArray();if(!g.owner.equals("manual"))owner.put(new JSONObject().put("metadataKey",AiStageSheetsBackend.OWNER_KEY).put("metadataValue",g.owner).put("location",new JSONObject().put("sheetId",g.id)));
+                        tabs.put(new JSONObject().put("properties",props).put("developerMetadata",owner));
+                    }return new JSONObject().put("spreadsheetId",tracker).put("sheets",tabs);
+                }catch(org.json.JSONException e){throw new IOException(e);}
+            }
+            public JSONObject read(String range)throws IOException{throw new IOException("unexpected object decoder");}
+            public List<List<List<String>>> readLiteralRanges(List<String> ranges,List<R115LiteralStream.AiRange> specs)throws IOException{
+                pages[0]++;assertEquals(1,specs.size());R115LiteralStream.AiRange spec=specs.get(0);List<List<String>> rows=new ArrayList<>();
+                if(spec.sheet==99){assertEquals(1,spec.count);rows.add(Collections.singletonList(pointer));}
+                else book.rows(spec.sheet).read(spec.start,spec.count,rows::add);
+                if(move[0]&&spec.sheet!=99){revision[0]++;move[0]=false;}
+                return Collections.singletonList(rows);
+            }
+            public void write(byte[] bytes)throws IOException{writes[0]++;throw new IOException("unexpected write");}
+        },false);
+        File dir=new File(context.getNoBackupFilesDir(),"compact-reader-fixture");assertTrue(dir.mkdir()||dir.isDirectory());
+        long start=SystemClock.elapsedRealtime();
+        try(AiStageSheetsBackend.CompactReadSession session=backend.compactSyntheticReader(dir,99)){
+            AiCompactBundle.Result verified=AiCompactBundle.verify(book.pointer,session);assertEquals(state.receipt(),verified.state.receipt());
+            assertEquals(28,verified.details.copy("5867").size());
+            AiCompactDetails.Rows target=(a,n,sink)->base.read(a,n,row->{List<String> changed=new ArrayList<>(row);if(row.get(0).equals("5867"))changed.set(2,"002");sink.row(changed);});
+            AiCompactDetails.HashRows targetHash=new AiCompactDetails.HashRows();target.read(0,total,row->targetHash.add(AiStageJson.encode(row)));
+            AiCompactDetails.Planned plan=verified.plan(target,total,targetHash.finish(),"patch",AiStageJson.digest(pointer.getBytes(StandardCharsets.UTF_8)),hex('e'),222,0);
+            assertEquals(28,plan.patchRows);
+            try(AiCompactSpool patch=AiCompactPatch.emit(dir,plan,target,verified.details.sources,"patch")){assertNotNull(patch);}
+        }
+        assertEquals(0,writes[0]);assertEquals(0,dir.list().length);
+        move[0]=true;try(AiStageSheetsBackend.CompactReadSession session=backend.compactSyntheticReader(dir,99)){
+            assertThrows(IOException.class,()->AiCompactBundle.verify(book.pointer,session));
+        }
+        assertEquals(0,writes[0]);assertEquals(0,dir.list().length);assertTrue(dir.delete());
+        Debug.MemoryInfo info=new Debug.MemoryInfo();Debug.getMemoryInfo(info);
+        Log.i("BF-Sync-Benchmark","compact-reader-synthetic rows="+total+" literal_callbacks="+pages[0]+" metadata_callbacks="+metadata[0]+" writes="+writes[0]+" elapsed_ms="+(SystemClock.elapsedRealtime()-start)+" app_pss_kib="+info.getTotalPss());
+    }
+
     static void run(Context context) throws Exception {
         File evidence = context.getExternalFilesDir("android-test");
         assertNotNull(evidence);

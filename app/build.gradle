@@ -44,8 +44,10 @@ android {
         main.java.srcDir rootProject.file('recovered/bf-sync-r01/src')
         androidTest {
             java.srcDir rootProject.file('tests')
+            java.srcDir rootProject.file('offline/ai')
             java.include '**/AndroidRuntimeTest.java', '**/AndroidStageProtocol.java', '**/SpreadsheetFixture.java', '**/R95PreAppendFlowTest.java',
-                '**/R86MembershipTest.java', '**/R80BulkIndexTest.java', '**/R103LedgerFixture.java'
+                '**/R86MembershipTest.java', '**/R80BulkIndexTest.java', '**/R103LedgerFixture.java',
+                '**/AiCompactBundleTest.java', '**/AiCompactDetailsTest.java'
         }
     }
 }
