@@ -403,16 +403,16 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         return R94Reconcile.tail(index.lastRow(),gridRows(),index.tail(),
             (a,b)->readRawRange("A"+a+":L"+b,a==1&&b==1,a!=1||b!=1));
     }
-    private java.util.function.LongSupplier ledgerHeadroom=R89ReadBatch::heapHeadroom;
-    void fixtureLedgerHeadroom(java.util.function.LongSupplier sample){
+    private java.util.function.BooleanSupplier ledgerGrouping = R89ReadBatch::canGroupHistory;
+    void fixtureLedgerGrouping(java.util.function.BooleanSupplier sample){
         if(connections==LIVE_CONNECTION)throw new IllegalStateException("Live heap policy cannot be overridden");
-        ledgerHeadroom=Objects.requireNonNull(sample);
+        ledgerGrouping=Objects.requireNonNull(sample);
     }
     private boolean literalGroupsDisabled;
     private String literalGroupFallback="none";
     private void visitLiteralHistory(PagedSheetRead.Visitor visitor)throws IOException{
         PagedSheetRead.visitGrouped(gridRows(),R85HistoryRead.RAW_PAGE,
-            (a,b)->readRawRange("A"+a+":L"+b,false,true),this::readLiteralHistoryPages,()->!literalGroupsDisabled&&R89ReadBatch.groupWithinHeadroom(ledgerHeadroom.getAsLong()),visitor);
+            (a,b)->readRawRange("A"+a+":L"+b,false,true),this::readLiteralHistoryPages,()->!literalGroupsDisabled&&ledgerGrouping.getAsBoolean(),visitor);
     }
     private List<List<List<String>>> readLiteralHistoryPages(List<R89ReadBatch.Range> ranges)throws IOException{
         if(ranges.isEmpty()||ranges.size()>R89ReadBatch.HISTORY_GROUP)throw new IOException("Invalid raw grouped range");
@@ -424,7 +424,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         StringBuilder url=new StringBuilder(spreadsheet+"?fields="+encode(fields));
         for(R89ReadBatch.Range r:ranges)url.append("&ranges=").append(encode(r.a1(SheetsSnapshot.TAB,"L")));
         try{return request("GET",url.toString(),null,"raw history grouped",R89ReadBatch.HISTORY_TIMEOUT,
-            in->R115LiteralStream.parse(in,trackerId,ranges));}
+            in->R115LiteralStream.parse(R115LiteralStream.bounded(in,R89ReadBatch.HISTORY_GROUP_BYTES),trackerId,ranges));}
         catch(PagedSheetRead.TooLarge|SocketTimeoutException bounded){
             literalGroupsDisabled=true;
             literalGroupFallback=bounded instanceof PagedSheetRead.TooLarge?"response size limit":"request timeout";

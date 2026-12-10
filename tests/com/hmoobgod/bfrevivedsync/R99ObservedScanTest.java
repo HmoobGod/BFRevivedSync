@@ -83,15 +83,14 @@ public final class R99ObservedScanTest {
         PagedSheetRead.visitGrouped(rows.size()+855,R85HistoryRead.RAW_PAGE,
             (a,b)->{fallbacks[0]++;return reader.read(a,b);},ranges->{requests[0]++;throw new PagedSheetRead.TooLarge();},fallback::observe);
         check(expected.sameHistory(fallback)&&fallbacks[0]==27&&requests[0]==14,"oversize falls back to complete single pages");
-        check(!R89ReadBatch.groupWithinHeadroom(0),"no grouping with no headroom");
-        check(!R89ReadBatch.groupWithinHeadroom(R89ReadBatch.GROUP_HEADROOM-1),"below reserve uses singles");
-        check(R89ReadBatch.groupWithinHeadroom(R89ReadBatch.GROUP_HEADROOM),"reserve boundary permits grouping");
         long mib=1024L*1024;
-        check(R89ReadBatch.eligibleHeadroom(192*mib,0)==0,"192 MiB heap always uses singles");
-        check(R89ReadBatch.eligibleHeadroom(255*mib,0)==0,"below heap floor uses singles");
-        check(R89ReadBatch.groupWithinHeadroom(R89ReadBatch.eligibleHeadroom(256*mib,96*mib)),"larger heap and sufficient reserve permit grouping");
-        check(!R89ReadBatch.groupWithinHeadroom(R89ReadBatch.eligibleHeadroom(256*mib,96*mib+1)),"insufficient reserve uses singles");
-        check(R89ReadBatch.eligibleHeadroom(512*mib,-1)==0&&R89ReadBatch.eligibleHeadroom(512*mib,513*mib)==0,"invalid samples refuse grouping");
+        check(!R89ReadBatch.canGroupHistory(192*mib,192*mib),"no grouping with no headroom");
+        check(!R89ReadBatch.canGroupHistory(191*mib,0),"below heap floor uses singles");
+        check(!R89ReadBatch.canGroupHistory(192*mib,96*mib+1),"below small heap reserve uses singles");
+        check(R89ReadBatch.canGroupHistory(192*mib,96*mib),"small heap reserve boundary permits grouping");
+        check(R89ReadBatch.canGroupHistory(256*mib,96*mib),"larger heap and sufficient reserve permit grouping");
+        check(!R89ReadBatch.canGroupHistory(256*mib,96*mib+1),"larger heap below existing reserve uses singles");
+        check(!R89ReadBatch.canGroupHistory(512*mib,-1)&&!R89ReadBatch.canGroupHistory(512*mib,513*mib),"invalid samples refuse grouping");
         R80BulkIndex low=new R80BulkIndex(SCOPE);requests[0]=0;fallbacks[0]=0;
         PagedSheetRead.visitGrouped(rows.size()+855,R85HistoryRead.RAW_PAGE,
             (a,b)->{fallbacks[0]++;return reader.read(a,b);},ranges->{

@@ -235,15 +235,15 @@ public final class AndroidRuntimeTest {
 
     @Test public void productionSizedLiteralLedgerBenchmark() throws Exception {
         List<List<String>> rows=R103LedgerFixture.rows();
-        String single=benchmarkLedger("production-ledger-single",rows,false,false,27,()->Long.MAX_VALUE);
-        String grouped=benchmarkLedger("production-ledger-grouped",rows,true,false,14,()->Long.MAX_VALUE);
+        String single=benchmarkLedger("production-ledger-single",rows,false,false,27,()->true);
+        String grouped=benchmarkLedger("production-ledger-grouped",rows,true,false,14,()->true);
         assertEquals("Complete literal checkpoint differs",single,grouped);
-        String recovered=benchmarkLedger("production-ledger-fallback",rows,true,true,28,()->Long.MAX_VALUE);
+        String recovered=benchmarkLedger("production-ledger-fallback",rows,true,true,28,()->true);
         assertEquals("Fallback must preserve complete literal checkpoint",single,recovered);
         SpreadsheetFixture oversized=new SpreadsheetFixture(false,true);
         oversized.seedBenchmarkLedger(rows,R103LedgerFixture.GRID_ROWS);
         oversized.groupedReadFaults(SpreadsheetFixture.GroupedReadFault.OVERSIZE);
-        GoogleSheetsTransport bounded=oversized.transport();bounded.fixtureLedgerHeadroom(()->Long.MAX_VALUE);
+        GoogleSheetsTransport bounded=oversized.transport();bounded.fixtureLedgerGrouping(()->true);
         R80BulkIndex first=bounded.readBulkIndex(R103LedgerFixture.SCOPE);
         assertEquals(28,oversized.ledgerReadRequests());assertEquals(1,oversized.groupedFaults());
         assertEquals(single,AiStageJson.digest(first.encodeCheckpoint(SpreadsheetFixture.TRACKER)));
@@ -254,14 +254,14 @@ public final class AndroidRuntimeTest {
         assertEquals(235L,second.version());R103LedgerFixture.checkIndex(second);
         assertEquals(0,oversized.writes());
         second=null;bounded=null;oversized=null;
-        String low=benchmarkLedger("production-ledger-low-headroom",rows,true,false,27,()->0L);
+        String low=benchmarkLedger("production-ledger-low-headroom",rows,true,false,27,()->false);
         assertEquals("Low heap path must preserve complete literal checkpoint",single,low);
         int adaptiveReads=Runtime.getRuntime().maxMemory()<R89ReadBatch.MIN_GROUP_HEAP?27:-1;
-        String adaptive=benchmarkLedger("production-ledger-actual-headroom",rows,true,false,adaptiveReads,R89ReadBatch::heapHeadroom);
+        String adaptive=benchmarkLedger("production-ledger-actual-headroom",rows,true,false,adaptiveReads,R89ReadBatch::canGroupHistory);
         assertEquals("Adaptive heap path must preserve complete literal checkpoint",single,adaptive);
     }
 
-    private static String benchmarkLedger(String phase,List<List<String>> rows,boolean grouped,boolean faults,int expectedReads,java.util.function.LongSupplier headroom)throws Exception{
+    private static String benchmarkLedger(String phase,List<List<String>> rows,boolean grouped,boolean faults,int expectedReads,java.util.function.BooleanSupplier allowGroup)throws Exception{
         SpreadsheetFixture sheets=new SpreadsheetFixture(false,grouped);
         sheets.seedBenchmarkLedger(rows,R103LedgerFixture.GRID_ROWS);
         if(faults)sheets.groupedReadFaults(SpreadsheetFixture.GroupedReadFault.TIMEOUT,SpreadsheetFixture.GroupedReadFault.OVERSIZE);
@@ -281,7 +281,7 @@ public final class AndroidRuntimeTest {
         long start=SystemClock.elapsedRealtime();
         R80BulkIndex index;
         try{
-            GoogleSheetsTransport transport=sheets.transport();transport.fixtureLedgerHeadroom(headroom);
+            GoogleSheetsTransport transport=sheets.transport();transport.fixtureLedgerGrouping(allowGroup);
             index=transport.readBulkIndex(R103LedgerFixture.SCOPE);
         }
         finally{running.set(false);sampler.interrupt();sampler.join(1000);}
@@ -290,7 +290,13 @@ public final class AndroidRuntimeTest {
         assertEquals(234L,index.version());
         assertEquals(27,sheets.ledgerPageReads());
         if(expectedReads>=0)assertEquals(expectedReads,sheets.ledgerReadRequests());
-        else assertTrue(sheets.ledgerReadRequests()>=14&&sheets.ledgerReadRequests()<=27);
+        else {
+            assertTrue(sheets.ledgerReadRequests()>=14&&sheets.ledgerReadRequests()<=27);
+            if (runtime.maxMemory() == R89ReadBatch.MIN_GROUP_HEAP) {
+                assertTrue("Actual 192 MiB heap policy must reduce literal reads", sheets.ledgerReadRequests() < 27);
+            }
+        }
+        assertTrue(sheets.largestResponseBytes() < R89ReadBatch.HISTORY_GROUP_BYTES);
         assertEquals(sheets.ledgerReadRequests()+3,sheets.reads());assertEquals(0,sheets.writes());assertEquals(faults?1:0,sheets.groupedFaults());
         R103LedgerFixture.checkIndex(index);
         String proof=AiStageJson.digest(index.encodeCheckpoint(SpreadsheetFixture.TRACKER));

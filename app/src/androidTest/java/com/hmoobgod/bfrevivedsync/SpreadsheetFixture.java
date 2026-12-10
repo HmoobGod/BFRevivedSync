@@ -268,7 +268,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
             new R79BulkUpload.Pacer(() -> ticks[0], delay -> ticks[0] += delay), foreground != null, observedRevisions);
         // Existing deterministic wire tests exercise the grouping path; the
         // production benchmark also explicitly tests low and actual headroom.
-        if(!productionHeapPolicy)result.fixtureLedgerHeadroom(()->Long.MAX_VALUE);
+        if(!productionHeapPolicy)result.fixtureLedgerGrouping(()->true);
         return result;
     }
 
@@ -291,7 +291,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                     // Stream the oversized body rather than allocating it in the fixture.
                     // The actual transport must stop at its decompressed byte ceiling.
                     return new InputStream(){
-                        int left=EvidenceStore.LIMIT+1;
+                        int left=R89ReadBatch.HISTORY_GROUP_BYTES+1;
                         @Override public int read(){if(left==0)return -1;left--;return 32;}
                         @Override public int read(byte[] bytes,int off,int len){
                             if(len==0)return 0;if(left==0)return -1;
