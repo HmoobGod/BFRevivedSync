@@ -1066,6 +1066,10 @@ public final class AndroidRuntimeTest {
         }
     }
 
+    @Test public void compactWriterRecoversAllocationAndPointer() throws Exception {
+        AndroidStageProtocol.runCompactWriter(instrumentation.getTargetContext());
+    }
+
     @Test public void compactReaderUsesBoundedLiteralTransport() throws Exception {
         AndroidStageProtocol.runCompactReader(instrumentation.getTargetContext());
     }

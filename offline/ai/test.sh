@@ -28,3 +28,5 @@ javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:off
 java -Xmx96m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiCompactDetailsTest
 javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiCompactBundleTest.java
 java -Xmx64m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiCompactBundleTest
+
+bash offline/ai/test-compact-publication.sh

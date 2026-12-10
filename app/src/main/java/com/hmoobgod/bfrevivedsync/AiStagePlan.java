@@ -432,6 +432,28 @@ final class AiStagePlan {
             + "}},\"majorDimension\":\"ROWS\",\"values\":[").getBytes(StandardCharsets.US_ASCII);
     }
 
+    /** One bounded RAW chunk at a physical offset; shared with compact publication. */
+    static Chunk compactChunk(int sheet, int start, int width, List<List<String>> rows) throws IOException {
+        require(sheet >= 0 && start >= 0 && width > 0 && width <= 128 && rows != null
+            && !rows.isEmpty() && rows.size() <= MAX_ROWS && (long) rows.size()*width <= MAX_CELLS
+            && (long)start+rows.size() <= Integer.MAX_VALUE, "compact RAW range");
+        List<List<String>> clean = copyLiterals(rows, width);
+        ByteArrayOutputStream raw = new ByteArrayOutputStream();
+        raw.write(rawPrefix(sheet,start,start+clean.size(),width));
+        for (int i=0;i<clean.size();i++) {
+            if (i>0) raw.write(',');
+            byte[] row=encode(clean.get(i));
+            require((long)raw.size()+row.length+RAW_SUFFIX.length<=MAX_BYTES,"compact RAW bytes");
+            raw.write(row);
+        }
+        raw.write(RAW_SUFFIX);
+        return new Chunk(sheet,start,clean,raw.toByteArray());
+    }
+
+    static int compactBodyBudget(int sheet,int start,int width) {
+        return MAX_BYTES-rawPrefix(sheet,start,Integer.MAX_VALUE,width).length-RAW_SUFFIX.length;
+    }
+
     private static int decimalDigits(int number) {
         int digits = 1;
         while (number >= 10) {

@@ -406,6 +406,53 @@ final class AndroidStageProtocol {
         Log.i("BF-Sync-Benchmark","compact-reader-synthetic rows="+total+" literal_callbacks="+pages[0]+" metadata_callbacks="+metadata[0]+" writes="+writes[0]+" elapsed_ms="+(SystemClock.elapsedRealtime()-start)+" app_pss_kib="+info.getTotalPss());
     }
 
+    static void runCompactWriter(Context context)throws Exception {
+        try(AiCompactPublicationTest.Fixture f=new AiCompactPublicationTest.Fixture(164277,context.getNoBackupFilesDir())){
+            AiCompactPublicationTest.Remote r=f.remote;String tracker=GoogleSheetsTransport.STAGED_TEST_WORKBOOK;
+            int[] pages={0},metadata={0},raw={0};
+            AiStageSheetsBackend backend=new AiStageSheetsBackend(tracker,r.source,new AiStageSheetsBackend.Sheets(){
+                public long revision(){return r.revision;}
+                public JSONObject metadata()throws IOException{
+                    metadata[0]++;try{
+                        JSONArray tabs=new JSONArray();for(AiCompactBundle.Grid g:r.grids.values()){
+                            JSONObject props=new JSONObject().put("sheetId",g.id).put("title","Fixture "+g.id).put("sheetType","GRID").put("gridProperties",new JSONObject().put("rowCount",g.rows).put("columnCount",g.cols));
+                            JSONArray owner=new JSONArray();if(!g.owner.equals("manual"))owner.put(new JSONObject().put("metadataKey",AiStageSheetsBackend.OWNER_KEY).put("metadataValue",g.owner).put("location",new JSONObject().put("sheetId",g.id)));
+                            tabs.put(new JSONObject().put("properties",props).put("developerMetadata",owner));
+                        }return new JSONObject().put("spreadsheetId",tracker).put("sheets",tabs);
+                    }catch(org.json.JSONException e){throw new IOException(e);}
+                }
+                public JSONObject read(String range)throws IOException{throw new IOException("unexpected object decoder");}
+                public List<List<List<String>>> readLiteralRanges(List<String> ranges,List<R115LiteralStream.AiRange> specs)throws IOException{
+                    pages[0]++;assertEquals(1,specs.size());R115LiteralStream.AiRange spec=specs.get(0);List<List<String>> rows=new ArrayList<>();r.rows(spec.sheet).read(spec.start,spec.count,rows::add);return Collections.singletonList(rows);
+                }
+                public void write(byte[] bytes)throws IOException{
+                    raw[0]++;try{
+                        JSONObject doc=new JSONObject(new String(bytes,StandardCharsets.UTF_8));assertEquals("RAW",doc.getString("valueInputOption"));JSONArray data=doc.getJSONArray("data");assertEquals(1,data.length());JSONObject item=data.getJSONObject(0),range=item.getJSONObject("dataFilter").getJSONObject("gridRange");JSONArray values=item.getJSONArray("values");List<List<String>> rows=new ArrayList<>();
+                        for(int i=0;i<values.length();i++){JSONArray row=values.getJSONArray(i);List<String> cells=new ArrayList<>();for(int j=0;j<row.length();j++){Object v=row.get(j);assertTrue(v instanceof String);cells.add((String)v);}rows.add(cells);}
+                        AiStagePlan.Chunk chunk=AiStagePlan.compactChunk(range.getInt("sheetId"),range.getInt("startRowIndex"),range.getInt("endColumnIndex"),rows);assertArrayEquals(bytes,chunk.rawBytes());r.write(chunk);
+                    }catch(org.json.JSONException e){throw new IOException(e);}
+                }
+            },false);
+            File journalFile=new File(f.dir,"android-compact-journal.json");long start=SystemClock.elapsedRealtime();
+            r.failAt=0;r.committed=true;
+            try(AiStageSheetsBackend.CompactWriteSession session=backend.compactSyntheticWriter(f.dir,99,r::allocate,r::verifySource)){
+                assertThrows(IOException.class,()->AiCompactPublication.publish(f.plan,session,new AiStageFileJournal(journalFile)));
+            }
+            assertEquals(1,r.alloc);assertEquals(f.plan.base.pointer,r.pointer);assertTrue(new AiStageFileJournal(journalFile).load().pending);
+            r.failAt=f.plan.total()-1;r.committed=true;
+            try(AiStageSheetsBackend.CompactWriteSession session=backend.compactSyntheticWriter(f.dir,99,r::allocate,r::verifySource)){
+                assertThrows(IOException.class,()->AiCompactPublication.publish(f.plan,session,new AiStageFileJournal(journalFile)));
+            }
+            assertEquals(f.plan.pointer,r.pointer);assertTrue(new AiStageFileJournal(journalFile).load().pending);
+            try(AiStageSheetsBackend.CompactWriteSession session=backend.compactSyntheticWriter(f.dir,99,r::allocate,r::verifySource)){
+                AiCompactPublication.publish(f.plan,session,new AiStageFileJournal(journalFile));
+            }
+            assertEquals(1,r.alloc);assertEquals(f.plan.total()-1,r.writes);assertEquals(r.writes,raw[0]);assertFalse(new AiStageFileJournal(journalFile).load().pending);assertEquals(f.plan.total(),new AiStageFileJournal(journalFile).load().next);
+            Debug.MemoryInfo info=new Debug.MemoryInfo();Debug.getMemoryInfo(info);
+            Log.i("BF-Sync-Benchmark","compact-writer-synthetic rows=164277 allocation="+r.alloc+" raw_writes="+raw[0]+" literal_callbacks="+pages[0]+" metadata_callbacks="+metadata[0]+" elapsed_ms="+(SystemClock.elapsedRealtime()-start)+" app_pss_kib="+info.getTotalPss());
+        }
+    }
+
     static void run(Context context) throws Exception {
         File evidence = context.getExternalFilesDir("android-test");
         assertNotNull(evidence);

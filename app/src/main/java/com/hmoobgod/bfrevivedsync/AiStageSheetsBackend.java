@@ -214,7 +214,7 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
         require(!foreground && GoogleSheetsTransport.STAGED_TEST_WORKBOOK.equals(tracker),"compact synthetic workbook required");
         return new CompactReadSession(privateDir,pointerId);
     }
-    final class CompactReadSession implements AiCompactBundle.Backend, java.io.Closeable {
+    class CompactReadSession implements AiCompactBundle.Backend, java.io.Closeable {
         private final java.io.File dir;
         private final int pointerId;
         private final List<AiCompactSpool> spools=new ArrayList<>();
@@ -247,9 +247,27 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
             AiCompactSpool spool=spoolCompactSource(dir,new AiStagePlan.Grid(grid.id,grid.rows,grid.cols,grid.owner),sha,observed.revision);
             spools.add(spool);return spool;
         }
-        @Override public void close()throws IOException{
-            closed=true;IOException error=null;for(AiCompactSpool spool:spools)try{spool.close();}catch(IOException e){if(error==null)error=e;else error.addSuppressed(e);}spools.clear();if(error!=null)throw error;
+        void releaseSpools()throws IOException{
+            IOException error=null;for(AiCompactSpool spool:spools)try{spool.close();}catch(IOException e){if(error==null)error=e;else error.addSuppressed(e);}spools.clear();if(error!=null)throw error;
         }
+        @Override public void close()throws IOException{closed=true;releaseSpools();}
+    }
+
+    interface CompactAllocator { void allocate(List<AiCompactBundle.Grid> additions)throws IOException; }
+    interface CompactSourceCheck { void verify(long revision,String sha)throws IOException; }
+    /** Only the fictional in-process workbook may exercise this writer. Allocation
+     * and ledger proof are mandatory explicit fixture adapters, not live authorization. */
+    CompactWriteSession compactSyntheticWriter(java.io.File dir,int pointerId,CompactAllocator allocator,CompactSourceCheck proof)throws IOException{
+        require(!foreground && GoogleSheetsTransport.STAGED_TEST_WORKBOOK.equals(tracker)&&allocator!=null&&proof!=null,"compact synthetic writer required");
+        return new CompactWriteSession(dir,pointerId,allocator,proof);
+    }
+    final class CompactWriteSession extends CompactReadSession implements AiCompactPublication.Backend {
+        private final CompactAllocator allocator;private final CompactSourceCheck proof;
+        private CompactWriteSession(java.io.File dir,int pointerId,CompactAllocator allocator,CompactSourceCheck proof){super(dir,pointerId);this.allocator=allocator;this.proof=proof;}
+        @Override public void verifySource(long revision,String sha)throws IOException{require(source.equals(sha),"compact source binding");proof.verify(revision,sha);}
+        @Override public void allocate(List<AiCompactBundle.Grid> additions)throws IOException{allocator.allocate(additions);}
+        @Override public void write(AiStagePlan.Chunk chunk)throws IOException{AiStageSheetsBackend.this.write(chunk);}
+        @Override public void releaseProof()throws IOException{releaseSpools();}
     }
 
     private String range(int id, int start, int count, int width) throws IOException {

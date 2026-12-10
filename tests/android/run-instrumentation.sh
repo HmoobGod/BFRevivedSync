@@ -43,6 +43,7 @@ test_methods=(
     stagedPublicationMatchesPythonAndReplaysFaults
     stagedPublicationUsesSimulatedSheetsTransport
     compactReaderUsesBoundedLiteralTransport
+    compactWriterRecoversAllocationAndPointer
     syncAllPublishesAndRecoversEightForegroundAiTables
     backgroundAiWorkerRunsWithoutAuthorizationWhenOff
     offlineNavigationKeepsFailureStatus
@@ -65,7 +66,7 @@ for method in "${test_methods[@]}"; do
     if [[ "$method" == syncAllPublishesAndRecoversEightForegroundAiTables || "$method" == privateSyncRecoversCoalescedRevisionsAndExistingGrids ]]; then limit=420; fi
     if [[ "$method" == privateObservedPublicationFinishes4079CopiesAnd122Chunks ]]; then limit=420; fi
     if [[ "$method" == privateProjectionHandoffRecoversDelayedRevision ]]; then limit=420; fi
-    if [[ "$method" == productionSizedLiteralLedgerBenchmark || "$method" == compactReaderUsesBoundedLiteralTransport ]]; then limit=600; fi
+    if [[ "$method" == productionSizedLiteralLedgerBenchmark || "$method" == compactReaderUsesBoundedLiteralTransport || "$method" == compactWriterRecoversAllocationAndPointer ]]; then limit=600; fi
     if [[ "$method" == privateCombinedProductionRecovery ]]; then limit=1200; fi
     if timeout "${limit}s" adb shell am instrument -w -e class "$test_class#$method" \
         "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$evidence/$method.txt" &&

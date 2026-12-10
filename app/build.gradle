@@ -47,7 +47,7 @@ android {
             java.srcDir rootProject.file('offline/ai')
             java.include '**/AndroidRuntimeTest.java', '**/AndroidStageProtocol.java', '**/SpreadsheetFixture.java', '**/R95PreAppendFlowTest.java',
                 '**/R86MembershipTest.java', '**/R80BulkIndexTest.java', '**/R103LedgerFixture.java',
-                '**/AiCompactBundleTest.java', '**/AiCompactDetailsTest.java'
+                '**/AiCompactBundleTest.java', '**/AiCompactDetailsTest.java', '**/AiCompactPublicationTest.java'
         }
     }
 }
