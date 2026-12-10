@@ -226,7 +226,7 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
             AiStagedPublisher.Inspection fresh=inspectFresh();
             require(fresh.grids.contains(new AiStagePlan.Grid(pointerId,1,1,"pointer")),"compact pointer ownership");
             String value=pointer(pointerId);
-            require(sheets.revision()==fresh.revision,"compact pointer observation moved");
+            R112StableRead.sameRevision(fresh.revision,sheets.revision());
             List<AiCompactBundle.Grid> layout=new ArrayList<>();
             for(AiStagePlan.Grid g:fresh.grids)layout.add(new AiCompactBundle.Grid(g.id,g.rows,g.cols,g.owner));
             observed=fresh;return new AiCompactBundle.Observation(value,fresh.source,fresh.revision,layout);
@@ -260,6 +260,12 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
     CompactWriteSession compactSyntheticWriter(java.io.File dir,int pointerId,CompactAllocator allocator,CompactSourceCheck proof)throws IOException{
         require(!foreground && GoogleSheetsTransport.STAGED_TEST_WORKBOOK.equals(tracker)&&allocator!=null&&proof!=null,"compact synthetic writer required");
         return new CompactWriteSession(dir,pointerId,allocator,proof);
+    }
+    // Only the explicitly injected fictional private acceptance transport can
+    // acquire this adapter. Production V95 never enables compact publication.
+    CompactWriteSession compactForegroundFixtureWriter(java.io.File dir,int pointerId,CompactAllocator allocator)throws IOException{
+        require(foreground&&reconcileMetadata&&TrackerBinding.PRIVATE_ACCEPTANCE&&"BFRevivedAcceptanceFixture".equals(tracker)&&allocator!=null,"compact foreground fixture required");
+        return new CompactWriteSession(dir,pointerId,allocator,(at,sha)->sheets.verifySource(at));
     }
     final class CompactWriteSession extends CompactReadSession implements AiCompactPublication.Backend {
         private final CompactAllocator allocator;private final CompactSourceCheck proof;

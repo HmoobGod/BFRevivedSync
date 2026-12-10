@@ -406,6 +406,75 @@ final class AndroidStageProtocol {
         Log.i("BF-Sync-Benchmark","compact-reader-synthetic rows="+total+" literal_callbacks="+pages[0]+" metadata_callbacks="+metadata[0]+" writes="+writes[0]+" elapsed_ms="+(SystemClock.elapsedRealtime()-start)+" app_pss_kib="+info.getTotalPss());
     }
 
+    /** Small genuine ledger/roster fixture through the actual foreground HTTP
+     * encoder, source proof, allocation request, and durable Android journal. */
+    static void runCompactForeground(Context context)throws Exception{
+        assertTrue(TrackerBinding.PRIVATE_ACCEPTANCE);String tracker=SpreadsheetFixture.TRACKER,scope=R80BulkIndexTest.scope();
+        SpreadsheetFixture sheet=new SpreadsheetFixture(true,true);GoogleSheetsTransport transport=sheet.transport();
+        R80BulkIndex old=sheet.seedCompactSource(R80BulkIndexTest.snapshot(1796710000000L,"150",2),20);
+        byte[] oldCheckpoint=old.encodeCheckpoint(tracker);String oldSource=AiStageJson.digest(oldCheckpoint);
+        Map<String,List<List<String>>> oldTables=AiInventorySnapshot.verifiedTables(old);
+        List<List<String>> base=oldTables.remove("Unit details");String sha=AiStagePlan.tableDigest(base);
+        List<AiCompactDetails.Group> groups=new ArrayList<>();for(int start=0;start<base.size();){int end=start+1;String key=start==0?"HEADER":base.get(start).get(0);while(start!=0&&end<base.size()&&key.equals(base.get(end).get(0)))end++;groups.add(new AiCompactDetails.Group(key,"base",start,end-start,AiStagePlan.tableDigest(base.subList(start,end))));start=end;}
+        List<AiCompactDetails.Span> spans=new ArrayList<>();for(Object value:AiCompactDetails.compact(groups)){List<?> x=(List<?>)value;spans.add(new AiCompactDetails.Span((String)x.get(0),(Integer)x.get(1),(Integer)x.get(2),(String)x.get(3)));}
+        AiCompactDetails.State state=new AiCompactDetails.State(hex('a'),oldSource,20,50000,sha,base.size(),Collections.singletonMap("base",new AiCompactDetails.Source(base.size(),sha)),spans);
+        Map<String,AiCompactDetails.Rows> direct=new HashMap<>();Map<String,AiCompactDetails.Source> sizes=new HashMap<>();Map<String,Integer> widths=new HashMap<>();Map<String,String> meta=new HashMap<>();for(List<String> row:oldTables.get("Metadata"))meta.put(row.get(0),row.get(1));
+        for(Map.Entry<String,List<List<String>>> e:oldTables.entrySet()){direct.put(e.getKey(),AiCompactDetailsTest.memory(e.getValue()));sizes.put(e.getKey(),new AiCompactDetails.Source(e.getValue().size(),AiStagePlan.tableDigest(e.getValue())));widths.put(e.getKey(),e.getValue().get(0).size());}
+        AiCompactBundleTest.Book book=new AiCompactBundleTest.Book(state,Collections.singletonMap("base",AiCompactDetailsTest.memory(base)),direct,sizes,widths,meta.get("membership_sha256"),meta.get("roster_sha256"));sheet.installCompactPrior(book);
+        File dir=new File(context.getNoBackupFilesDir(),"compact-native-foreground-fixture");assertTrue(dir.mkdir()||dir.isDirectory());
+        File recovery=new File(dir,"plan.bin"),journal=new File(dir,"journal.json");
+        try(AiStageSheetsBackend.CompactWriteSession reader=transport.compactForegroundFixture(dir,901,oldCheckpoint,scope)){
+            reader.verifySource(20,oldSource);AiCompactBundle.Result prior=AiCompactBundle.verify(book.pointer,reader);
+            R80BulkIndex current=sheet.seedCompactSource(R80BulkIndexTest.snapshot(1796710001000L,"151",2),21);byte[] checkpoint=current.encodeCheckpoint(tracker);String source=AiStageJson.digest(checkpoint);
+            Map<String,List<List<String>>> next=AiInventorySnapshot.verifiedTables(current);List<List<String>> target=next.get("Unit details");String targetSha=AiStagePlan.tableDigest(target);
+            Map<AiCompactBundle.Grid,AiCompactDetails.Rows> staged=new HashMap<>();List<Object> manifest=new ArrayList<>();long other=0;int id=20000;Map<String,String> nm=new HashMap<>();for(List<String> row:next.get("Metadata"))nm.put(row.get(0),row.get(1));
+            for(Object value:(List<?>)book.pointer.get("tables")){Map<?,?> ref=(Map<?,?>)value;String name=(String)ref.get("name");if(name.equals("Unit details")){manifest.add(AiCompactBundleTest.obj("name",name,"rows",target.size(),"cols",6,"sha256",targetSha,"storage","compact"));continue;}
+                List<List<String>> rows=next.get(name);String digest=AiStagePlan.tableDigest(rows);if(digest.equals(ref.get("sha256"))){manifest.add(ref);continue;}
+                AiCompactBundle.Grid g=new AiCompactBundle.Grid(id++,rows.size(),rows.get(0).size(),"stage:next");staged.put(g,AiCompactDetailsTest.memory(rows));other+=(long)g.rows*g.cols;Map<String,Object> entry=AiCompactBundleTest.entry(g,digest);entry.put("name",name);manifest.add(entry);
+            }
+            try(AiStageSheetsBackend.CompactWriteSession changed=transport.compactForegroundFixture(dir,901,checkpoint,scope)){
+                AiCompactBundle.Observation observed=changed.inspect();String parent=AiStageJson.digest(observed.pointer.getBytes(StandardCharsets.UTF_8));AiCompactDetails.Rows targetRows=AiCompactDetailsTest.memory(target);
+                AiCompactDetails.Planned planned=prior.plan(targetRows,target.size(),targetSha,"p1",parent,source,21,other);assertTrue(planned.patchRows>0);
+                try(AiCompactSpool patch=AiCompactPatch.emit(dir,planned,targetRows,prior.details.sources,"p1")){
+                    AiCompactBundle.Grid pg=new AiCompactBundle.Grid(id++,planned.patchRows,6,"stage:next");staged.put(pg,patch);List<List<String>> ix=new ArrayList<>(),ds=new ArrayList<>();ix.add(AiCompactBundle.INDEX);ds.add(AiCompactBundle.DESCRIPTORS);
+                    for(AiCompactDetails.Span sp:planned.state.spans)ix.add(Arrays.asList(sp.source,Integer.toString(sp.start),Integer.toString(sp.count),sp.sha));
+                    int oldDesc=(Integer)((Map<?,?>)((Map<?,?>)book.pointer.get("overlay")).get("descriptors")).get("sheetId");book.data.get(oldDesc).read(1,1,ds::add);ds.add(Arrays.asList("p1",Integer.toString(pg.id),pg.owner,planned.state.sources.get("p1").sha));
+                    AiCompactBundle.Grid ig=new AiCompactBundle.Grid(id++,ix.size(),4,"stage:next"),dg=new AiCompactBundle.Grid(id++,ds.size(),4,"stage:next");staged.put(ig,AiCompactDetailsTest.memory(ix));staged.put(dg,AiCompactDetailsTest.memory(ds));assertTrue(staged.size()<=8);
+                    Map<String,Object> candidate=AiCompactBundleTest.obj("schema",AiCompactBundle.VERSION,"generation","next","proof_scope","OFFLINE_SYNTHETIC_ONLY","source_revision",21,"source_sha256",source,"membership_sha256",nm.get("membership_sha256"),"roster_sha256",nm.get("roster_sha256"),"tables",manifest,"overlay",AiCompactBundleTest.obj("parent_pointer_sha256",parent,"state_sha256",planned.state.receipt(),"allocated",planned.state.allocated,"index",AiCompactBundleTest.entry(ig,AiStagePlan.tableDigest(ix)),"descriptors",AiCompactBundleTest.entry(dg,AiStagePlan.tableDigest(ds))));
+                    AiCompactPublication.Plan plan=new AiCompactPublication.Plan(prior,observed,candidate,staged);
+                    sheet.expectCompactPublication(candidate);sheet.foregroundFault("lost allocation");assertThrows(IOException.class,()->AiForegroundStage.compactFixturePublish(sheet.transport(),tracker,scope,checkpoint,recovery,journal,plan));
+                    assertEquals(1,sheet.aiAllocations());assertEquals(observed.pointer,sheet.foregroundPointer());assertTrue(new AiStageFileJournal(journal).load().pending);
+                }
+            }
+            sheet.foregroundFault("coalesced write");AiForegroundStage.compactFixturePublish(sheet.transport(),tracker,scope,checkpoint,recovery,journal,null);
+            assertEquals(1,sheet.aiAllocations());assertEquals(1,sheet.aiPointerWrites());assertFalse(new AiStageFileJournal(journal).load().pending);int writes=sheet.writes();
+            AiForegroundStage.compactFixturePublish(sheet.transport(),tracker,scope,checkpoint,recovery,journal,null);assertEquals(writes,sheet.writes());
+            assertThrows(IOException.class,()->sheet.transport().verifyAiDestination()); // legacy reader refuses v3
+            Log.i("BF-Sync-Benchmark","compact-foreground-source-proof native_gets="+sheet.reads()+" native_posts="+sheet.writes()+" allocation="+sheet.aiAllocations());
+        }finally{for(File f:dir.listFiles())assertTrue(f.delete());assertTrue(dir.delete());}
+    }
+    static void seedCompactProcessRestart(Context context)throws Exception{
+        File root=new File(context.getNoBackupFilesDir(),"compact-process-restart-fixture");assertTrue(root.mkdir());
+        try(FileOutputStream out=new FileOutputStream(new File(root,"pid"))){out.write(Integer.toString(android.os.Process.myPid()).getBytes(StandardCharsets.UTF_8));out.getFD().sync();}
+        for(boolean pointer:new boolean[]{false,true})try(AiCompactPublicationTest.Fixture f=new AiCompactPublicationTest.Fixture(3,root)){
+            File d=new File(root,pointer?"pointer":"allocation");assertTrue(d.mkdir());File plan=new File(d,"plan.bin"),journal=new File(d,"journal.json");
+            f.remote.revisionStep=0;f.remote.failAt=pointer?f.plan.total()-1:0;f.remote.committed=true;
+            assertThrows(IOException.class,()->AiCompactRecovery.startObserved(plan,f.plan,f.remote,new AiStageFileJournal(journal)));
+            assertTrue(new AiStageFileJournal(journal).load().pending);AiCompactPublicationTest.saveRemote(f.remote,new File(d,"mock-server.bin"));
+        }
+    }
+    static void recoverCompactProcessRestart(Context context)throws Exception{
+        File root=new File(context.getNoBackupFilesDir(),"compact-process-restart-fixture");
+        assertNotEquals(Integer.toString(android.os.Process.myPid()),new String(readFile(new File(root,"pid")),StandardCharsets.UTF_8));
+        for(String name:Arrays.asList("allocation","pointer"))try(AiCompactPublicationTest.Fixture f=new AiCompactPublicationTest.Fixture(3,root)){
+            File d=new File(root,name);File plan=new File(d,"plan.bin"),journal=new File(d,"journal.json");
+            AiCompactPublicationTest.restoreRemote(f.remote,new File(d,"mock-server.bin"));f.remote.revisionStep=0;f.patch.close();
+            AiCompactRecovery.resumeObserved(plan,f.remote,new AiStageFileJournal(journal));assertEquals(1,f.remote.alloc);assertEquals(f.plan.total()-1,f.remote.writes);assertEquals(f.plan.pointer,f.remote.pointer);assertFalse(new AiStageFileJournal(journal).load().pending);
+            for(File file:d.listFiles())assertTrue(file.delete());assertTrue(d.delete());
+        }
+        assertTrue(new File(root,"pid").delete());assertTrue(root.delete());Log.i("BF-Sync-Benchmark","compact forced process restart allocation and pointer recovery PASS");
+    }
+
     static void runCompactWriter(Context context)throws Exception {
         try(AiCompactPublicationTest.Fixture f=new AiCompactPublicationTest.Fixture(164277,context.getNoBackupFilesDir())){
             AiCompactPublicationTest.Remote r=f.remote;String tracker=GoogleSheetsTransport.STAGED_TEST_WORKBOOK;

@@ -1066,6 +1066,18 @@ public final class AndroidRuntimeTest {
         }
     }
 
+    @Test public void seedCompactProcessRestart() throws Exception {
+        AndroidStageProtocol.seedCompactProcessRestart(instrumentation.getTargetContext());
+    }
+    @Test public void recoverCompactAfterProcessRestart() throws Exception {
+        AndroidStageProtocol.recoverCompactProcessRestart(instrumentation.getTargetContext());
+    }
+
+    @Test public void privateCompactForegroundUsesExactLedgerAndAllocation() throws Exception {
+        org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
+        AndroidStageProtocol.runCompactForeground(instrumentation.getTargetContext());
+    }
+
     @Test public void compactWriterRecoversAllocationAndPointer() throws Exception {
         AndroidStageProtocol.runCompactWriter(instrumentation.getTargetContext());
     }

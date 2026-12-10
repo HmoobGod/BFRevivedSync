@@ -24,15 +24,15 @@ public final class AiCompactPublicationTest {
     }
     static final class Remote implements AiCompactPublication.Backend {
         final File dir;final List<AiCompactSpool> spools=new ArrayList<>();
-        final Map<Integer,Grid> grids=new TreeMap<>();final Map<Integer,Rows> retained=new HashMap<>();final Map<Integer,List<List<String>>> newData=new HashMap<>();String pointer,source;long revision=500;int alloc,writes,reads,inspections,sourceChecks,mutations,maxRaw,maxRows;int failAt=-1;boolean committed,corrupt;
+        final Map<Integer,Grid> grids=new TreeMap<>();final Map<Integer,Rows> retained=new HashMap<>();final Map<Integer,List<List<String>>> newData=new HashMap<>();String pointer,source;long revision=500;int alloc,writes,reads,inspections,sourceChecks,mutations,maxRaw,maxRows;int failAt=-1;boolean committed,corrupt;long revisionStep=1;int delaySource;
         Remote(Book b,File dir){this.dir=dir;for(Grid g:b.grids)grids.put(g.id,g);retained.putAll(b.data);pointer=text(b.pointer);source=b.source;}
         public Observation inspect()throws IOException{inspections++;return new Observation(pointer,source,revision,new ArrayList<>(grids.values()));}
-        public void verifySource(long rev,String sha)throws IOException{sourceChecks++;require(rev==revision&&sha.equals(source),"fixture source changed");}
+        public void verifySource(long rev,String sha)throws IOException{sourceChecks++;if(delaySource>0){delaySource--;revision++;throw new R110SourceProof.Moved("delayed source version",revision);}require(rev==revision&&sha.equals(source),"fixture source changed");}
         public Rows rows(int id)throws IOException{return (start,n,sink)->{reads++;Grid g=grids.get(id);require(g!=null&&start>=0&&n>=0&&(long)start+n<=g.rows,"fixture range");if(g.owner.equals("pointer")){sink.row(Collections.singletonList(pointer));return;}if(newData.containsKey(id)){List<List<String>> rows=newData.get(id);for(int i=start;i<start+n;i++)sink.row(rows.get(i));}else{Rows r=retained.get(id);require(r!=null,"fixture grid");r.read(start,n,sink);}};}
         public Rows physical(Grid g,String sha)throws IOException{AiCompactSpool spool=AiCompactSpool.captureRows(dir,new Source(g.rows,sha),rows(g.id));spools.add(spool);return spool;}
         public void releaseProof()throws IOException{for(AiCompactSpool s:spools)s.close();spools.clear();}
         void before()throws IOException{if(mutations==failAt&&!committed){failAt=-1;throw new IOException("lost request before commit");}}
-        void after()throws IOException{revision++;if(mutations++==failAt&&committed){failAt=-1;throw new IOException("lost acknowledgment after commit");}}
+        void after()throws IOException{revision+=revisionStep;if(mutations++==failAt&&committed){failAt=-1;throw new IOException("lost acknowledgment after commit");}}
         public void allocate(List<Grid> add)throws IOException{before();for(Grid g:add){require(!grids.containsKey(g.id),"duplicate allocation");grids.put(g.id,g);newData.put(g.id,new ArrayList<>(Collections.nCopies(g.rows,Collections.nCopies(g.cols,""))));}alloc++;after();}
         public void write(AiStagePlan.Chunk c)throws IOException{before();maxRaw=Math.max(maxRaw,c.rawBytes().length);maxRows=Math.max(maxRows,c.rows.size());require(c.rawBytes().length<=AiStagePlan.MAX_BYTES,"RAW budget");Grid g=grids.get(c.sheet);require(g!=null&&g.cols==c.width(),"fixture write grid");if(g.owner.equals("pointer")){pointer=c.rows.get(0).get(0);}else{List<List<String>> rows=newData.get(g.id);require(rows!=null,"retained grid write");for(int i=0;i<c.rows.size();i++)rows.set(c.start+i,new ArrayList<>(c.rows.get(i)));if(corrupt){rows.get(c.start).set(0,"corrupted");corrupt=false;}}writes++;after();}
     }
@@ -112,11 +112,36 @@ public final class AiCompactPublicationTest {
         }
         try(Fixture f=new Fixture(3)){File file=new File(f.dir,"recovery.bin");AiCompactRecovery.save(file,f.plan);f.journal().save(new AiStagedPublisher.Progress(f.plan.fingerprint,0,f.plan.base.revision,false));try(RandomAccessFile out=new RandomAccessFile(file,"rw")){out.setLength(out.length()-1);}refuse(()->AiCompactRecovery.resume(file,f.remote,f.journal()));check(f.remote.alloc==0);}
     }
+    static void observedRecovery()throws Exception{
+        for(long step:new long[]{0,3})for(boolean committed:new boolean[]{false,true})for(int at:new int[]{0,1,-1})try(Fixture f=new Fixture(3)){
+            Remote r=f.remote;r.revisionStep=step;r.failAt=at<0?f.plan.total()-1:at;r.committed=committed;
+            File file=new File(f.dir,"observed.bin");refuse(()->AiCompactRecovery.startObserved(file,f.plan,r,f.journal()));check(f.journal().load().pending);
+            f.patch.close();r.revision+=5;r.delaySource=1;
+            AiCompactRecovery.resumeObserved(file,r,f.journal());check(r.alloc==1&&r.writes==f.plan.total()-1&&r.pointer.equals(f.plan.pointer));check(f.journal().load().revision==r.revision&&!f.journal().load().pending);
+            int writes=r.writes;AiCompactRecovery.resumeObserved(file,r,f.journal());check(r.writes==writes);
+        }
+        // Coalesced revision does not hide an edited completed prefix or dirty future range.
+        for(boolean prefix:new boolean[]{false,true})try(Fixture f=new Fixture(3)){
+            Remote r=f.remote;r.revisionStep=0;r.failAt=2;r.committed=false;
+            refuse(()->AiCompactPublication.publishObserved(f.plan,r,f.journal()));int writes=r.writes;
+            List<List<String>> dirty=r.newData.get(prefix?300:302);List<String> altered=new ArrayList<>(dirty.get(0));altered.set(0,"external edit");dirty.set(0,altered);
+            refuse(()->AiCompactPublication.publishObserved(f.plan,r,f.journal()));check(r.writes==writes&&r.pointer.equals(f.plan.base.pointer));
+        }
+        try(Fixture f=new Fixture(3)){Remote r=f.remote;r.revisionStep=0;r.failAt=0;r.committed=true;refuse(()->AiCompactPublication.publishObserved(f.plan,r,f.journal()));r.source=hex('f');refuse(()->AiCompactPublication.publishObserved(f.plan,r,f.journal()));check(r.writes==0);}
+        try(Fixture f=new Fixture(3)){Remote r=f.remote;r.revisionStep=0;r.failAt=0;r.committed=true;refuse(()->AiCompactPublication.publishObserved(f.plan,r,f.journal()));r.revision--;refuse(()->AiCompactPublication.publishObserved(f.plan,r,f.journal()));check(r.writes==0);}
+    }
+    static void orphanRetry()throws Exception{
+        try(Fixture f=new Fixture(3)){File file=new File(f.dir,"orphan.bin");AiCompactRecovery.save(file,f.plan);f.remote.revisionStep=0;AiCompactRecovery.startObserved(file,f.plan,f.remote,f.journal());check(f.remote.alloc==1&&f.remote.writes==f.plan.total()-1);}
+        try(Fixture f=new Fixture(3)){File file=new File(f.dir,"orphan.bin");AiCompactRecovery.save(file,f.plan);f.remote.allocate(f.plan.additions);refuse(()->AiCompactRecovery.startObserved(file,f.plan,f.remote,f.journal()));check(f.remote.alloc==1&&f.remote.writes==0&&f.journal().load()==null);}
+    }
+    static void observedLarge()throws Exception{
+        for(int changed:new int[]{1,100}){long start=System.nanoTime();try(Fixture f=new Fixture(164277,null,changed)){long planned=System.nanoTime();f.remote.revisionStep=0;f.remote.failAt=f.plan.total()-1;f.remote.committed=true;File file=new File(f.dir,"observed.bin");refuse(()->AiCompactRecovery.startObserved(file,f.plan,f.remote,f.journal()));f.patch.close();f.remote.revision+=3;AiCompactRecovery.resumeObserved(file,f.remote,f.journal());check(f.remote.alloc==1&&f.remote.writes==f.plan.total()-1&&f.remote.pointer.equals(f.plan.pointer));System.out.printf(Locale.ROOT,"observed rows=164277 changed_groups=%d plan_ms=%d publication_ms=%d alloc=%d writes=%d page_callbacks=%d inspections=%d source_checks=%d recovery_bytes=%d PASS%n",changed,(planned-start)/1000000,(System.nanoTime()-planned)/1000000,f.remote.alloc,f.remote.writes,f.remote.reads,f.remote.inspections,f.remote.sourceChecks,file.length());}}
+    }
     public static void main(String[] args)throws Exception{
         if(args.length==4&&args[0].equals("restore-and-publish")){try(Fixture f=new Fixture(3)){f.patch.close();restoreRemote(f.remote,new File(args[3]));File file=new File(args[1]);Journal j=new Journal(new File(args[2]));AiCompactPublication.Plan p=AiCompactRecovery.load(file,j.load());AiCompactRecovery.resume(file,f.remote,j);check(f.remote.alloc==1&&f.remote.writes==p.total()-1&&f.remote.pointer.equals(p.pointer)&&j.load().next==p.total());System.out.println("fresh JVM exact recovery and mock-server publication PASS");}return;}
         for(boolean committed:new boolean[]{false,true})for(int at:new int[]{0,1,-1})fault(at,committed);conflicts();
-        for(boolean committed:new boolean[]{false,true})for(int at:new int[]{0,1,-1})durable(at,committed,(at==-1||at==0)&&committed);corruptRecovery();
-        if(args.length>0){for(int changed:new int[]{1,100}){long start=System.nanoTime();try(Fixture f=new Fixture(164277,null,changed)){long planned=System.nanoTime();f.remote.failAt=f.plan.total()-1;f.remote.committed=true;File file=new File(f.dir,"recovery.bin");refuse(()->AiCompactRecovery.start(file,f.plan,f.remote,f.journal()));f.patch.close();AiCompactRecovery.resume(file,f.remote,f.journal());System.out.println("recovery_bytes="+file.length());check(f.remote.alloc==1&&f.remote.writes==f.plan.total()-1&&f.remote.pointer.equals(f.plan.pointer));System.out.printf(Locale.ROOT,"large rows=164277 changed_groups=%d plan_ms=%d publication_ms=%d alloc=%d writes=%d data_page_callbacks=%d inspections=%d source_checks=%d chunks=%d cells=%d max_raw_bytes=%d max_rows=%d PASS%n",changed,(planned-start)/1000000,(System.nanoTime()-planned)/1000000,f.remote.alloc,f.remote.writes,f.remote.reads,f.remote.inspections,f.remote.sourceChecks,f.plan.parts.size(),f.remote.inspect().cells,f.remote.maxRaw,f.remote.maxRows);}}}
+        for(boolean committed:new boolean[]{false,true})for(int at:new int[]{0,1,-1})durable(at,committed,(at==-1||at==0)&&committed);corruptRecovery();observedRecovery();orphanRetry();
+        if(args.length>0&&args[0].equals("observed-large"))observedLarge();else if(args.length>0){for(int changed:new int[]{1,100}){long start=System.nanoTime();try(Fixture f=new Fixture(164277,null,changed)){long planned=System.nanoTime();f.remote.failAt=f.plan.total()-1;f.remote.committed=true;File file=new File(f.dir,"recovery.bin");refuse(()->AiCompactRecovery.start(file,f.plan,f.remote,f.journal()));f.patch.close();AiCompactRecovery.resume(file,f.remote,f.journal());System.out.println("recovery_bytes="+file.length());check(f.remote.alloc==1&&f.remote.writes==f.plan.total()-1&&f.remote.pointer.equals(f.plan.pointer));System.out.printf(Locale.ROOT,"large rows=164277 changed_groups=%d plan_ms=%d publication_ms=%d alloc=%d writes=%d data_page_callbacks=%d inspections=%d source_checks=%d chunks=%d cells=%d max_raw_bytes=%d max_rows=%d PASS%n",changed,(planned-start)/1000000,(System.nanoTime()-planned)/1000000,f.remote.alloc,f.remote.writes,f.remote.reads,f.remote.inspections,f.remote.sourceChecks,f.plan.parts.size(),f.remote.inspect().cells,f.remote.maxRaw,f.remote.maxRows);}}}
         System.out.println("compact publication assertions="+assertions+" PASS");
     }
 }

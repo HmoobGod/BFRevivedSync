@@ -7,10 +7,10 @@ import static com.hmoobgod.bfrevivedsync.AiStageJson.*;
 import static com.hmoobgod.bfrevivedsync.AiCompactBundle.*;
 import static com.hmoobgod.bfrevivedsync.AiCompactDetails.Rows;
 
-/** Experimental exclusive synthetic writer. Uses the existing RAW wire and durable
- * journal contract. No production transport binding, no claim of atomic Sheets CAS.
- * Each synthetic mutation must advance exactly one revision. A caller must restore
- * the same verified plan and immutable row inputs on restart, not replan blindly. */
+/** Experimental exclusive compact writer. Uses the existing RAW wire and durable
+ * journal contract. Strict mode requires one revision per mutation; observed mode
+ * proves contents across coalesced versions. No production transport binding or
+ * atomic Sheets CAS. Restore the exact immutable plan on restart. */
 final class AiCompactPublication {
     interface Backend extends AiCompactBundle.Backend {
         void verifySource(long revision, String digest) throws IOException;
@@ -91,12 +91,12 @@ final class AiCompactPublication {
     private static void candidate(Plan p,Backend b,Observation actual,boolean planned)throws IOException{
         Set<Integer> used=new HashSet<>();Observation virtual=new Observation(p.pointer,actual.source,actual.revision,p.all);
         try { AiCompactBundle.verify(p.candidate,new AiCompactBundle.Backend(){
-            public Observation inspect()throws IOException{require(actual.same(b.inspect()),"candidate observation moved");return virtual;}
+            public Observation inspect()throws IOException{fence(actual,b.inspect());return virtual;}
             public Rows rows(int id)throws IOException{used.add(id);return planned&&p.inputs.containsKey(id)?p.inputs.get(id):b.rows(id);}
             public Rows physical(Grid g,String sha)throws IOException{used.add(g.id);return planned&&p.inputs.containsKey(g.id)?p.inputs.get(g.id):b.physical(g,sha);}
         });
         require(used.containsAll(p.inputs.keySet()),"unreferenced new grid");
-        b.verifySource(actual.revision,p.base.source);require(actual.same(b.inspect()),"candidate source moved");
+        b.verifySource(actual.revision,p.base.source);fence(actual,b.inspect());
         } finally { b.releaseProof(); }
     }
     private static boolean matches(Backend b,AiStagePlan.Chunk c,boolean blank)throws IOException{
@@ -123,4 +123,92 @@ final class AiCompactPublication {
         }
         Observation done=stable(p,b,p.base.revision+p.total(),true,true);candidate(p,b,done,false);require(done.same(b.inspect()),"final observation moved");
     }
+    /** Observed Drive versions are monotonic fences, not mutation counters. Only
+     * read-only proofs retry. Pending operations are classified by exact contents
+     * under a stable source/ownership/pointer observation, never by version alone.
+     * Exclusive synthetic/disposable transport only; Sheets has no atomic CAS. */
+    static void publishObserved(Plan p,Backend b,AiStagedPublisher.Journal journal)throws IOException{
+        AiStagedPublisher.Progress j=journal.load();
+        if(j==null){
+            Observation fresh=observe(p,b,p.base.revision,o->{layout(p,o,false,false);});
+            j=new AiStagedPublisher.Progress(p.fingerprint,0,fresh.revision,false);journal.save(j);
+        }
+        validateObservedCursor(p,j);
+        final AiStagedPublisher.Progress saved=j;
+        final int[] recovered={j.next};
+        Observation resumed=observe(p,b,j.revision,o->{
+            recovered[0]=saved.next;
+            if(saved.next==p.total()){layout(p,o,true,true);candidate(p,b,o,false);return;}
+            if(saved.next==0){
+                if(saved.pending&&hasAllocation(p,o)){layout(p,o,true,false);prefix(p,b,1);recovered[0]=1;}
+                else {layout(p,o,false,false);return;}
+                candidate(p,b,o,true);return;
+            }
+            boolean pointer=saved.next==p.total()-1;
+            boolean published=pointer&&saved.pending&&p.pointer.equals(o.pointer);
+            layout(p,o,true,published);
+            if(published){candidate(p,b,o,false);recovered[0]=p.total();return;}
+            // Check every confirmed chunk and every still-unwritten range. A
+            // pending chunk may be all exact or all blank; mixed content stops.
+            if(saved.pending&&!pointer&&matches(b,p.chunk(saved.next),false))recovered[0]++;
+            prefix(p,b,recovered[0]);
+            candidate(p,b,o,pointer?false:true);
+        });
+        boolean retry=saved.pending&&recovered[0]==saved.next;
+        int next=recovered[0];long revision=resumed.revision;
+        if(!retry)journal.save(new AiStagedPublisher.Progress(p.fingerprint,next,revision,false));
+        while(next<p.total()){
+            final int i=next;final long minimum=revision;final boolean repairing=retry;
+            final boolean alloc=i==0,pointer=i==p.total()-1;
+            final AiStagePlan.Chunk c=alloc?null:p.chunk(i);
+            Observation before=observe(p,b,minimum,o->{
+                layout(p,o,!alloc,false);
+                if(alloc)candidate(p,b,o,true);
+                else if(pointer)candidate(p,b,o,false);
+                else {
+                    if(repairing||o.revision!=minimum){prefix(p,b,i);candidate(p,b,o,true);}
+                    require(matches(b,c,true),"inactive range not blank");
+                }
+            });
+            journal.save(new AiStagedPublisher.Progress(p.fingerprint,i,before.revision,true));
+            fence(before,b.inspect()); // no automatic POST retry after arming
+            if(alloc)b.allocate(p.additions);else b.write(c);
+            Observation after=observe(p,b,before.revision,o->{
+                layout(p,o,true,pointer);
+                if(alloc)prefix(p,b,1);
+                else if(pointer)candidate(p,b,o,false);
+                else require(matches(b,c,false),"stage readback mismatch");
+                // A moved revision can include unrelated changes. Re-prove the
+                // confirmed prefix, blank tail and retained source in that case.
+                if(!pointer&&o.revision!=before.revision){prefix(p,b,i+1);candidate(p,b,o,true);}
+            });
+            next++;revision=after.revision;retry=false;
+            journal.save(new AiStagedPublisher.Progress(p.fingerprint,next,revision,false));
+        }
+        observe(p,b,revision,o->{layout(p,o,true,true);candidate(p,b,o,false);});
+    }
+    static void validateObservedCursor(Plan p,AiStagedPublisher.Progress j)throws IOException{
+        require(j!=null&&p.fingerprint.equals(j.plan)&&j.next>=0&&j.next<=p.total()&&j.revision>=p.base.revision&&j.pendingCount<=1&&!(j.next==p.total()&&j.pending),"observed compact journal mismatch");
+    }
+    private interface ObservedProof {void check(Observation observation)throws IOException;}
+    private static Observation observe(Plan p,Backend b,long minimum,ObservedProof proof)throws IOException{
+        return R112StableRead.prove(minimum,()->b.inspect().revision,rev->{
+            Observation o=b.inspect();R112StableRead.sameRevision(rev,o.revision);
+            require(p.base.source.equals(o.source),"compact source changed");
+            b.verifySource(rev,p.base.source);proof.check(o);fence(o,b.inspect());return o;
+        });
+    }
+    private static void fence(Observation a,Observation b)throws IOException{
+        R112StableRead.sameRevision(a.revision,b.revision);require(a.same(b),"compact observation changed");
+    }
+    private static boolean hasAllocation(Plan p,Observation o){
+        return o.grids.size()==p.all.size()&&o.grids.values().containsAll(p.all);
+    }
+    private static void layout(Plan p,Observation o,boolean allocated,boolean published)throws IOException{
+        require((allocated?hasAllocation(p,o):p.base.grids.equals(o.grids))&&(published?p.pointer:p.base.pointer).equals(o.pointer),"compact layout or pointer conflict");
+    }
+    private static void prefix(Plan p,Backend b,int next)throws IOException{
+        for(int i=1;i<p.total()-1;i++)require(matches(b,p.chunk(i),i>=next),i<next?"completed compact range changed":"unwritten compact range changed");
+    }
+
 }

@@ -53,6 +53,33 @@ final class AiForegroundStage {
         transport.indexCheckpoint(indexFile);
     }
 
+    /** Synthetic acceptance path only: bind every logical digest to the actual
+     * verified ledger snapshot, then use the real foreground transport. The
+     * production entry points intentionally remain on V95's legacy format. */
+    static void compactFixturePublish(GoogleSheetsTransport transport,String tracker,String scope,byte[] checkpoint,
+            java.io.File recovery,java.io.File journalFile,AiCompactPublication.Plan plan)throws IOException{
+        require(TrackerBinding.PRIVATE_ACCEPTANCE&&"BFRevivedAcceptanceFixture".equals(tracker)&&transport.targets(tracker),"compact fixture binding");
+        AiStageFileJournal journal=new AiStageFileJournal(journalFile);
+        AiStagedPublisher.Progress progress=journal.load();
+        if(progress!=null)plan=AiCompactRecovery.load(recovery,progress,true);
+        require(plan!=null&&checkpoint!=null&&AiStageJson.digest(checkpoint).equals(plan.base.source),"compact source binding");
+        R80BulkIndex index=R80BulkIndex.decodeLocalCheckpoint(checkpoint,tracker,scope);
+        require(index.version()==((Number)plan.candidate.get("source_revision")).longValue(),"compact source revision");
+        Map<String,List<List<String>>> tables=AiInventorySnapshot.verifiedTables(index);
+        Map<String,String> meta=new HashMap<>();for(List<String> row:tables.get("Metadata"))meta.put(row.get(0),row.get(1));
+        require(meta.get("membership_sha256").equals(plan.candidate.get("membership_sha256"))&&meta.get("roster_sha256").equals(plan.candidate.get("roster_sha256")),"compact membership source");
+        Set<String> seen=new HashSet<>();for(Object value:(List<?>)plan.candidate.get("tables")){
+            Map<?,?> ref=(Map<?,?>)value;String name=(String)ref.get("name");List<List<String>> rows=tables.get(name);
+            require(rows!=null&&seen.add(name)&&((Number)ref.get("rows")).longValue()==rows.size()&&((Number)ref.get("cols")).longValue()==rows.get(0).size()&&AiStagePlan.tableDigest(rows).equals(ref.get("sha256")),"compact logical source mismatch");
+        }
+        require(seen.equals(tables.keySet()),"compact source table coverage");tables=null;
+        int pointer=plan.pointerChunk.sheet;
+        try(AiStageSheetsBackend.CompactWriteSession session=transport.compactForegroundFixture(recovery.getAbsoluteFile().getParentFile(),pointer,checkpoint,scope)){
+            if(progress==null)AiCompactRecovery.startObserved(recovery,plan,session,journal);
+            else AiCompactPublication.publishObserved(plan,session,journal);
+        }
+    }
+
     boolean resume() throws IOException {
         try {
             return resumeSaved();

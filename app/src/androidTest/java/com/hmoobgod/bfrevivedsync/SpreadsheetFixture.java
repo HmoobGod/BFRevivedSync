@@ -147,6 +147,23 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
             && SheetsSnapshot.HEADER.equals(rows.get(0)), "Invalid benchmark seed");
         ledger.clear(); ledger.addAll(rows); allocatedLedgerRows=gridRows; revision=234;
     }
+    synchronized R80BulkIndex seedCompactSource(ProvisionalUnitSnapshot snapshot,long at)throws IOException{
+        require(TrackerBinding.PRIVATE_ACCEPTANCE&&foreground!=null&&observedRevisions&&at>revision,"compact source fixture");
+        ledger.addAll(snapshot.rows());ledger.addAll(R86Membership.from(snapshot).rows());revision=at;
+        R80BulkIndex index=new R80BulkIndex(snapshot.rows().get(0).get(1));for(List<String> row:ledger)index.observe(row);
+        index.version(revision);roster=new ArrayList<>(index.projection());index.projectionProof(R88Projection.digest(roster));return index;
+    }
+    synchronized void expectCompactPublication(Map<String,Object> candidate){
+        require(TrackerBinding.PRIVATE_ACCEPTANCE&&foreground!=null&&foreground.compactFixture,"compact fixture only");foreground.compactExpected=candidate;
+    }
+    synchronized void installCompactPrior(AiCompactBundleTest.Book book)throws IOException{
+        require(TrackerBinding.PRIVATE_ACCEPTANCE&&foreground!=null&&foreground.grids.size()==1&&foreground.pointer().isEmpty(),"compact initial fixture");
+        for(AiCompactBundle.Grid g:book.grids)if(g.owner.startsWith("stage:")){
+            AiStagePlan.Grid grid=new AiStagePlan.Grid(g.id,g.rows,g.cols,g.owner);foreground.add(grid);
+            List<List<String>> rows=new ArrayList<>();book.data.get(g.id).read(0,g.rows,rows::add);foreground.values.put(g.id,rows);
+        }
+        foreground.compactFixture=true;replaceFixturePointer(AiCompactBundleTest.text(book.pointer));
+    }
     // Seed an already-published fictional generation; all subsequent reads
     // and writes go through the actual Android transport. No remote I/O.
     synchronized void seedCombinedLedger() throws IOException {
@@ -462,6 +479,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
 
     private final class Foreground {
         private final int pointerId = 901;
+        boolean compactFixture;Map<String,Object> compactExpected;
         private final Pattern range = Pattern.compile("'(BF AI [^']+)'!A([1-9][0-9]*):([A-Z]+)([1-9][0-9]*)");
         private final Map<Integer, AiStagePlan.Grid> grids = new HashMap<>();
         private final Map<Integer, List<List<String>>> values = new HashMap<>();
@@ -585,7 +603,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
             return ok(new JSONObject());
         }
 
-        private boolean write(JSONObject target, JSONArray payload) throws JSONException {
+        private boolean write(JSONObject target, JSONArray payload) throws JSONException, IOException {
             AiStagePlan.Grid grid = grids.get(target.getInt("sheetId"));
             require(grid != null, "Unexpected AI write target");
             int start = target.getInt("startRowIndex"), end = target.getInt("endRowIndex");
@@ -600,7 +618,14 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
             if (grid.id == pointerId) {
                 if (pointerWrites == 0) writesAtFirstPointer = valueWrites;
                 pointerWrites++;
-                verifiedTables();
+                if(compactFixture){
+                    require(compactExpected!=null&&AiCompactBundleTest.text(compactExpected).equals(pointer()),"unexpected compact pointer");
+                    List<AiCompactBundle.Grid> layout=new ArrayList<>();for(AiStagePlan.Grid g:grids.values())layout.add(new AiCompactBundle.Grid(g.id,g.rows,g.cols,g.owner));
+                    AiCompactBundle.verify(compactExpected,new AiCompactBundle.Backend(){
+                        public AiCompactBundle.Observation inspect()throws IOException{return new AiCompactBundle.Observation(pointer(),(String)compactExpected.get("source_sha256"),revision,layout);}
+                        public AiCompactDetails.Rows rows(int id)throws IOException{List<List<String>> rows=values.get(id);if(rows==null)throw new IOException("fixture missing grid");return AiCompactDetailsTest.memory(rows);}
+                    });
+                }else verifiedTables();
             } else valueWrites++;
             return grid.id == pointerId;
         }

@@ -60,9 +60,25 @@ final class AiCompactRecovery {
     static void resume(File file,AiCompactPublication.Backend backend,AiStagedPublisher.Journal journal)throws IOException{
         AiCompactPublication.Plan p=load(file,journal.load());AiCompactPublication.publish(p,backend,journal);
     }
+    static void startObserved(File file,AiCompactPublication.Plan plan,AiCompactPublication.Backend backend,AiStagedPublisher.Journal journal)throws IOException{
+        require(journal.load()==null,"pending compact publication");
+        // Same-plan orphan retry only: never replace bytes or admit a different
+        // plan. publishObserved independently proves the untouched base before
+        // creating the first durable journal entry or sending any mutation.
+        AiCompactPublication.Plan durable=plan;
+        if(file.exists())durable=load(file,new AiStagedPublisher.Progress(plan.fingerprint,0,plan.base.revision,false),true);
+        else save(file,plan);
+        AiCompactPublication.publishObserved(durable,backend,journal);
+    }
+    static void resumeObserved(File file,AiCompactPublication.Backend backend,AiStagedPublisher.Journal journal)throws IOException{
+        AiCompactPublication.Plan p=load(file,journal.load(),true);AiCompactPublication.publishObserved(p,backend,journal);
+    }
     /** Validate all rows and recompute the exact RAW fingerprint, not just file size.
      * Disk offsets are rebuilt in bounded memory. Every subsequent chunk rechecks SHA. */
     static AiCompactPublication.Plan load(File file,AiStagedPublisher.Progress journal)throws IOException{
+        return load(file,journal,false);
+    }
+    static AiCompactPublication.Plan load(File file,AiStagedPublisher.Progress journal,boolean observed)throws IOException{
         require(journal!=null&&validHash(journal.plan)&&file.isFile()&&file.length()<=LIMIT,"missing recovery plan or journal");
         final long length=file.length();
         try(RandomAccessFile in=new RandomAccessFile(file,"r")){
@@ -74,7 +90,7 @@ final class AiCompactRecovery {
                 require(staged.put(g,(start,count,sink)->{require(start>=0&&count>=0&&(long)start+count<=g.rows&&file.length()==length,"recovery range");try(RandomAccessFile f=new RandomAccessFile(file,"r")){f.seek(offsets[start]);for(int row=0;row<count;row++){List<String> values=new ArrayList<>(g.cols);for(int c=0;c<g.cols;c++)values.add(string(f));sink.row(values);}require(f.getFilePointer()==offsets[start+count],"recovery range end");}})==null,"duplicate recovery grid");
             }
             require(in.getFilePointer()==length,"recovery trailing bytes");AiCompactPublication.Plan p=AiCompactPublication.Plan.restore(prior,base,(Map<?,?>)candidate,staged,journal.plan);
-            require(journal.next>=0&&journal.next<=p.total()&&journal.revision==base.revision+journal.next&&journal.pendingCount<=1&&!(journal.pending&&journal.next==p.total()),"recovery cursor");return p;
+            if(observed)AiCompactPublication.validateObservedCursor(p,journal);else require(journal.next>=0&&journal.next<=p.total()&&journal.revision==base.revision+journal.next&&journal.pendingCount<=1&&!(journal.pending&&journal.next==p.total()),"recovery cursor");return p;
         }catch(IllegalArgumentException e){throw new IOException("recovery malformed",e);}
     }
 }
