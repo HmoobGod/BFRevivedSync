@@ -122,7 +122,30 @@ def verify(state, paths, expected, *, pointer, source, revision, output=None):
     require(h.n==state['rows'] and h.finish()==state['target_sha256'],'logical digest')
     return vs
 
-def next_state(old, paths, old_receipt, target, target_sha, patch_path, patch_id, *, old_context, new_context, other_cells=0):
+SCHEMA='bf-compact-details-offline-v1'
+MAX_SPAN_ROWS=4096
+
+
+def compact_refs(refs):
+    """Digest the ordered group descriptors within each physical span."""
+    result=[]; part=[]; n=0
+    def flush():
+        if part: result.append([part[0][1],part[0][2],sum(r[3] for r in part),digest(encode(part))])
+    for r in refs:
+        if part and (part[-1][1]!=r[1] or part[-1][2]+part[-1][3]!=r[2] or n+r[3]>MAX_SPAN_ROWS):
+            flush();part=[];n=0
+        part.append(r);n+=r[3]
+    flush()
+    return result
+
+
+def pack(flat):
+    return dict(schema=SCHEMA,context=flat['context'],allocated=flat['allocated'],
+                target_sha256=flat['target_sha256'],rows=flat['rows'],sources=flat['sources'],spans=compact_refs(flat['refs']))
+
+
+
+def next_state(old, paths, old_receipt, target, target_sha, patch_path, patch_id, *, old_context, new_context, other_cells=0, _compact=False, _compact_prior=None):
     """Stage one new local patch, with capacity including all previous allocations.
     A complete result is not a published pointer. No overwrite or cleanup of old files.
     """
@@ -131,6 +154,8 @@ def next_state(old, paths, old_receipt, target, target_sha, patch_path, patch_id
     require(new_context[2]>old_context[2],'revision must advance')
     context(*new_context)
     vs=verify(old,paths,old_receipt,pointer=old_context[0],source=old_context[1],revision=old_context[2])
+    require(type(_compact)is bool and (_compact_prior is None or _compact and _compact_prior==pack(old)),'compact prior receipt')
+    metrics={}
     lookup={r[0]:r for r in old['refs']}; refs=[]; h=RowHash(); ph=RowHash(); reused=0
     import os
     fd=os.open(patch_path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
@@ -148,6 +173,14 @@ def next_state(old, paths, old_receipt, target, target_sha, patch_path, patch_id
             sources=dict(old['sources'])
             if ph.n:sources[patch_id]=dict(rows=ph.n,sha256=ph.finish())
             added=ph.n*6+(len(refs)+1)*5+(len(sources)+1)*4+1+other_cells
+            if _compact:
+                spans=compact_refs(refs)
+                index_reused=_compact_prior is not None and spans==_compact_prior['spans']
+                sources_reused=_compact_prior is not None and sources==_compact_prior['sources']
+                index_cells=0 if index_reused else (len(spans)+1)*4
+                descriptor_cells=0 if sources_reused else (len(sources)+1)*4
+                metrics.update(spans=len(spans),index_cells=index_cells,descriptor_cells=descriptor_cells,index_reused=index_reused,sources_reused=sources_reused)
+                added=ph.n*6+index_cells+descriptor_cells+1+other_cells
             require(old['allocated']+added<=BOOK_CELLS,'capacity')
             out.flush();os.fsync(out.fileno())
         if not ph.n:os.unlink(patch_path)
@@ -156,7 +189,8 @@ def next_state(old, paths, old_receipt, target, target_sha, patch_path, patch_id
         new_paths=dict(paths)
         if ph.n:new_paths[patch_id]=patch_path
         verify(state,new_paths,receipt(state),pointer=new_context[0],source=new_context[1],revision=new_context[2])
-        return state,new_paths,dict(added_cells=added,patch_rows=ph.n,reused_groups=reused-1 if refs[0]==old['refs'][0] else reused,index_rows=len(refs)+1,source_count=len(sources))
+        metrics.update(added_cells=added,patch_rows=ph.n,reused_groups=reused-1 if refs[0]==old['refs'][0] else reused,index_rows=len(refs)+1,source_count=len(sources))
+        return state,new_paths,metrics
     except Exception:
         if Path(patch_path).exists():os.unlink(patch_path)
         raise
