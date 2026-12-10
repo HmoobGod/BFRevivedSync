@@ -1,7 +1,7 @@
 name: Android emulator
 on:
   push:
-    branches: [main, r95-android-instrumentation, r96-android-sync, r97-android-staged, r97-simulated-staging-transport, r98-foreground-release, r98-private-acceptance, r98-production-preflight, r99-production-reconcile, r100-receipt-rebind, r101-literal-group, r103-production-benchmark, r104-heap-aware, r105-background-retry, r106-conservative-heap, r107-v92-candidate, r108-pending-recovery, r109-v93-recovery, r110-source-handoff, r111-v94-source-recovery, r112-revision-recovery, r113-combined-recovery, r114-digest-proof, r115-stream-literal, r116-stream-roster, r117-stream-ai, r118-v95-candidate, r131-compact-bundle, r132-compact-writer, r133-durable-compact, r134-observed-compact]
+    branches: [main, r95-android-instrumentation, r96-android-sync, r97-android-staged, r97-simulated-staging-transport, r98-foreground-release, r98-private-acceptance, r98-production-preflight, r99-production-reconcile, r100-receipt-rebind, r101-literal-group, r103-production-benchmark, r104-heap-aware, r105-background-retry, r106-conservative-heap, r107-v92-candidate, r108-pending-recovery, r109-v93-recovery, r110-source-handoff, r111-v94-source-recovery, r112-revision-recovery, r113-combined-recovery, r114-digest-proof, r115-stream-literal, r116-stream-roster, r117-stream-ai, r118-v95-candidate, r131-compact-bundle, r132-compact-writer, r133-durable-compact, r134-observed-compact, r135-dbb-first, r136-dbb-ci]
     paths: ['app/**', 'tests/android/**', 'tests/com/**', 'offline/ai/**', '*.gradle', 'gradle.properties', '.github/workflows/android-emulator.yml']
   pull_request:
     branches: [main, r95-account-envelope]
@@ -76,6 +76,10 @@ jobs:
           set -o pipefail
           bash offline/ai/test.sh | tee android-evidence/ai-java-regressions.txt
           python3 -m unittest discover -s offline/ai -p 'test_*.py' 2>&1 | tee android-evidence/ai-python-regressions.txt
+      - name: Verify passive bulk capture and DBB diagnostics
+        run: |
+          set -o pipefail
+          node --test tests/r73_bulk_capture_test.cjs | tee android-evidence/bulk-capture-regressions.txt
       - name: Build the diagnostic app and instrumentation APKs
         env:
           BF_CI_CENTRAL_MIRROR: 'true'
