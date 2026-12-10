@@ -57,7 +57,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private boolean productionHeapPolicy;
     private long largestResponseBytes;
     private int measuredAiReadCells, measuredAiReadBytes;
-    private long measuredAiReadHeap;
+    private long measuredAiReadHeap, heapBeforeLedgerRead;
     private final java.util.ArrayDeque<GroupedReadFault> readFaults = new java.util.ArrayDeque<>();
     private boolean advanceOnNextLedgerPage;
     private boolean postRosterRaceArmed,postRosterRacePending;
@@ -212,10 +212,12 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         measuredAiReadCells = 0;
         measuredAiReadBytes = 0;
         measuredAiReadHeap = 0;
+        heapBeforeLedgerRead = 0;
     }
     synchronized int measuredAiReadCells() { return measuredAiReadCells; }
     synchronized int measuredAiReadBytes() { return measuredAiReadBytes; }
     synchronized long measuredAiReadHeap() { return measuredAiReadHeap; }
+    synchronized long heapBeforeLedgerRead() { return heapBeforeLedgerRead; }
     synchronized String editFirstLevel(String level) {
         for (int i = 1; i < ledger.size(); i++) {
             if (!"level".equals(ledger.get(i).get(7))) continue;
@@ -479,6 +481,10 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         String tab = range(ranges.get(0)).group(1);
         boolean isLedger = SheetsSnapshot.TAB.equals(tab);
         if (isLedger && last(range(ranges.get(0))) > 1) {
+            if (heapBeforeLedgerRead == 0) {
+                Runtime runtime = Runtime.getRuntime();
+                heapBeforeLedgerRead = runtime.totalMemory() - runtime.freeMemory();
+            }
             ledgerPageReads += ranges.size();
             ledgerReadRequests++;
             if(postRosterRacePending){postRosterRacePending=false;postRosterRevisionRaces++;revision++;}

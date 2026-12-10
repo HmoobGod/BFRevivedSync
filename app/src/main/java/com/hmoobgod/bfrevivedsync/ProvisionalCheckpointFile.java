@@ -20,8 +20,14 @@ final class ProvisionalCheckpointFile {
     private ProvisionalCheckpointFile(Context context,String name,int max){file=new AtomicFile(new File(context.getNoBackupFilesDir(),name));limit=max;}
     byte[] read()throws IOException{
         if(!file.getBaseFile().exists()&&!new File(file.getBaseFile().getPath()+".bak").exists())return null;
-        try(FileInputStream in=file.openRead();ByteArrayOutputStream out=new ByteArrayOutputStream()){
-            byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1){if(out.size()+n>limit)throw new IOException("checkpoint limit");out.write(buf,0,n);}return out.toByteArray();
+        try (FileInputStream in = file.openRead()) {
+            long size = in.getChannel().size();
+            if (size > limit) throw new IOException("checkpoint limit");
+            byte[] bytes = new byte[(int) size];
+            DataInputStream data = new DataInputStream(in);
+            data.readFully(bytes);
+            if (data.read() != -1) throw new IOException("checkpoint size changed during read");
+            return bytes;
         }
     }
     void write(byte[] bytes)throws IOException{

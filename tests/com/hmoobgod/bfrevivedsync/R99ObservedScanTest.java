@@ -47,7 +47,17 @@ public final class R99ObservedScanTest {
         PagedSheetRead.visit(rows.size()+855,R85HistoryRead.RAW_PAGE,all,literal::observe);
         check(literal.matches(expected),"digest-only full ledger parity");
         expected.version(234);
-        check(literal.matches(R80BulkIndex.decodeLocalCheckpoint(expected.encodeCheckpoint("fixture"),"fixture",SCOPE)),"digest-only checkpoint parity");
+        byte[] checkpoint=expected.encodeCheckpoint("fixture");
+        check(literal.matches(R80BulkIndex.decodeLocalCheckpoint(checkpoint,"fixture",SCOPE)),"digest-only checkpoint parity");
+        byte[] corrupt=checkpoint.clone();
+        corrupt[16]^=1;
+        reject(()->R80BulkIndex.decodeLocalCheckpoint(corrupt,"fixture",SCOPE),"index checkpoint checksum");
+        int payloadLength=checkpoint.length-32;
+        byte[] trailing=Arrays.copyOf(checkpoint,checkpoint.length+1);
+        trailing[payloadLength]=0;
+        byte[] checksum=EvidenceStore.hash(Arrays.copyOf(trailing,payloadLength+1));
+        System.arraycopy(checksum,0,trailing,payloadLength+1,checksum.length);
+        reject(()->R80BulkIndex.decodeLocalCheckpoint(trailing,"fixture",SCOPE),"index checkpoint trailing data");
         R80BulkIndex.HistoryProof groupedProof=new R80BulkIndex.HistoryProof();
         PagedSheetRead.visitGrouped(rows.size()+855,R85HistoryRead.RAW_PAGE,all,ranges->{
             List<List<List<String>>> pages=new ArrayList<>();for(R89ReadBatch.Range range:ranges)pages.add(all.read(range.first,range.last));return pages;

@@ -210,9 +210,13 @@ final class R80BulkIndex {
     }
     private static R80BulkIndex readCheckpoint(byte[] bytes,String tracker,String scope,long expectedVersion)throws IOException{
         if(bytes==null||bytes.length<36||bytes.length>CHECKPOINT_LIMIT)throw new IOException("index checkpoint size");
-        byte[] payload=Arrays.copyOf(bytes,bytes.length-32);
-        if(!MessageDigest.isEqual(EvidenceStore.hash(payload),Arrays.copyOfRange(bytes,bytes.length-32,bytes.length)))throw new IOException("index checkpoint checksum");
-        DataInputStream in=new DataInputStream(new ByteArrayInputStream(payload));
+        int payloadLength = bytes.length - 32;
+        MessageDigest checksum = AiStageJson.sha256();
+        checksum.update(bytes, 0, payloadLength);
+        if (!MessageDigest.isEqual(checksum.digest(), Arrays.copyOfRange(bytes, payloadLength, bytes.length))) {
+            throw new IOException("index checkpoint checksum");
+        }
+        DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes, 0, payloadLength));
         if(in.readInt()!=0x4246493A||!tracker.equals(in.readUTF())||!scope.equals(in.readUTF()))throw new IOException("index checkpoint scope");
         long version=in.readLong();
         if(version<=0||expectedVersion>0&&version!=expectedVersion)throw new IOException("index checkpoint revision");

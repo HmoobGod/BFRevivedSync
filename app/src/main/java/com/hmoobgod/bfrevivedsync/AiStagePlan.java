@@ -108,25 +108,34 @@ final class AiStagePlan {
     static AiStagePlan create(Map<String, List<List<String>>> tables, List<Grid> grids,
             Map<String, Integer> targets, int pointerId, String oldPointer,
             String generation, String source, long revision) throws IOException {
-        return create(tables, grids, targets, pointerId, oldPointer, generation, source, revision, revision, false, false);
+        return create(tables, grids, targets, pointerId, oldPointer, generation, source, revision, revision, false, false, true);
     }
 
     static AiStagePlan incremental(Map<String, List<List<String>>> tables, List<Grid> grids,
             Map<String, Integer> targets, int pointerId, String oldPointer,
             String generation, String source, long revision) throws IOException {
-        return create(tables, grids, targets, pointerId, oldPointer, generation, source, revision, revision, true, false);
+        return create(tables, grids, targets, pointerId, oldPointer, generation, source, revision, revision, true, false, true);
     }
 
     static AiStagePlan foreground(Map<String, List<List<String>>> tables, List<Grid> grids,
             Map<String, Integer> targets, int pointerId, String oldPointer, String generation,
             String source, long sourceRevision, long destinationRevision) throws IOException {
         return create(tables, grids, targets, pointerId, oldPointer, generation, source,
-            sourceRevision, destinationRevision, true, true);
+            sourceRevision, destinationRevision, true, true, true);
+    }
+
+    /** Reuses the foreground verifier's own immutable rows for a read-only plan. */
+    static AiStagePlan foregroundReadback(Map<String, List<List<String>>> immutableTables, List<Grid> grids,
+            int pointerId, String oldPointer, String generation, String source,
+            long sourceRevision, long destinationRevision) throws IOException {
+        return create(immutableTables, grids, Collections.emptyMap(), pointerId, oldPointer, generation,
+            source, sourceRevision, destinationRevision, true, true, false);
     }
 
     private static AiStagePlan create(Map<String, List<List<String>>> tables, List<Grid> grids,
             Map<String, Integer> targets, int pointerId, String oldPointer, String generation,
-            String source, long sourceRevision, long revision, boolean incremental, boolean foreground) throws IOException {
+            String source, long sourceRevision, long revision, boolean incremental, boolean foreground,
+            boolean copyTables) throws IOException {
         Set<String> names = new HashSet<>(NAMES);
         require(tables.keySet().equals(names) && (incremental ? names.containsAll(targets.keySet())
             : targets.keySet().equals(names)), "eight table contract");
@@ -162,7 +171,7 @@ final class AiStagePlan {
             require(width > 0 && width <= 128, "table width");
             cells += (long) rows.size() * width;
             require(cells <= AiExport.MAX_CELLS, "export cell cap");
-            List<List<String>> immutable = copyLiterals(rows, width);
+            List<List<String>> immutable = copyTables ? copyLiterals(rows, width) : validateImmutableLiterals(rows, width);
             require(new HashSet<>(immutable.get(0)).size() == width && !immutable.get(0).contains(""),
                 "header shape");
             clean.put(name, immutable);
@@ -355,6 +364,14 @@ final class AiStagePlan {
             copy.add(Collections.unmodifiableList(values));
         }
         return Collections.unmodifiableList(copy);
+    }
+
+    private static List<List<String>> validateImmutableLiterals(List<List<String>> rows, int width) throws IOException {
+        for (List<String> row : rows) {
+            require(row != null && row.size() == width, "literal table shape");
+            for (Object value : row) require(literal(value), "literal table shape");
+        }
+        return rows;
     }
 
     private static Map<String, String> proof(Map<String, List<List<String>>> tables, long revision)

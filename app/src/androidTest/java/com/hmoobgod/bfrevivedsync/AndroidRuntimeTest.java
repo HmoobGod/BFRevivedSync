@@ -895,6 +895,7 @@ public final class AndroidRuntimeTest {
         assertTrue(sheets.measuredAiReadBytes() <= EvidenceStore.LIMIT);
         Log.i("BF-Sync-Benchmark","unchanged-ai-readback requests="+(sheets.aiLiteralReads()-aiReads)
             +" max_cells="+sheets.measuredAiReadCells()+" max_response_bytes="+sheets.measuredAiReadBytes()
+            +" heap_before_ledger_bytes="+sheets.heapBeforeLedgerRead()
             +" max_heap_at_response_bytes="+sheets.measuredAiReadHeap());
         Log.i("BF-Sync-Benchmark","combined-production-recovery rows="+committed.size()+" current=4079 historical=1038"
             +" revision_moves="+sheets.publicationRaceCount()+" total_gets="+sheets.reads()+" total_posts="+writes

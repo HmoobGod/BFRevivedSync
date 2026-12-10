@@ -116,15 +116,16 @@ final class AiForegroundStage {
             transport.observedCacheStatus("pending work requires full reconciliation");
             return false;
         }
-        byte[] snapshot;
+        String source;
         R80BulkIndex index;
         try {
-            snapshot = indexFile.read();
+            byte[] snapshot = indexFile.read();
             if (snapshot == null || receiptFile.read() == null) {
                 transport.observedCacheStatus("no complete publication receipt");
                 return false;
             }
             index = R80BulkIndex.decodeLocalCheckpoint(snapshot, tracker, scope);
+            source = AiStageJson.digest(snapshot);
         } catch (IOException | RuntimeException rejected) {
             transport.observedCacheStatus("local checkpoint rejected");
             return false;
@@ -142,7 +143,6 @@ final class AiForegroundStage {
             transport.observedCacheStatus("captured delta requires full reconciliation");
             return false;
         }
-        String source = AiStageJson.digest(snapshot);
         AiStageSheetsBackend backend = transport.foregroundStageBackend(source, index);
         try {
             Planning planning = stablePlanning(backend, 1);
@@ -240,7 +240,7 @@ final class AiForegroundStage {
         long previousRevision = sourceRevision(oldPointer);
         Map<String, List<List<String>>> comparable = previousRevision == revision ? tables : metadataAt(tables, previousRevision);
         if (!changed(comparable, prior).isEmpty()) return false;
-        AiStagePlan same = AiStagePlan.foreground(comparable, observed.grids, Collections.emptyMap(),
+        AiStagePlan same = AiStagePlan.foregroundReadback(comparable, observed.grids,
             pointer, oldPointer, "check-" + revision, source, previousRevision, observed.revision);
         long verified = observed.revision;
         if (transport.usesObservedRevisions()) verified = AiStagedPublisher.verifyUnchangedObserved(same, backend);
@@ -374,7 +374,7 @@ final class AiForegroundStage {
             if ("ledger_revision".equals(key) || "final_revision".equals(key)) AiTables.row(rows, key, Long.toString(revision));
             else rows.add(row);
         }
-        copy.put("Metadata", rows);
+        copy.put("Metadata", Collections.unmodifiableList(rows));
         return copy;
     }
 
