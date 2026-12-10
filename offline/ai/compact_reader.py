@@ -4,8 +4,8 @@ Google Sheets. Observations (including ownership) are supplied by the caller.
 """
 import json,re
 from staged import Grid,Plan,BOOK_CELLS,NAMES,encode,digest,hash_ok,string_ok,require,split,publish
-from reader import verify_bundle,_unique
-from stream_overlay import base_state,receipt,verify,literal
+from reader import verify_bundle,_verify_bundle,_unique
+from stream_overlay import base_state,receipt,verify,literal,RowHash,HEADER
 from compact_overlay import SCHEMA,pack,unpack
 
 VERSION='bf-ai-stage-v3-offline'
@@ -40,20 +40,22 @@ def uint(s):
     require(isinstance(s,str) and re.fullmatch('0|[1-9][0-9]{0,11}',s),'canonical integer')
     return int(s)
 
-class RowsSink:
-    def __init__(self):self.rows=[]
-    def write(self,b):self.rows.append(literal(b))
+class DetailSink:
+    """Count canonical bytes without retaining reconstructed row objects."""
+    def __init__(self): self.hash=RowHash()
+    def write(self,b): self.hash.add(b[:-1])
 
-def verify_versioned(before,after,grids,tables,*,synthetic=False,index=None,descriptors=None,paths=None):
-    """Legacy path is unchanged; v3 authenticates observed physical metadata and
-    all logical tables. Desktop bridge materializes details for legacy semantics.
-    Never interprets a synthetic proof as live native ownership or game freshness.
-    """
-    require(before==after,'pointer changed');p=pointer_json(before)
-    if p.get('schema') in ('bf-ai-stage-v1','bf-ai-stage-v2'):
-        require(index is None and descriptors is None and paths is None,'unexpected compact data')
-        return verify_bundle(before,after,grids,tables,synthetic=synthetic)
-    require(p.get('schema')==VERSION and synthetic and p.get('proof_scope')=='OFFLINE_SYNTHETIC_ONLY','experimental schema requires synthetic scope')
+class DetailLookup:
+    def __init__(self, flat, verified):
+        self.refs={r[0]:tuple(r) for r in flat['refs'][1:]}
+        self.verified=verified
+    def __call__(self, copy_id):
+        ref=self.refs.get(copy_id)
+        if ref is None: return []
+        return [dict(zip(HEADER,literal(b))) for b in self.verified.read(ref)]
+
+def compact_state(p,grids,tables,index,descriptors,paths):
+    """Parse physical identity and bounded compact descriptors; not content proof."""
     gmap=grid_map(grids);overlay=p['overlay'];logical=p['tables']
     require(isinstance(logical,list) and len(logical)==8 and {t['name'] for t in logical}==NAMES and set(tables)==NAMES-{'Unit details'},'logical table coverage')
     details=next(t for t in logical if t['name']=='Unit details')
@@ -70,14 +72,28 @@ def verify_versioned(before,after,grids,tables,*,synthetic=False,index=None,desc
     allocated=overlay['allocated'];require(type(allocated)is int and sum(g.rows*g.cols for g in gmap.values())<=allocated<=BOOK_CELLS,'allocation receipt')
     c=[overlay['parent_pointer_sha256'],p['source_sha256'],p['source_revision']]
     state=dict(schema=SCHEMA,context=c,allocated=allocated,target_sha256=details['sha256'],rows=details['rows'],sources=sources,spans=spans)
-    flat=unpack(state,paths,overlay['state_sha256'],pointer=c[0],source=c[1],revision=c[2]);sink=RowsSink()
-    verify(flat,paths,receipt(flat),pointer=c[0],source=c[1],revision=c[2],output=sink)
+    return gmap,details,state,logical
+
+def verify_versioned(before,after,grids,tables,*,synthetic=False,index=None,descriptors=None,paths=None):
+    """Legacy path is unchanged; v3 authenticates observed physical metadata and
+    all logical tables. Detail verification streams, and lookups recheck spans.
+    Never interprets a synthetic proof as live native ownership or game freshness.
+    """
+    require(before==after,'pointer changed');p=pointer_json(before)
+    if p.get('schema') in ('bf-ai-stage-v1','bf-ai-stage-v2'):
+        require(index is None and descriptors is None and paths is None,'unexpected compact data')
+        return verify_bundle(before,after,grids,tables,synthetic=synthetic)
+    require(p.get('schema')==VERSION and synthetic and p.get('proof_scope')=='OFFLINE_SYNTHETIC_ONLY','experimental schema requires synthetic scope')
+    gmap,details,state,logical=compact_state(p,grids,tables,index,descriptors,paths)
+    overlay=p['overlay'];c=state['context']
+    flat=unpack(state,paths,overlay['state_sha256'],pointer=c[0],source=c[1],revision=c[2]);sink=DetailSink()
+    verified=verify(flat,paths,receipt(flat),pointer=c[0],source=c[1],revision=c[2],output=sink)
     # This private, virtual descriptor is ONLY a logical shape passed to the
     # unchanged synthetic validator. All physical sources were checked above.
     virtual=max(gmap)+1;v=Grid(virtual,details['rows'],6,'stage:'+p['generation'])
     lp={k:v for k,v in p.items() if k!='overlay'};lp['schema']='bf-ai-stage-v2'
     lp['tables']=[dict(name='Unit details',sheetId=virtual,owner=v.owner,rows=v.rows,cols=6,sha256=details['sha256']) if t is details else t for t in logical]
-    text=encode(lp).decode();return verify_bundle(text,text,tuple(gmap.values())+(v,),dict(tables,**{'Unit details':sink.rows}),synthetic=True)
+    text=encode(lp).decode();return _verify_bundle(text,text,tuple(gmap.values())+(v,),tables,synthetic=True,detail_proof=(sink.hash.n,6,HEADER,sink.hash.size,sink.hash.finish()),detail_lookup=DetailLookup(flat,verified))
 
 def migrate_v2(before,after,grids,tables,detail_path,*,generation,index_id,descriptor_id,synthetic=False):
     """Prepare an explicit same-source migration; no writes or implicit upgrade."""

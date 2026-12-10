@@ -26,6 +26,12 @@ def verify_bundle(before, after, grids, tables, *, synthetic=False):
     `grids` are exact observed Grid objects, including pointer and retained tables.
     No result asserts freshness of the game account or rechecks the source ledger.
     """
+    return _verify_bundle(before, after, grids, tables, synthetic=synthetic)
+
+
+def _verify_bundle(before, after, grids, tables, *, synthetic=False, detail_proof=None, detail_lookup=None):
+    # Internal bridge only: the compact reader supplies a fully streamed proof.
+    require((detail_proof is None) == (detail_lookup is None), 'detail proof mode')
     require(string_ok(before) and before and before == after, 'pointer changed or missing')
     try:
         p = json.loads(before, object_pairs_hook=_unique)
@@ -38,7 +44,7 @@ def verify_bundle(before, after, grids, tables, *, synthetic=False):
     require(type(p.get('source_revision')) is int and p['source_revision'] > 0 and all(hash_ok(p.get(k)) for k in ('source_sha256', 'membership_sha256', 'roster_sha256')), 'source proof')
     manifest = p.get('tables')
     require(isinstance(manifest, list) and len(manifest) == 8 and all(isinstance(t, dict) for t in manifest), 'table manifest')
-    require(isinstance(tables, dict) and set(tables) == NAMES, 'eight table contract')
+    require(isinstance(tables, dict) and set(tables) == (NAMES if detail_proof is None else NAMES-{'Unit details'}), 'eight table contract')
     grids = tuple(grids)
     require(all(isinstance(g, Grid) for g in grids), 'grid metadata')
     by_id = {g.id: g for g in grids}
@@ -54,6 +60,12 @@ def verify_bundle(before, after, grids, tables, *, synthetic=False):
         seen_names.add(name); seen_ids.add(sid)
         cells += rows * cols
         require(cells <= EXPORT_CELLS, 'export cell cap')
+        if name == 'Unit details' and detail_proof is not None:
+            count, width, header, byte_count, sha = detail_proof
+            require((count,width,sha)==(rows,cols,t.get('sha256')) and len(header)==cols and len(set(header))==cols and all(header), 'streamed detail proof')
+            size += byte_count
+            require(size <= EXPORT_BYTES and hash_ok(sha), 'table digest or byte cap')
+            continue
         data = tables[name]
         require(isinstance(data, (list, tuple)) and len(data) == rows and all(isinstance(r, (list, tuple)) and len(r) == cols and all(string_ok(v) for v in r) for r in data), 'literal table shape')
         require(len(set(data[0])) == cols and all(data[0]), 'header shape')
@@ -69,17 +81,18 @@ def verify_bundle(before, after, grids, tables, *, synthetic=False):
     ids = [r['copy_id'] for r in roster]
     require(0 < len(ids) <= 5000 and len(ids) == len(set(ids)) and all(re.fullmatch('[1-9][0-9]{0,31}', i) for i in ids), 'copy membership shape')
     require(len(builds) == len(ids) and {b['copy_id'] for b in builds} == set(ids) and meta.get('membership_count') == str(len(ids)), 'membership count mismatch')
-    return Inventory(p, meta, tables)
+    return Inventory(p, meta, tables, detail_lookup=detail_lookup)
 
 
 class Inventory:
     """A verified published snapshot, not a live game query."""
-    def __init__(self, pointer, metadata, tables):
+    def __init__(self, pointer, metadata, tables, *, detail_lookup=None):
         self.generation = pointer['generation']
         self.proof_scope = pointer['proof_scope']
         self.membership_at = metadata.get('membership_at', '')
         self._builds = _index(tables['Unit builds'], ('copy_id', 'name'))
-        self._details = _index(tables['Unit details'], ('copy_id', 'field', 'state', 'recorded_at', 'source'))
+        self._details = _index(tables['Unit details'], ('copy_id', 'field', 'state', 'recorded_at', 'source')) if detail_lookup is None else None
+        self._detail_lookup = detail_lookup
         self._equipment = _index(tables['Equipment'], ('copy_id', 'slot', 'state', 'assignment_recorded_at'))
         self._squads = _index(tables['Squads'], ('copy_id', 'position', 'slot_state', 'leader_state'))
         self._spheres = _index(tables['Sphere availability'], ('sphere_id', 'available_now', 'availability_state'))
@@ -95,7 +108,7 @@ class Inventory:
         current = next((dict(b) for b in self._builds if b['copy_id'] == copy_id), None)
         related = lambda rows: [dict(r) for r in rows if r['copy_id'] == copy_id]
         return {'generation': self.generation, 'proof_scope': self.proof_scope, 'membership_at': self.membership_at,
-                'current_build': current, 'details': related(self._details), 'equipment_last_recorded': related(self._equipment),
+                'current_build': current, 'details': related(self._details) if self._detail_lookup is None else self._detail_lookup(copy_id), 'equipment_last_recorded': related(self._equipment),
                 'squad_positions_last_recorded': related(self._squads), 'equipment_and_squad_coverage': 'NOT_COMPLETE'}
 
     def sphere(self, sphere_id):
