@@ -183,3 +183,20 @@ test('DBB discovery reports presence only and never exports bond values',async (
   assert.deepEqual(JSON.parse(JSON.stringify(result.dbbCounts)),{unit_unlocked:1,unit_partner:1,profile_info:1,profile_levels:1,profile_master:0,profile_recipes:1});
   assert.doesNotMatch(JSON.stringify(result),/private-bond|private-recipe|dbb_unlocked|bonded_user_unit_id/);
 });
+
+test('captures only explicit per-copy dual_bb booleans without inferring bond state', async () => {
+  const {root, Response} = setup();
+  const rows = [{dual_bb:true}, {dual_bb:false}, {}, {dual_bb:null},
+    {dual_bb:'false'}, {dual_bb:1}, {dual_bb:{unlocked:true}},
+    {dbb_unlocked:true, bonded_user_unit_id:10}];
+  await new Response(url, profile(rows.map((row, i) => ({
+    user_unit_id: i + 1, unit_id: 100, ...row
+  })))).json();
+  await settled();
+
+  const output = root.__bfBulkCapture.take();
+  assert.equal(output.code, 'READY');
+  assert.deepEqual(Array.from(output.units, unit => unit.fields.dual_bb),
+    ['true', 'false', undefined, undefined, undefined, undefined, undefined, undefined]);
+  assert.ok(output.units.every(unit => !('bonded_user_unit_id' in unit.fields)));
+});

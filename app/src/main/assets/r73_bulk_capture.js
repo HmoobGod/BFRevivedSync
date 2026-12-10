@@ -83,7 +83,7 @@
       }
       for (const key of candidates) if (own(row,key) && row[key] !== null && row[key] !== undefined) candidateCounts[key]++;
       const out = fields(row,['level','max_level','rarity','cost','bb_level','sbb_level','exp','sphere_slots'],
-        ['name','type','element'],['locked','maxed']);
+        ['name','type','element'],['locked','maxed','dual_bb']);
       // Accept only integer numbers or exact canonical decimal strings.
       // A conflicting or malformed present alias leaves the field unknown.
       const boost = value => (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 3) ||

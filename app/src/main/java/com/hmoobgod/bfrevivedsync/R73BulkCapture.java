@@ -187,6 +187,7 @@ final class R73BulkCapture {
                 coverage(records,"SP spent / selection IDs","sp_spent","sp_skill_ids") +
                 coverage(records,"Sphere assignments","sphere_by_slot","spheres") +
                 coverage(records,"Elgif / Omni boost / evolution ID","elgif_id","omni_boost","evolution_id") +
+                coverage(records,"DBB flag (dual_bb)","dual_bb") +
                 omniSummary(records,expected) +
                 candidateSummary(data.optJSONObject("candidateCounts"),expected) +
                 detailSummary(data.optJSONObject("detailCounts"),expected) +

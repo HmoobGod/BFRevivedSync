@@ -69,7 +69,7 @@ final class R73BulkData {
                 if (key.equals("unit_id") || key.equals("elgif_id") || key.equals("evolution_id")) return R90Fast.id(value);
                 if ("omni_boost".equals(key)) return value.length()==1&&value.charAt(0)>='0'&&value.charAt(0)<='3';
                 if (UNIT_NUM.contains(key)) return R90Fast.whole(value);
-                if (key.equals("locked") || key.equals("maxed")) return bool(value);
+                if (key.equals("locked") || key.equals("maxed") || key.equals("dual_bb")) return bool(value);
                 if (key.equals("sphere_by_slot")) return list(value, 8, POSITIVE_ID + "|empty");
                 if (key.equals("spheres")) return list(value, 8, POSITIVE_ID);
                 if (key.equals("sp_skill_ids")) return list(value, 128, POSITIVE_ID);

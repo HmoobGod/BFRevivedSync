@@ -150,7 +150,8 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     synchronized R80BulkIndex seedCompactSource(ProvisionalUnitSnapshot snapshot,long at)throws IOException{
         require(TrackerBinding.PRIVATE_ACCEPTANCE&&foreground!=null&&observedRevisions&&at>revision,"compact source fixture");
         ledger.addAll(snapshot.rows());ledger.addAll(R86Membership.from(snapshot).rows());revision=at;
-        R80BulkIndex index=new R80BulkIndex(snapshot.rows().get(0).get(1));for(List<String> row:ledger)index.observe(row);
+        R80BulkIndex index=new R80BulkIndex(snapshot.rows().get(0).get(1));
+        PagedSheetRead.visit(ledger.size(),(first,last)->ledger.subList(first-1,last),index::observe);
         index.version(revision);roster=new ArrayList<>(index.projection());index.projectionProof(R88Projection.digest(roster));return index;
     }
     synchronized void expectCompactPublication(Map<String,Object> candidate){

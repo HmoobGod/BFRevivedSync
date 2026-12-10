@@ -23,7 +23,41 @@ public final class AiTablesTest {
     }
     static void append(R80BulkIndex index,ProvisionalUnitSnapshot s)throws IOException{for(List<String> row:s.rows())index.observe(row);for(List<String> row:R86Membership.from(s).rows())index.observe(row);}
     static List<String> find(List<List<String>> rows,String a,String b){return rows.stream().filter(r->r.get(0).equals(a)&&r.get(1).equals(b)).findFirst().orElseThrow(AssertionError::new);}
+    private static void dualBbEvidence() throws IOException {
+        R80BulkIndex index = new R80BulkIndex(SCOPE);
+        R73BulkData.Record first = rec("UNITS","1","unit_id","123","dual_bb","true");
+        R73BulkData.Record second = rec("UNITS","2","unit_id","123","dual_bb","false");
+        R73BulkData.Record legacy = rec("UNITS","3","unit_id","123");
+        ProvisionalUnitSnapshot initial = ProvisionalUnitSnapshot.createBulk(100,3,SCOPE,Arrays.asList(first,second,legacy));
+        append(index,initial);
+        AiTables.Proof proof = new AiTables.Proof(null,null);
+        List<List<String>> details = AiTables.build(index,index.projection(),proof).get("Unit details");
+        check(find(details,"1","dual_bb").subList(2,6).equals(
+            Arrays.asList("true",AiTables.OBS,"100",R73BulkData.SOURCE)),"true flag retains its copy and provenance");
+        check(find(details,"2","dual_bb").get(2).equals("false"),"explicit false differs from an omitted flag");
+        check(details.stream().noneMatch(r -> r.get(0).equals("3") && r.get(1).equals("dual_bb")),
+            "legacy copy does not gain a fabricated value");
+        reject(() -> rec("UNITS","3","unit_id","123","dual_bb","1"));
+
+        R73BulkData.Record firstWithoutFlag = rec("UNITS","1","unit_id","123");
+        ProvisionalUnitSnapshot next = ProvisionalUnitSnapshot.createBulk(101,2,SCOPE,Arrays.asList(firstWithoutFlag,legacy));
+        append(index,next);
+        details = AiTables.build(index,index.projection(),proof,true).get("Unit details");
+        check(find(details,"1","dual_bb").subList(2,5).equals(Arrays.asList("true",AiTables.OBS,"100")),
+            "a later omitted flag does not erase previous evidence");
+        check(find(details,"2","dual_bb").subList(2,5).equals(Arrays.asList("false","HISTORICAL_"+AiTables.OBS,"100")),
+            "a removed copy retains historical flag provenance");
+        check(index.delta(next)==null,"unchanged capture does not add observation rows");
+
+        R73BulkData.Record changed = rec("UNITS","1","unit_id","123","dual_bb","false");
+        ProvisionalUnitSnapshot replacement = ProvisionalUnitSnapshot.createBulk(102,2,SCOPE,Arrays.asList(changed,legacy));
+        ProvisionalUnitSnapshot delta = index.delta(replacement);
+        check(delta!=null&&delta.rows().stream().filter(r -> r.get(11).equals("PROVISIONAL_FIELD"))
+            .allMatch(r -> r.get(5).equals("bulk-1") && r.get(7).equals("dual_bb") && r.get(8).equals("false")),
+            "a changed flag is emitted only for that copy");
+    }
     public static void main(String[] args)throws Exception{
+        dualBbEvidence();
         R80BulkIndex index=new R80BulkIndex(SCOPE);reject(()->AiTables.build(index,Collections.emptyList(),new AiTables.Proof(null,null)));
         append(index,snapshot(100,1,3887,true));index.version(220);
         List<List<String>> before=index.projection();AiTables.Stage pre=AiTables.Stage.compare(index,before,220,220);

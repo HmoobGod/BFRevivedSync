@@ -75,6 +75,7 @@ public final class AndroidRuntimeTest {
         click("Sync All");
         visible("Review bulk Sync All");
         visible("2 unique owned copies matched");
+        visible("DBB flag (dual_bb) — 2");
         screenshot("synthetic-bulk-review");
         click("Cancel");
         visible("Bulk profile ready for review.");
@@ -1374,8 +1375,8 @@ public final class AndroidRuntimeTest {
                         profileStatus == 429 ? "Too Many Requests" : "Unauthorized", "{}");
                     if (profileBody != null) return response("application/json", 200, "OK", profileBody);
                     return response("application/json", 200, "OK", "{\"ok\":true,\"data\":{"
-                        + "\"units\":[{\"user_unit_id\":1,\"unit_id\":100,\"level\":150,\"omni_level\":3},"
-                        + "{\"user_unit_id\":2,\"unit_id\":100,\"level\":150}],"
+                        + "\"units\":[{\"user_unit_id\":1,\"unit_id\":100,\"level\":150,\"omni_level\":3,\"dual_bb\":true},"
+                        + "{\"user_unit_id\":2,\"unit_id\":100,\"level\":150,\"dual_bb\":false}],"
                         + "\"player\":{\"friend_id\":1234567,\"unit_box\":{\"used\":" + declaredCopies
                         + ",\"capacity\":5000}}}}");
                 }

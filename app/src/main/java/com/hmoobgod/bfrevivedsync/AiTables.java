@@ -13,6 +13,18 @@ final class AiTables {
     static final Field MISSING=new Field("",UNKNOWN,"");
     static Field get(Map<String,Field> fields,String key){return fields.getOrDefault(key,MISSING);}
     static void row(List<List<String>> table,String... cells){table.add(Collections.unmodifiableList(Arrays.asList(cells)));}
+    private static void appendUnitDetails(List<List<String>> details, String id, Map<String,Field> fields, String prefix) {
+        for (String key : UNIT_FIELDS) {
+            Field field = get(fields, key);
+            row(details, id, key, field.value, prefix + field.state, field.time,
+                UNKNOWN.equals(field.state) ? "" : R73BulkData.SOURCE);
+        }
+        // Include the raw per-copy flag only when it has a ledger observation.
+        Field dualBb = fields.get("dual_bb");
+        if (dualBb != null) {
+            row(details, id, "dual_bb", dualBb.value, prefix + dualBb.state, dualBb.time, R73BulkData.SOURCE);
+        }
+    }
     static List<List<String>> table(String... header){List<List<String>> out=new ArrayList<>();row(out,header);return out;}
     /** Exact offline comparison, not a network or Sheets write receipt. */
     static final class Stage {
@@ -64,7 +76,7 @@ final class AiTables {
         for(int i=2;i<current+2;i++){
             List<String> r=expected.get(i);String id=r.get(0);Map<String,Field> f=records.getOrDefault("UNITS:"+id,Collections.emptyMap());
             List<String> u=new ArrayList<>(r);u.add(m.get(2));units.add(Collections.unmodifiableList(u));
-            for(String key:UNIT_FIELDS){Field v=get(f,key);row(details,id,key,v.value,v.state,v.time,UNKNOWN.equals(v.state)?"":R73BulkData.SOURCE);}
+            appendUnitDetails(details,id,f,"");
             Field slots=get(f,"sphere_by_slot"),count=get(f,"sphere_slots");String[] a=OBS.equals(slots.state)?slots.value.split(",",-1):new String[0];
             int n=a.length;if(OBS.equals(count.state)&&count.value.matches("[0-8]"))n=Math.max(n,Integer.parseInt(count.value));
             if(n==0)row(equipment,id,"","","",slots.state,slots.time,"",UNKNOWN);
@@ -80,10 +92,7 @@ final class AiTables {
             for(int i=current+2;i<expected.size();i++){
                 String id=expected.get(i).get(0);
                 Map<String,Field> fields=records.getOrDefault("UNITS:"+id,Collections.emptyMap());
-                for(String key:UNIT_FIELDS){
-                    Field v=get(fields,key);
-                    row(details,id,key,v.value,"HISTORICAL_"+v.state,v.time,UNKNOWN.equals(v.state)?"":R73BulkData.SOURCE);
-                }
+                appendUnitDetails(details,id,fields,"HISTORICAL_");
             }
         }
         for(Map.Entry<String,Map<String,Field>> e:records.entrySet()){
