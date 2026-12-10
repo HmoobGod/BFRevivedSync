@@ -32,7 +32,7 @@ def main():
         require(len(raw)<=100_000_000, 'bundle input cap')
         b=json.loads(raw)
         report=match_bundle(b['before'],b['after'],[Grid(**g) for g in b['grids']],b['tables'],
-                            synthetic=args.synthetic,catalog=load_catalog(args.catalog) if args.catalog else CATALOG)
+                            synthetic=args.synthetic,catalog=load_catalog(args.catalog) if args.catalog else None)
         print(json.dumps(report,ensure_ascii=False,indent=2))
     except (Refused,ValueError,TypeError,KeyError,OSError,RecursionError) as e:
         p.exit(2,'DBB report refused: invalid or unverified input\n')

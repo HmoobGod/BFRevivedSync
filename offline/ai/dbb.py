@@ -3,6 +3,7 @@ import re
 import json
 from urllib.parse import urlsplit
 from reader import verify_bundle
+from dbb_bulk import merged_catalog
 from staged import require
 
 # Partial catalog: Revived IDs, separately labelled pairing evidence.
@@ -53,7 +54,7 @@ def load_catalog(path):
     return validate_catalog(json.loads(raw))
 
 
-def match_bundle(before, after, grids, tables, *, synthetic=False, catalog=CATALOG):
+def match_bundle(before, after, grids, tables, *, synthetic=False, catalog=None):
     """Require the existing eight-table verification before matching current copies.
 
     Return grouped copy IDs rather than a quadratic list of combinations. A
@@ -72,7 +73,7 @@ def match_bundle(before, after, grids, tables, *, synthetic=False, catalog=CATAL
         owned.setdefault(unit, []).append(copy)
     pairs = []
     covered = set()
-    for left, right, name, evidence, sources in validate_catalog(catalog):
+    for left, right, name, evidence, sources in validate_catalog(merged_catalog(CATALOG) if catalog is None else catalog):
         covered.update((left, right))
         a, b = sorted(owned.get(left, [])), sorted(owned.get(right, []))
         if not a and not b:
