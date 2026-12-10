@@ -24,3 +24,5 @@ javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tes
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R112StableReadTest
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R88ProjectionTest
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R91ProjectionReceiptTest
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiCompactDetailsTest.java
+java -Xmx96m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiCompactDetailsTest

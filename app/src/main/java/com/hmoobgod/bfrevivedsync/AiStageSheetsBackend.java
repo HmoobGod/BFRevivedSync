@@ -191,6 +191,23 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
         }
     }
 
+    /** Experimental compact-reader adapter. Not called by the V95 publisher.
+     * A caller must still verify the complete pointer and source ledger before/after all grids. */
+    AiCompactSpool spoolCompactSource(java.io.File privateDir, AiStagePlan.Grid expected,
+            String sha, long revision) throws IOException {
+        AiStagedPublisher.Inspection before=inspectFresh();
+        require(expected!=null&&expected.cols==6&&expected.owner.matches("stage:[A-Za-z0-9_-]{1,64}")
+            &&before.revision==revision&&before.grids.contains(expected),"Compact source ownership/revision");
+        AiCompactSpool spool=AiCompactSpool.capture(privateDir,new AiCompactDetails.Source(expected.rows,sha),
+            (start,count)->readCells(expected.id,start,count,6));
+        boolean success=false;
+        try{
+            AiStagedPublisher.Inspection after=inspectFresh();
+            require(after.revision==before.revision&&after.grids.equals(before.grids)&&after.source.equals(before.source),"Compact source observation moved");
+            success=true;return spool;
+        }finally{if(!success)spool.close();}
+    }
+
     private String range(int id, int start, int count, int width) throws IOException {
         String sheet = names == null ? null : names.get(id);
         require(sheet != null, "AI range has no inspected tab");
