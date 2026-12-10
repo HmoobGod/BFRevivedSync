@@ -52,11 +52,22 @@
     const extraCandidates=['elgif','extra_skill_id','extra_passive_skill_id','extra_skill','elgif_id'];
     const detailCounts=Object.fromEntries(extraCandidates.map(key=>[key,0]));
     Object.assign(detailCounts,{sp_object:0,sp_options_array:0,sp_skill_objects:0,sp_skill_scalar_ids:0});
+    // R135: DBB discovery only. These are source-schema candidate names,
+    // NOT verified My Summoner fields. Never return values or infer locked.
+    const dbbCounts = {unit_unlocked:0, unit_partner:0, profile_info:0,
+      profile_levels:0, profile_master:0, profile_recipes:0};
+    for (const [key, aliases] of Object.entries({profile_info:['dbb_info','sxorQ3Mb'],
+      profile_levels:['dbb_level_info','tR4katob'],profile_master:['dbb_mst','fTV3A0By'],
+      profile_recipes:['dbb_bond_recipe_mst','keTrog0p']})) {
+      if (aliases.some(k => own(profile,k) && Array.isArray(profile[k]) && profile[k].length <= 10000)) dbbCounts[key]=1;
+    }
     for (const row of profile.units) {
       if (!obj(row)) return {code:'COPY_SHAPE'};
       const copy = id(row.user_unit_id), species = id(row.unit_id);
       if (!copy || !species || unique.has(copy)) return {code:'COPY_ID'};
       unique.add(copy);
+      if (own(row,'dbb_unlocked') && row.dbb_unlocked !== null) dbbCounts.unit_unlocked++;
+      if (own(row,'bonded_user_unit_id') && row.bonded_user_unit_id !== null) dbbCounts.unit_partner++;
       for(const key of extraCandidates)if(own(row,key)&&row[key]!==null&&row[key]!==undefined)detailCounts[key]++;
       if(obj(row.sp)){
         detailCounts.sp_object++;
@@ -154,7 +165,7 @@
           .map(([key,count]) => key + ':' + count).join(',');
       }
     }
-    return {code:'READY', expected, detailed, units, items, squads, account, candidateCounts, detailCounts};
+    return {code:'READY', expected, detailed, units, items, squads, account, candidateCounts, detailCounts, dbbCounts};
   }
 
   async function accountScope(body) {

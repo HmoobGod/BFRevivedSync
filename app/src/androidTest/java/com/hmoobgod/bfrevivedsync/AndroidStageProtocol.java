@@ -413,7 +413,7 @@ final class AndroidStageProtocol {
         SpreadsheetFixture sheet=new SpreadsheetFixture(true,true);GoogleSheetsTransport transport=sheet.transport();
         R80BulkIndex old=sheet.seedCompactSource(R80BulkIndexTest.snapshot(1796710000000L,"150",2),20);
         byte[] oldCheckpoint=old.encodeCheckpoint(tracker);String oldSource=AiStageJson.digest(oldCheckpoint);
-        Map<String,List<List<String>>> oldTables=AiInventorySnapshot.verifiedTables(old);
+        Map<String,List<List<String>>> oldTables=new HashMap<>(AiInventorySnapshot.verifiedTables(old));
         List<List<String>> base=oldTables.remove("Unit details");String sha=AiStagePlan.tableDigest(base);
         List<AiCompactDetails.Group> groups=new ArrayList<>();for(int start=0;start<base.size();){int end=start+1;String key=start==0?"HEADER":base.get(start).get(0);while(start!=0&&end<base.size()&&key.equals(base.get(end).get(0)))end++;groups.add(new AiCompactDetails.Group(key,"base",start,end-start,AiStagePlan.tableDigest(base.subList(start,end))));start=end;}
         List<AiCompactDetails.Span> spans=new ArrayList<>();for(Object value:AiCompactDetails.compact(groups)){List<?> x=(List<?>)value;spans.add(new AiCompactDetails.Span((String)x.get(0),(Integer)x.get(1),(Integer)x.get(2),(String)x.get(3)));}

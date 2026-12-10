@@ -190,6 +190,7 @@ final class R73BulkCapture {
                 omniSummary(records,expected) +
                 candidateSummary(data.optJSONObject("candidateCounts"),expected) +
                 detailSummary(data.optJSONObject("detailCounts"),expected) +
+                dbbSummary(data.optJSONObject("dbbCounts"),expected) +
                 ("UNVERIFIED".equals(scope)?"\nIncremental matching is unavailable for this capture.":"");
             web.post(() -> {
                 if (!active || current != generation || !ITEMS.equals(web.getUrl())) return;
@@ -224,6 +225,16 @@ final class R73BulkCapture {
             int n=(Integer)raw;if(n<0||n>expected)throw new JSONException("detail count");
             result.append("\n").append(key).append(" — ").append(n);
         }
+        return result.append('\n').toString();
+    }
+    private static String dbbSummary(JSONObject counts,int expected)throws JSONException{
+        if(counts==null)return "";
+        String[] keys={"unit_unlocked","unit_partner","profile_info","profile_levels","profile_master","profile_recipes"};
+        if(counts.length()!=keys.length)throw new JSONException("DBB count shape");
+        StringBuilder result=new StringBuilder("\nDBB candidate presence (diagnostic only; zero does not mean locked):");
+        for(String key:keys){Object raw=counts.get(key);if(!(raw instanceof Integer))throw new JSONException("DBB count type");
+            int n=(Integer)raw;if(n<0||n>(key.startsWith("unit_")?expected:1))throw new JSONException("DBB count bounds");
+            result.append("\n").append(key).append(" — ").append(n);}
         return result.append('\n').toString();
     }
     private static String candidateSummary(JSONObject counts,int expected)throws JSONException{

@@ -170,3 +170,16 @@ test('R85 detail diagnostics count only candidate shapes and never export their 
   assert.equal(out.units[1].fields.sp_skill_ids,'1,2');
   assert.doesNotMatch(JSON.stringify(out),/private-elgif|private-skill/);
 });
+
+test('DBB discovery reports presence only and never exports bond values',async () => {
+  const {root,Response}=setup();
+  const body=profile([{user_unit_id:4,unit_id:100,dbb_unlocked:false,bonded_user_unit_id:'private-bond'},
+    {user_unit_id:5,unit_id:101,dbb_unlocked:null}]);
+  body.data.dbb_info=[{user_unit_id:4,bonded_user_unit_id:'private-bond'}];
+  body.data.dbb_level_info=[]; body.data.dbb_mst={wrong:'shape'};
+  body.data.keTrog0p=[{secret:'private-recipe'}];
+  await new Response(url,body).json();await settled();
+  const result=root.__bfBulkCapture.take();
+  assert.deepEqual(JSON.parse(JSON.stringify(result.dbbCounts)),{unit_unlocked:1,unit_partner:1,profile_info:1,profile_levels:1,profile_master:0,profile_recipes:1});
+  assert.doesNotMatch(JSON.stringify(result),/private-bond|private-recipe|dbb_unlocked|bonded_user_unit_id/);
+});
