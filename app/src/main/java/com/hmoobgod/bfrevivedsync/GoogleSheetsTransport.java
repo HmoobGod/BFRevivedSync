@@ -772,6 +772,15 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     }
     private interface ResponseReader<T>{T read(InputStream in)throws IOException,JSONException;}
     private <T> T request(String method,String url,byte[] body,String stage,int timeout,ResponseReader<T> decoder)throws IOException,JSONException {
+        try {
+            return requestOnce(method,url,body,stage,timeout,decoder);
+        } catch (SheetsTransientFailure unavailable) {
+            if (!"GET".equals(method) || url.equals(driveFile) || unavailable.hasRetryAfter) throw unavailable;
+            // The Sheets read lane spaces the retry and rechecks quota and cancellation.
+            return requestOnce(method,url,body,stage,timeout,decoder);
+        }
+    }
+    private <T> T requestOnce(String method,String url,byte[] body,String stage,int timeout,ResponseReader<T> decoder)throws IOException,JSONException {
         final long started=System.nanoTime();
         final boolean writing="POST".equals(method);
         boolean success=false;
@@ -796,7 +805,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             if(body!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json; charset=utf-8");c.setFixedLengthStreamingMode(body.length);try(OutputStream out=c.getOutputStream()){out.write(body);}}
             int code=c.getResponseCode();
             if(code==429)throw QUOTA.record(c.getHeaderField("Retry-After"));
-            if(SheetsTransientFailure.unavailable(code))throw new SheetsTransientFailure(code);
+            if(SheetsTransientFailure.unavailable(code))throw new SheetsTransientFailure(code,c.getHeaderField("Retry-After")!=null);
             if(code<200||code>=300)throw new IOException("Sheets request failed (HTTP "+code+")");
             try(InputStream raw=c.getInputStream();InputStream in="gzip".equalsIgnoreCase(c.getContentEncoding())?new java.util.zip.GZIPInputStream(raw):raw){
                 T result=decoder.read(R115LiteralStream.bounded(in,EvidenceStore.LIMIT));success=true;return result;

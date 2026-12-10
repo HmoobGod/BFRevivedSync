@@ -9,11 +9,16 @@ import java.net.UnknownHostException;
  * Only a later journal reconciliation can establish the remote outcome. */
 final class SheetsTransientFailure extends IOException {
     final int status;
+    final boolean hasRetryAfter;
     static boolean unavailable(int status) { return status==502 || status==503 || status==504; }
     SheetsTransientFailure(int status) {
+        this(status, false);
+    }
+    SheetsTransientFailure(int status, boolean hasRetryAfter) {
         super("Sheets request failed (HTTP "+status+")");
         if(!unavailable(status))throw new IllegalArgumentException("Not a transient HTTP status");
         this.status=status;
+        this.hasRetryAfter=hasRetryAfter;
     }
     static boolean retryable(IOException failure) {
         // Do not walk arbitrary cause chains or parse messages: proof conflicts,

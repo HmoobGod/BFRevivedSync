@@ -335,11 +335,22 @@ public final class AndroidRuntimeTest {
 
         launchFixture(200, copies, true, profile(copies, 141));
         int appends = sheets.appends();
-        sync("incremental", sheets, "Bulk profile: written.");
+        sheets.unavailableReads(1, null);
+        sync("incremental-after-transient-read", sheets, "Bulk profile: written.");
         assertEquals(appends + 1, sheets.appends());
         assertEquals(original, sheets.ledger().subList(0, original.size()));
         assertSingleDelta(sheets, original.size(), "141");
         assertRoster(sheets, copies, "141");
+
+        SpreadsheetFixture unavailable = new SpreadsheetFixture();
+        GoogleSheetsTransport transport = unavailable.transport();
+        unavailable.unavailableReads(2, null);
+        org.junit.Assert.assertThrows(SheetsTransientFailure.class, transport::readHeader);
+        assertEquals("A persistent 503 gets only one retry", 2, unavailable.reads());
+        unavailable.unavailableReads(1, "60");
+        org.junit.Assert.assertThrows(SheetsTransientFailure.class, transport::readHeader);
+        assertEquals("Retry-After prevents the short retry", 3, unavailable.reads());
+        assertEquals(0, unavailable.writes());
 
         launchFixture(200, copies, true, profile(copies, 142));
         sheets.fault(SpreadsheetFixture.Fault.CORRUPT_APPEND_READBACK);

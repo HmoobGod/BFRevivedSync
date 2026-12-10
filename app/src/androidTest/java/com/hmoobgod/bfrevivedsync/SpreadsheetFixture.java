@@ -40,6 +40,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         final int code;
         final JSONObject body;
         final boolean oversize;
+        String retryAfter;
         Reply(int code, JSONObject body) { this(code,body,false); }
         Reply(int code, JSONObject body, boolean oversize) { this.code = code; this.body = body; this.oversize=oversize; }
     }
@@ -48,6 +49,8 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private List<List<String>> roster = Collections.emptyList();
     private long revision = 1;
     private int reads, writes, appends, rosterWrites;
+    private int unavailableReads;
+    private String unavailableRetryAfter;
     private int ledgerPageReads, ledgerReadRequests;
     private int allocatedLedgerRows, groupedFaults;
     private boolean productionHeapPolicy;
@@ -120,6 +123,10 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     synchronized void advanceDuringSourceAfterRosterWrite() { postRosterRaceArmed=true; }
     synchronized int postRosterRevisionRaces() { return postRosterRevisionRaces; }
     synchronized long observedRevision() { return revision; }
+    synchronized void unavailableReads(int count, String retryAfter) {
+        unavailableReads = count;
+        unavailableRetryAfter = retryAfter;
+    }
     synchronized void advanceObservedRevision(long value) { revision = value; }
     synchronized String foregroundPointer() { return foreground.pointer(); }
     synchronized void alterObservedCell(AiStagePlan.Chunk chunk, String value) {
@@ -275,7 +282,8 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                 return reply.code;
             }
             @Override public String getHeaderField(String name) {
-                return reply != null && reply.code == 429 && "Retry-After".equalsIgnoreCase(name) ? "1" : null;
+                if (reply == null || !"Retry-After".equalsIgnoreCase(name)) return null;
+                return reply.code == 429 ? "1" : reply.retryAfter;
             }
             @Override public InputStream getInputStream() throws IOException {
                 getResponseCode();
@@ -322,6 +330,12 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                     return ok(new JSONObject().put("id", TRACKER).put("version", Long.toString(fixtureRevision())).put("trashed", false));
                 }
                 require("sheets.googleapis.com".equals(uri.getHost()), "Unexpected fixture GET host");
+                if (unavailableReads > 0) {
+                    unavailableReads--;
+                    Reply unavailable = new Reply(503, new JSONObject());
+                    unavailable.retryAfter = unavailableRetryAfter;
+                    return unavailable;
+                }
                 if (path.equals(SHEETS)) {
                     List<String> ranges = uri.getQueryParameters("ranges");
                     if (foreground != null && AiStageSheetsBackend.FOREGROUND_FIELDS.equals(uri.getQueryParameter("fields"))) {
