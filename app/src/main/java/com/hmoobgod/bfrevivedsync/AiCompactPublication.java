@@ -24,17 +24,22 @@ final class AiCompactPublication {
         List<Object> wire(){return Arrays.asList(grid.id,start,count,sha);}
     }
     static final class Plan {
-        final Observation base; final String pointer, fingerprint;
+        final Observation base; final long priorRevision; final String pointer, fingerprint;
         final Map<?,?> candidate; final List<Grid> additions,all;
         final Map<Integer,Rows> inputs; final List<Part> parts;
         final AiStagePlan.Chunk pointerChunk;
         Plan(Result prior,Observation base,Map<?,?> candidate,Map<Grid,Rows> staged)throws IOException{
-            require(prior!=null && base!=null && candidate!=null && staged!=null&&!staged.isEmpty(),"compact plan inputs");
-            require(base.pointer.equals(prior.observed.pointer)&&base.grids.equals(prior.observed.grids)&&base.revision>=prior.observed.revision,"prior observation changed");
-            this.base=base;this.candidate=candidate;pointer=new String(encode(candidate),StandardCharsets.UTF_8);
+            this(verifiedPrior(prior,base),base,candidate,staged);
+        }
+        private static long verifiedPrior(Result prior,Observation base)throws IOException{
+            require(prior!=null&&base!=null&&base.pointer.equals(prior.observed.pointer)&&base.grids.equals(prior.observed.grids)&&base.revision>=prior.observed.revision,"prior observation changed");return prior.state.revision;
+        }
+        private Plan(long priorRevision,Observation base,Map<?,?> candidate,Map<Grid,Rows> staged)throws IOException{
+            require(priorRevision>0&&base!=null&&candidate!=null&&staged!=null&&!staged.isEmpty(),"compact plan inputs");
+            this.priorRevision=priorRevision;this.base=base;this.candidate=candidate;pointer=new String(encode(candidate),StandardCharsets.UTF_8);
             require(literal(pointer)&&!pointer.equals(base.pointer)&&VERSION.equals(candidate.get("schema"))&&"OFFLINE_SYNTHETIC_ONLY".equals(candidate.get("proof_scope")),"compact schema");
             Object gen=candidate.get("generation"),rev=candidate.get("source_revision"),overlay=candidate.get("overlay");
-            require(gen instanceof String&&((String)gen).matches("[A-Za-z0-9_-]{1,64}")&&rev instanceof Number&&((Number)rev).longValue()>prior.state.revision&&((Number)rev).longValue()<=base.revision&&base.source.equals(candidate.get("source_sha256"))&&overlay instanceof Map,"candidate source");
+            require(gen instanceof String&&((String)gen).matches("[A-Za-z0-9_-]{1,64}")&&rev instanceof Number&&((Number)rev).longValue()>priorRevision&&((Number)rev).longValue()<=base.revision&&base.source.equals(candidate.get("source_sha256"))&&overlay instanceof Map,"candidate source");
             require(digest(base.pointer.getBytes(StandardCharsets.UTF_8)).equals(((Map<?,?>)overlay).get("parent_pointer_sha256")),"parent pointer proof");
             Map<Integer,Grid> combined=new TreeMap<>(base.grids);Map<Integer,Rows> sources=new TreeMap<>();List<Grid> add=new ArrayList<>();
             for(Map.Entry<Grid,Rows> e:staged.entrySet()){
@@ -51,7 +56,11 @@ final class AiCompactPublication {
             int pointerId=-1;for(Grid g:base.grids.values())if(g.owner.equals("pointer"))pointerId=g.id;
             pointerChunk=AiStagePlan.compactChunk(pointerId,0,1,Collections.singletonList(Collections.singletonList(pointer)));
             List<Object> shape=new ArrayList<>(),hashes=new ArrayList<>();for(Grid g:all)shape.add(Arrays.asList(g.id,g.rows,g.cols,g.owner));for(Part p:parts)hashes.add(p.wire());
-            fingerprint=digest(encode(Arrays.asList("compact-publication-v1",base.pointer,base.source,base.revision,shape,hashes,pointer)));
+            fingerprint=digest(encode(Arrays.asList("compact-publication-v2",priorRevision,base.pointer,base.source,base.revision,shape,hashes,pointer)));
+        }
+        // Only a matching, previously persisted journal can authorize a restored plan.
+        static Plan restore(long priorRevision,Observation base,Map<?,?> candidate,Map<Grid,Rows> staged,String fingerprint)throws IOException{
+            require(validHash(fingerprint),"missing recovery fingerprint");Plan p=new Plan(priorRevision,base,candidate,staged);require(p.fingerprint.equals(fingerprint),"restored plan fingerprint");return p;
         }
         private static void describe(Grid g,Rows source,List<Part> out)throws IOException{
             final class Builder implements AiCompactDetails.Sink {
@@ -95,7 +104,7 @@ final class AiCompactPublication {
     }
     static void publish(Plan p,Backend b,AiStagedPublisher.Journal journal)throws IOException{
         AiStagedPublisher.Progress j=journal.load();
-        if(j==null){Observation o=stable(p,b,p.base.revision,false,false);candidate(p,b,o,true);j=new AiStagedPublisher.Progress(p.fingerprint,0,p.base.revision,false);journal.save(j);}
+        if(j==null){stable(p,b,p.base.revision,false,false);j=new AiStagedPublisher.Progress(p.fingerprint,0,p.base.revision,false);journal.save(j);}
         require(p.fingerprint.equals(j.plan)&&j.next>=0&&j.next<=p.total()&&j.revision==p.base.revision+j.next&&j.pendingCount<=1&&!(j.next==p.total()&&j.pending),"compact journal mismatch");
         for(int i=j.next;i<p.total();i++){
             long rev=p.base.revision+i;boolean pointer=i==p.total()-1,alloc=i==0;

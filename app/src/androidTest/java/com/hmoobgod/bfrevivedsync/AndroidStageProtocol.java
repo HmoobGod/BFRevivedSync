@@ -433,23 +433,23 @@ final class AndroidStageProtocol {
                     }catch(org.json.JSONException e){throw new IOException(e);}
                 }
             },false);
-            File journalFile=new File(f.dir,"android-compact-journal.json");long start=SystemClock.elapsedRealtime();
+            File journalFile=new File(f.dir,"android-compact-journal.json"), recoveryFile=new File(f.dir,"android-compact-recovery.bin");long start=SystemClock.elapsedRealtime();
             r.failAt=0;r.committed=true;
             try(AiStageSheetsBackend.CompactWriteSession session=backend.compactSyntheticWriter(f.dir,99,r::allocate,r::verifySource)){
-                assertThrows(IOException.class,()->AiCompactPublication.publish(f.plan,session,new AiStageFileJournal(journalFile)));
+                assertThrows(IOException.class,()->AiCompactRecovery.start(recoveryFile,f.plan,session,new AiStageFileJournal(journalFile)));
             }
-            assertEquals(1,r.alloc);assertEquals(f.plan.base.pointer,r.pointer);assertTrue(new AiStageFileJournal(journalFile).load().pending);
+            assertEquals(1,r.alloc);assertEquals(f.plan.base.pointer,r.pointer);assertTrue(new AiStageFileJournal(journalFile).load().pending);assertTrue(recoveryFile.isFile());f.patch.close();
             r.failAt=f.plan.total()-1;r.committed=true;
             try(AiStageSheetsBackend.CompactWriteSession session=backend.compactSyntheticWriter(f.dir,99,r::allocate,r::verifySource)){
-                assertThrows(IOException.class,()->AiCompactPublication.publish(f.plan,session,new AiStageFileJournal(journalFile)));
+                assertThrows(IOException.class,()->AiCompactRecovery.resume(recoveryFile,session,new AiStageFileJournal(journalFile)));
             }
             assertEquals(f.plan.pointer,r.pointer);assertTrue(new AiStageFileJournal(journalFile).load().pending);
             try(AiStageSheetsBackend.CompactWriteSession session=backend.compactSyntheticWriter(f.dir,99,r::allocate,r::verifySource)){
-                AiCompactPublication.publish(f.plan,session,new AiStageFileJournal(journalFile));
+                AiCompactRecovery.resume(recoveryFile,session,new AiStageFileJournal(journalFile));
             }
             assertEquals(1,r.alloc);assertEquals(f.plan.total()-1,r.writes);assertEquals(r.writes,raw[0]);assertFalse(new AiStageFileJournal(journalFile).load().pending);assertEquals(f.plan.total(),new AiStageFileJournal(journalFile).load().next);
             Debug.MemoryInfo info=new Debug.MemoryInfo();Debug.getMemoryInfo(info);
-            Log.i("BF-Sync-Benchmark","compact-writer-synthetic rows=164277 allocation="+r.alloc+" raw_writes="+raw[0]+" literal_callbacks="+pages[0]+" metadata_callbacks="+metadata[0]+" elapsed_ms="+(SystemClock.elapsedRealtime()-start)+" app_pss_kib="+info.getTotalPss());
+            Log.i("BF-Sync-Benchmark","compact-writer-durable-synthetic rows=164277 recovery_bytes="+recoveryFile.length()+" allocation="+r.alloc+" raw_writes="+raw[0]+" literal_callbacks="+pages[0]+" metadata_callbacks="+metadata[0]+" elapsed_ms="+(SystemClock.elapsedRealtime()-start)+" app_pss_kib="+info.getTotalPss());
         }
     }
 

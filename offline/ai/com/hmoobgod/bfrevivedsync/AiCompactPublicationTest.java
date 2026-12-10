@@ -75,9 +75,48 @@ public final class AiCompactPublicationTest {
         try(Fixture f=new Fixture(3)){f.remote.failAt=f.plan.total()-1;refuse(()->AiCompactPublication.publish(f.plan,f.remote,f.journal()));f.remote.newData.get(300).get(0).set(2,"tampered");int writes=f.remote.writes;refuse(()->AiCompactPublication.publish(f.plan,f.remote,f.journal()));check(f.remote.pointer.equals(f.plan.base.pointer)&&f.remote.writes==writes);}
         try(Fixture f=new Fixture(3)){f.remote.failAt=0;refuse(()->AiCompactPublication.publish(f.plan,f.remote,f.journal()));f.remote.pointer="unrelated";refuse(()->AiCompactPublication.publish(f.plan,f.remote,f.journal()));check(f.remote.alloc==0);}
     }
+    static void durable(int at,boolean committed,boolean child)throws Exception{
+        try(Fixture f=new Fixture(3)){
+            File file=new File(f.dir,"recovery.bin");Remote r=f.remote;int i=at<0?f.plan.total()-1:at;r.failAt=i;r.committed=committed;
+            refuse(()->AiCompactRecovery.start(file,f.plan,r,f.journal()));check(file.isFile()&&f.journal().load().pending);
+            f.patch.close(); // The original stage spool is gone; recovery cannot consult it.
+            if(child){File remoteFile=new File(f.dir,"remote-fixture.bin");saveRemote(r,remoteFile);
+                // Copy the journal so the independent JVM can complete the same remote snapshot.
+                File childJournal=new File(f.dir,"child-journal");Files.copy(f.journal().file.toPath(),childJournal.toPath());
+                Process proc=new ProcessBuilder(new File(System.getProperty("java.home"),"bin/java").getPath(),"-Xmx64m","-cp",System.getProperty("java.class.path"),AiCompactPublicationTest.class.getName(),"restore-and-publish",file.getPath(),childJournal.getPath(),remoteFile.getPath()).inheritIO().start();check(proc.waitFor()==0);check(new Journal(childJournal).load().next==f.plan.total());}
+            AiCompactPublication.Plan recovered=AiCompactRecovery.load(file,f.journal().load());check(recovered.fingerprint.equals(f.plan.fingerprint)&&recovered.pointer.equals(f.plan.pointer));
+            AiCompactRecovery.resume(file,r,f.journal());check(r.alloc==1&&r.writes==f.plan.total()-1&&r.pointer.equals(f.plan.pointer));
+            int writes=r.writes;AiCompactRecovery.resume(file,r,f.journal());check(r.writes==writes&&!f.journal().load().pending);
+        }
+    }
+    // This snapshot belongs only to the deterministic mock server, not the client plan.
+    static void saveRemote(Remote r,File file)throws IOException{
+        try(DataOutputStream out=new DataOutputStream(new BufferedOutputStream(new FileOutputStream(file)))){
+            out.writeLong(r.revision);out.writeUTF(r.pointer);out.writeUTF(r.source);out.writeInt(r.alloc);out.writeInt(r.writes);out.writeInt(r.mutations);out.writeInt(r.newData.size());
+            for(Map.Entry<Integer,List<List<String>>> e:r.newData.entrySet()){Grid g=r.grids.get(e.getKey());out.writeInt(g.id);out.writeInt(g.rows);out.writeInt(g.cols);out.writeUTF(g.owner);for(List<String> row:e.getValue())for(String cell:row)out.writeUTF(cell);}
+        }
+    }
+    static void restoreRemote(Remote r,File file)throws IOException{
+        try(DataInputStream in=new DataInputStream(new BufferedInputStream(new FileInputStream(file)))){
+            r.revision=in.readLong();r.pointer=in.readUTF();r.source=in.readUTF();r.alloc=in.readInt();r.writes=in.readInt();r.mutations=in.readInt();int n=in.readInt();require(n>=0&&n<=8,"mock snapshot grids");
+            for(int i=0;i<n;i++){Grid g=new Grid(in.readInt(),in.readInt(),in.readInt(),in.readUTF());require(g.rows>0&&g.rows<=100&&g.cols>0&&g.cols<=128&&!r.grids.containsKey(g.id),"mock snapshot shape");r.grids.put(g.id,g);List<List<String>> rows=new ArrayList<>();for(int a=0;a<g.rows;a++){List<String> row=new ArrayList<>();for(int c=0;c<g.cols;c++)row.add(in.readUTF());rows.add(row);}r.newData.put(g.id,rows);}require(in.read()==-1,"mock snapshot trailing");
+        }
+    }
+    static void corruptRecovery()throws Exception{
+        try(Fixture f=new Fixture(3)){
+            File file=new File(f.dir,"recovery.bin");AiCompactRecovery.save(file,f.plan);refuse(()->AiCompactRecovery.resume(file,f.remote,f.journal()));check(f.remote.alloc==0);
+            refuse(()->AiCompactRecovery.save(file,f.plan));f.journal().save(new AiStagedPublisher.Progress(f.plan.fingerprint,0,f.plan.base.revision,false));
+            refuse(()->AiCompactRecovery.load(file,new AiStagedPublisher.Progress(hex('f'),0,f.plan.base.revision,false)));
+            try(RandomAccessFile out=new RandomAccessFile(file,"rw")){out.seek(out.length()-1);int b=out.read();out.seek(out.length()-1);out.write(b=='x'?'y':'x');}
+            refuse(()->AiCompactRecovery.resume(file,f.remote,f.journal()));check(f.remote.alloc==0&&f.remote.writes==0);
+        }
+        try(Fixture f=new Fixture(3)){File file=new File(f.dir,"recovery.bin");AiCompactRecovery.save(file,f.plan);f.journal().save(new AiStagedPublisher.Progress(f.plan.fingerprint,0,f.plan.base.revision,false));try(RandomAccessFile out=new RandomAccessFile(file,"rw")){out.setLength(out.length()-1);}refuse(()->AiCompactRecovery.resume(file,f.remote,f.journal()));check(f.remote.alloc==0);}
+    }
     public static void main(String[] args)throws Exception{
+        if(args.length==4&&args[0].equals("restore-and-publish")){try(Fixture f=new Fixture(3)){f.patch.close();restoreRemote(f.remote,new File(args[3]));File file=new File(args[1]);Journal j=new Journal(new File(args[2]));AiCompactPublication.Plan p=AiCompactRecovery.load(file,j.load());AiCompactRecovery.resume(file,f.remote,j);check(f.remote.alloc==1&&f.remote.writes==p.total()-1&&f.remote.pointer.equals(p.pointer)&&j.load().next==p.total());System.out.println("fresh JVM exact recovery and mock-server publication PASS");}return;}
         for(boolean committed:new boolean[]{false,true})for(int at:new int[]{0,1,-1})fault(at,committed);conflicts();
-        if(args.length>0){for(int changed:new int[]{1,100}){long start=System.nanoTime();try(Fixture f=new Fixture(164277,null,changed)){long planned=System.nanoTime();f.remote.failAt=f.plan.total()-1;f.remote.committed=true;refuse(()->AiCompactPublication.publish(f.plan,f.remote,f.journal()));AiCompactPublication.publish(f.plan,f.remote,f.journal());check(f.remote.alloc==1&&f.remote.writes==f.plan.total()-1&&f.remote.pointer.equals(f.plan.pointer));System.out.printf(Locale.ROOT,"large rows=164277 changed_groups=%d plan_ms=%d publication_ms=%d alloc=%d writes=%d data_page_callbacks=%d inspections=%d source_checks=%d chunks=%d cells=%d max_raw_bytes=%d max_rows=%d PASS%n",changed,(planned-start)/1000000,(System.nanoTime()-planned)/1000000,f.remote.alloc,f.remote.writes,f.remote.reads,f.remote.inspections,f.remote.sourceChecks,f.plan.parts.size(),f.remote.inspect().cells,f.remote.maxRaw,f.remote.maxRows);}}}
+        for(boolean committed:new boolean[]{false,true})for(int at:new int[]{0,1,-1})durable(at,committed,(at==-1||at==0)&&committed);corruptRecovery();
+        if(args.length>0){for(int changed:new int[]{1,100}){long start=System.nanoTime();try(Fixture f=new Fixture(164277,null,changed)){long planned=System.nanoTime();f.remote.failAt=f.plan.total()-1;f.remote.committed=true;File file=new File(f.dir,"recovery.bin");refuse(()->AiCompactRecovery.start(file,f.plan,f.remote,f.journal()));f.patch.close();AiCompactRecovery.resume(file,f.remote,f.journal());System.out.println("recovery_bytes="+file.length());check(f.remote.alloc==1&&f.remote.writes==f.plan.total()-1&&f.remote.pointer.equals(f.plan.pointer));System.out.printf(Locale.ROOT,"large rows=164277 changed_groups=%d plan_ms=%d publication_ms=%d alloc=%d writes=%d data_page_callbacks=%d inspections=%d source_checks=%d chunks=%d cells=%d max_raw_bytes=%d max_rows=%d PASS%n",changed,(planned-start)/1000000,(System.nanoTime()-planned)/1000000,f.remote.alloc,f.remote.writes,f.remote.reads,f.remote.inspections,f.remote.sourceChecks,f.plan.parts.size(),f.remote.inspect().cells,f.remote.maxRaw,f.remote.maxRows);}}}
         System.out.println("compact publication assertions="+assertions+" PASS");
     }
 }
