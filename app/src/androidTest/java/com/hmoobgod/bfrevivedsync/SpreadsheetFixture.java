@@ -41,6 +41,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         final JSONObject body;
         final boolean oversize;
         String retryAfter;
+        int aiCells;
         Reply(int code, JSONObject body) { this(code,body,false); }
         Reply(int code, JSONObject body, boolean oversize) { this.code = code; this.body = body; this.oversize=oversize; }
     }
@@ -55,6 +56,8 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private int allocatedLedgerRows, groupedFaults;
     private boolean productionHeapPolicy;
     private long largestResponseBytes;
+    private int measuredAiReadCells, measuredAiReadBytes;
+    private long measuredAiReadHeap;
     private final java.util.ArrayDeque<GroupedReadFault> readFaults = new java.util.ArrayDeque<>();
     private boolean advanceOnNextLedgerPage;
     private boolean postRosterRaceArmed,postRosterRacePending;
@@ -205,6 +208,14 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     synchronized void groupedReadFaults(GroupedReadFault... faults) { readFaults.addAll(Arrays.asList(faults)); }
     synchronized int groupedFaults() { return groupedFaults; }
     synchronized long largestResponseBytes() { return largestResponseBytes; }
+    synchronized void resetAiReadMeasurement() {
+        measuredAiReadCells = 0;
+        measuredAiReadBytes = 0;
+        measuredAiReadHeap = 0;
+    }
+    synchronized int measuredAiReadCells() { return measuredAiReadCells; }
+    synchronized int measuredAiReadBytes() { return measuredAiReadBytes; }
+    synchronized long measuredAiReadHeap() { return measuredAiReadHeap; }
     synchronized String editFirstLevel(String level) {
         for (int i = 1; i < ledger.size(); i++) {
             if (!"level".equals(ledger.get(i).get(7))) continue;
@@ -300,7 +311,15 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                     };
                 }
                 byte[] encoded=reply.body.toString().getBytes(StandardCharsets.UTF_8);
-                synchronized(SpreadsheetFixture.this){largestResponseBytes=Math.max(largestResponseBytes,encoded.length);}
+                synchronized (SpreadsheetFixture.this) {
+                    largestResponseBytes = Math.max(largestResponseBytes, encoded.length);
+                    if (reply.aiCells > 0) {
+                        Runtime runtime = Runtime.getRuntime();
+                        measuredAiReadCells = Math.max(measuredAiReadCells, reply.aiCells);
+                        measuredAiReadBytes = Math.max(measuredAiReadBytes, encoded.length);
+                        measuredAiReadHeap = Math.max(measuredAiReadHeap, runtime.totalMemory() - runtime.freeMemory());
+                    }
+                }
                 return new ByteArrayInputStream(encoded);
             }
             @Override public OutputStream getOutputStream() { return body; }
@@ -342,7 +361,16 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                         return ok(foreground.metadata());
                     }
                     if (foreground != null && !ranges.isEmpty() && foreground.range(ranges.get(0)).matches()) {
-                        return ok(foreground.rawRanges(ranges));
+                        JSONObject response = foreground.rawRanges(ranges);
+                        Reply reply = ok(response);
+                        for (String range : ranges) {
+                            Matcher selected = foreground.range(range);
+                            require(selected.matches(), "AI read measurement range");
+                            int width = 0;
+                            for (char c : selected.group(3).toCharArray()) width = width * 26 + c - 'A' + 1;
+                            reply.aiCells += (Integer.parseInt(selected.group(4)) - Integer.parseInt(selected.group(2)) + 1) * width;
+                        }
+                        return reply;
                     }
                     if(ranges.size()>1 && !readFaults.isEmpty() && SheetsSnapshot.TAB.equals(range(ranges.get(0)).group(1))){
                         GroupedReadFault fault=readFaults.removeFirst();groupedFaults++;ledgerReadRequests++;

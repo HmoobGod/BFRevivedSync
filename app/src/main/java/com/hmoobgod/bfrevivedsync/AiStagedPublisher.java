@@ -273,15 +273,32 @@ final class AiStagedPublisher {
     static long verifyUnchangedObserved(AiStagePlan plan, Backend backend) throws IOException {
         require(plan.chunks.isEmpty(), "AI unchanged verification has new tables");
         AiStagedPublisher publisher = new AiStagedPublisher(plan, backend, null);
+        List<List<AiStagePlan.Chunk>> groups = unchangedReadGroups(plan.retained);
         return publisher.observe(plan.revision, revision -> {
             backend.verifySource(revision);
-            for (int start = 0; start < plan.retained.size();) {
-                int end = AiStagePlan.groupEnd(plan.retained, start, AiStagePlan.VERIFY_CHUNKS, AiStagePlan.VERIFY_CELLS);
-                backend.comparePublished(plan.retained.subList(start, end));
-                start = end;
-            }
+            for (List<AiStagePlan.Chunk> group : groups) backend.comparePublished(group);
             publisher.match(plan.pointer, publisher.oldPointer());
         });
+    }
+
+    private static List<List<AiStagePlan.Chunk>> unchangedReadGroups(List<AiStagePlan.Chunk> chunks) {
+        List<List<AiStagePlan.Chunk>> groups = new ArrayList<>();
+        List<Integer> usedCells = new ArrayList<>();
+        // A later range can fill space left in an earlier request. Each range
+        // is still checked independently and the final pointer read stays last.
+        for (AiStagePlan.Chunk chunk : chunks) {
+            int cells = chunk.rows.size() * chunk.width();
+            int group = 0;
+            while (group < groups.size() && (groups.get(group).size() >= AiStagePlan.VERIFY_CHUNKS
+                    || usedCells.get(group) + cells > AiStagePlan.VERIFY_CELLS)) group++;
+            if (group == groups.size()) {
+                groups.add(new ArrayList<>());
+                usedCells.add(0);
+            }
+            groups.get(group).add(chunk);
+            usedCells.set(group, usedCells.get(group) + cells);
+        }
+        return groups;
     }
 
     private Receipt publishObserved() throws IOException {

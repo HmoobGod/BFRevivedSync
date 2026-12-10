@@ -878,6 +878,8 @@ public final class AndroidRuntimeTest {
         assertCombinedSource(context,sheets);
         int writes=sheets.writes(),reads=sheets.reads();
         int ledgerRequests=sheets.ledgerReadRequests();
+        int aiReads=sheets.aiLiteralReads();
+        sheets.resetAiReadMeasurement();
         logCombinedHeap("before-unchanged-repeat",sheets);
         GoogleSheetsTransport repeat=combinedTransport(context,sheets);
         AiForegroundStage unchanged=new AiForegroundStage(context,repeat,tracker,scope);
@@ -888,6 +890,12 @@ public final class AndroidRuntimeTest {
         logCombinedHeap("unchanged-repeat-verified",sheets);
         int unchangedGets=sheets.reads()-reads;
         int literalGets=sheets.ledgerReadRequests()-ledgerRequests;
+        assertEquals("19 table batches and two pointer reads",21,sheets.aiLiteralReads()-aiReads);
+        assertTrue(sheets.measuredAiReadCells() <= AiStagePlan.VERIFY_CELLS);
+        assertTrue(sheets.measuredAiReadBytes() <= EvidenceStore.LIMIT);
+        Log.i("BF-Sync-Benchmark","unchanged-ai-readback requests="+(sheets.aiLiteralReads()-aiReads)
+            +" max_cells="+sheets.measuredAiReadCells()+" max_response_bytes="+sheets.measuredAiReadBytes()
+            +" max_heap_at_response_bytes="+sheets.measuredAiReadHeap());
         Log.i("BF-Sync-Benchmark","combined-production-recovery rows="+committed.size()+" current=4079 historical=1038"
             +" revision_moves="+sheets.publicationRaceCount()+" total_gets="+sheets.reads()+" total_posts="+writes
             +" unchanged_gets="+unchangedGets+" unchanged_posts=0 appends="+sheets.appends());
@@ -898,7 +906,7 @@ public final class AndroidRuntimeTest {
         preflight.verifyAiDestination();
         int preflightGets=sheets.reads()-beforePreflight;
         assertEquals(6,preflightGets);
-        assertEquals(71,unchangedGets-literalGets+sheets.ledgerPages()+preflightGets);
+        assertEquals(70,unchangedGets-literalGets+sheets.ledgerPages()+preflightGets);
         Log.i("BF-Sync-Benchmark","standalone-preflight-breakdown "+preflight.metrics().replace("\n"," | "));
 
         // Even on a valid unchanged checkpoint, an outstanding append receipt
