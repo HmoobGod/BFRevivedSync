@@ -24,8 +24,13 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     private final Map<String,long[]> stages=new LinkedHashMap<>();
     private String receiptRecovery="none";
     void receiptJournal(R81RawReadback.Journal value){journal=value;}
-    void recoverReceipt()throws IOException{
-        if(journal!=null&&R81RawReadback.recover(journal,this::readRawRange,this::readAlternateRange))receiptRecovery="verified previous receipt";
+    boolean hasPendingAppendReceipt() throws IOException {
+        return journal != null && journal.load() != null;
+    }
+    boolean recoverReceipt() throws IOException {
+        if (journal == null || !R81RawReadback.recover(journal, this::readRawRange, this::readAlternateRange)) return false;
+        receiptRecovery = "verified previous receipt";
+        return true;
     }
     // Single process, one scope/tracker. Detached before use so failed operations
     // cannot leave a stale index eligible for future publication.

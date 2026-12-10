@@ -112,7 +112,7 @@ final class AiForegroundStage {
     /** A saved receipt can select the read-only path. Sheets still proves every managed cell. */
     boolean verifyCachedUnchanged(ProvisionalUnitSnapshot capture, R79BulkUpload.Progress progress) throws IOException {
         if (!transport.usesObservedRevisions() || !R74BulkDelta.eligible(capture)) return false;
-        if (intentFile.read() != null || transport.hasPendingProjection()) {
+        if (transport.hasPendingAppendReceipt() || intentFile.read() != null || transport.hasPendingProjection()) {
             transport.observedCacheStatus("pending work requires full reconciliation");
             return false;
         }

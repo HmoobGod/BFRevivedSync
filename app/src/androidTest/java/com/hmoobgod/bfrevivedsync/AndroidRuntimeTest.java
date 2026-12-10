@@ -819,6 +819,7 @@ public final class AndroidRuntimeTest {
         assertForegroundTablesScale(sheets,4079,1038);
         ProvisionalUnitSnapshot capture=R103LedgerFixture.nextSnapshot();
         GoogleSheetsTransport transport=combinedTransport(context,sheets);
+        transport.verifyAiDestination();
         AiForegroundStage stage=new AiForegroundStage(context,transport,tracker,scope);
         sheets.advanceDuringSourceAfterRosterWrite();
         assertEquals(SheetsWriter.Outcome.WRITTEN,new SheetsWriter(transport).publishBulk(capture,new R79BulkUpload.Progress(s->{})));
@@ -876,15 +877,50 @@ public final class AndroidRuntimeTest {
         // Compare every published table against the real durable ledger source.
         assertCombinedSource(context,sheets);
         int writes=sheets.writes(),reads=sheets.reads();
+        int ledgerRequests=sheets.ledgerReadRequests();
         logCombinedHeap("before-unchanged-repeat",sheets);
         GoogleSheetsTransport repeat=combinedTransport(context,sheets);
-        assertTrue(new AiForegroundStage(context,repeat,tracker,scope).verifyCachedUnchanged(capture,new R79BulkUpload.Progress(s->{})));
+        AiForegroundStage unchanged=new AiForegroundStage(context,repeat,tracker,scope);
+        R79BulkUpload.Progress progress=new R79BulkUpload.Progress(s->{});
+        assertTrue(unchanged.verifyCachedUnchanged(capture,progress));
         assertEquals(writes,sheets.writes());assertEquals(committed,sheets.ledger());
         assertEquals(1,sheets.aiPointerWrites());assertEquals(1,sheets.rosterWrites());
         logCombinedHeap("unchanged-repeat-verified",sheets);
+        int unchangedGets=sheets.reads()-reads;
+        int literalGets=sheets.ledgerReadRequests()-ledgerRequests;
         Log.i("BF-Sync-Benchmark","combined-production-recovery rows="+committed.size()+" current=4079 historical=1038"
             +" revision_moves="+sheets.publicationRaceCount()+" total_gets="+sheets.reads()+" total_posts="+writes
-            +" unchanged_gets="+(sheets.reads()-reads)+" unchanged_posts=0 appends="+sheets.appends());
+            +" unchanged_gets="+unchangedGets+" unchanged_posts=0 appends="+sheets.appends());
+        Log.i("BF-Sync-Benchmark","unchanged-read-breakdown "+repeat.metrics().replace("\n"," | "));
+
+        GoogleSheetsTransport preflight=sheets.transport();
+        int beforePreflight=sheets.reads();
+        preflight.verifyAiDestination();
+        int preflightGets=sheets.reads()-beforePreflight;
+        assertEquals(6,preflightGets);
+        assertEquals(71,unchangedGets-literalGets+sheets.ledgerPages()+preflightGets);
+        Log.i("BF-Sync-Benchmark","standalone-preflight-breakdown "+preflight.metrics().replace("\n"," | "));
+
+        // Even on a valid unchanged checkpoint, an outstanding append receipt
+        // must go through the original destination preflight and literal recovery.
+        int first=original.size()+1;
+        String cells="A"+first+":L"+committed.size();
+        AtomicReference<String> pending=new AtomicReference<>(
+            new R81RawReadback.Receipt(cells,R81RawReadback.digest(committed.subList(first-1,committed.size()))).encode());
+        R81RawReadback.Journal appendReceipt=new R81RawReadback.Journal(){
+            public String load(){return pending.get();}
+            public void save(String value){throw new AssertionError("Unexpected new append receipt");}
+            public void clear(){pending.set(null);}
+        };
+        repeat.receiptJournal(appendReceipt);
+        int beforePending=sheets.reads();
+        assertTrue("Pending append requires recovery",!unchanged.verifyCachedUnchanged(capture,progress));
+        assertEquals(beforePending,sheets.reads());
+        preflight.receiptJournal(appendReceipt);
+        assertTrue(preflight.recoverReceipt());
+        assertNull(pending.get());
+        assertEquals(beforePending+1,sheets.reads());
+        assertEquals(writes,sheets.writes());
     }
 
     private static void logCombinedHeap(String phase,SpreadsheetFixture sheets){
@@ -903,7 +939,6 @@ public final class AndroidRuntimeTest {
             public void clear()throws IOException{receipt.delete();}
         });
         assertEquals(SheetsSnapshot.HEADER,transport.readHeader());
-        transport.verifyAiDestination();
         return transport;
     }
 

@@ -2479,9 +2479,17 @@ public final class MainActivity extends Activity {
                 }
                 if(!SheetsSnapshot.HEADER.equals(transport.readHeader()))message="Sync tab header mismatch. Nothing sent.";
                 else {
-                transport.verifyAiDestination();
-                transport.recoverReceipt();
-                if(ai!=null)recoveredAi=ai.resume();
+                // The exact read-only path validates the destination itself.
+                // Recovery and writes still require their own destination preflight.
+                boolean exactUnchanged = ai != null && ai.verifyCachedUnchanged(provisional, bulkProgress);
+                if (!exactUnchanged) {
+                    transport.verifyAiDestination();
+                    boolean recoveredReceipt = transport.recoverReceipt();
+                    if (ai != null) {
+                        recoveredAi = ai.resume();
+                        if (recoveredReceipt || recoveredAi) exactUnchanged = ai.verifyCachedUnchanged(provisional, bulkProgress);
+                    }
+                }
                 if(categories!=null){
                     java.util.Map<String,String> outcomes=new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),new SheetsWriter(transport)).publishCapturedGrouped(provisional,categories);
                     R53SyncFeedback feedback=R53SyncFeedback.captured(outcomes);
@@ -2492,7 +2500,6 @@ public final class MainActivity extends Activity {
                 else if(provisional!=null){
                     boolean bulk=R73BulkData.SOURCE.equals(provisional.rows().get(0).get(10));
                     SheetsWriter writer=new SheetsWriter(transport);
-                    boolean exactUnchanged=ai!=null&&ai.verifyCachedUnchanged(provisional,bulkProgress);
                     SheetsWriter.Outcome outcome=exactUnchanged?SheetsWriter.Outcome.ALREADY_PRESENT:bulk?writer.publishBulk(provisional,bulkProgress):
                         new SyncCoordinator(new AndroidSavedInventory(getApplicationContext()),writer).publishProvisionalUnits(provisional);
                     String resultLabel=outcome==SheetsWriter.Outcome.WRITTEN?"written":bulk?"no changed fields":"already present";
