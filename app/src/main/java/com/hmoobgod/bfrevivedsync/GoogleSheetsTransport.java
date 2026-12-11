@@ -157,6 +157,13 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         return new GoogleSheetsTransport(tracker, () -> token, LIVE_CONNECTION, PACER, true);
     }
 
+    private boolean segmentedFixture;
+    void enableSegmentedLifecycleFixture() throws IOException {
+        AiStageJson.require(connections!=LIVE_CONNECTION&&foregroundAi&&observedRevisions&&TrackerBinding.PRIVATE_ACCEPTANCE&&"BFRevivedAcceptanceFixture".equals(trackerId),"segmented lifecycle fixture is not authorized");
+        segmentedFixture=true;
+    }
+    boolean segmentedLifecycleFixture(){return segmentedFixture;}
+
     boolean foregroundAiEnabled() { return foregroundAi; }
     boolean usesLiveForegroundAi() { return foregroundAi && connections == LIVE_CONNECTION; }
     boolean usesObservedRevisions() { return observedRevisions; }
@@ -241,7 +248,49 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         }
     }
 
+    static final class SegmentedReceipt {
+        final String pointer,checkpoint;final long revision;
+        SegmentedReceipt(String pointer,long revision,String checkpoint){this.pointer=pointer;this.revision=revision;this.checkpoint=checkpoint;}
+    }
+    SegmentedReceipt verifySegmentedUnchanged(java.io.File dir,byte[] checkpoint,String scope)throws IOException{
+        AiStageJson.require(segmentedFixture&&checkpoint!=null,"segmented unchanged fixture binding");
+        R80BulkIndex index=R80BulkIndex.decodeLocalCheckpoint(checkpoint,trackerId,scope);
+        AiStageJson.require(index.canReuseProjection(R88Projection.digest(index.projection()),index.version()),"segmented unchanged checkpoint unverified");
+        AiStageSheetsBackend backend=foregroundStageBackend(AiStageJson.digest(checkpoint),index);
+        int pointer=AiForegroundStage.pointerId(backend.inspectFresh().grids);
+        try(AiStageSheetsBackend.CompactReadSession reader=backend.compactForegroundPreviewReader(dir,pointer)){
+            AiCompactBundle.Observation before=reader.inspect();Map<?,?> manifest=AiManifestAndroidDecoder.decode(before.pointer);
+            if(!AiSegmentedBundle.LIVE_VERSION.equals(manifest.get("schema")))return null;
+            reader.verifyBoundSource(before);AiPackedBundle.Proof prior=AiPackedBundle.verifyPrior(manifest,reader);
+            AiStageJson.require(before.same(prior.observed),"segmented unchanged observation moved");
+            Map<String,List<List<String>>> tables=AiForegroundStage.metadataAt(AiInventorySnapshot.verifiedTables(index),prior.revision);
+            if(!tables.keySet().equals(prior.tables.keySet()))return null;
+            for(Map.Entry<String,List<List<String>>> entry:tables.entrySet()){
+                Map<?,?> ref=prior.tables.get(entry.getKey());List<List<String>> rows=entry.getValue();
+                if(AiCompactBundle.num(ref.get("rows"))!=rows.size()||AiCompactBundle.num(ref.get("cols"))!=rows.get(0).size()||!AiStagePlan.tableDigest(rows).equals(ref.get("sha256")))return null;
+            }
+            reader.verifyBoundSource(before);
+            return new SegmentedReceipt(before.pointer,before.revision,retainAfterAi(index,before.revision));
+        }
+    }
+
     void verifyAiDestination() throws IOException {
+        if(segmentedFixture){
+            // Admission of the historical pointer only. The lifecycle separately
+            // proves the exact current ledger/roster before any publication.
+            AiStageSheetsBackend initial=stageBackend("",true);
+            AiForegroundStage.Planning planning=R112StableRead.prove(1,initial::observedRevision,at->{
+                AiStagedPublisher.Inspection observed=initial.inspectFresh();R112StableRead.sameRevision(at,observed.revision);
+                int pointer=AiForegroundStage.pointerId(observed.grids);
+                return new AiForegroundStage.Planning(observed,pointer,initial.pointer(pointer));
+            });
+            Map<?,?> manifest=AiManifestAndroidDecoder.decode(planning.oldPointer);
+            String source=AiCompactBundle.hash(manifest.get("source_sha256"));
+            try(AiStageSheetsBackend.CompactReadSession reader=foregroundStageBackend(source).compactForegroundPreviewReader(null,planning.pointer)){
+                AiPackedBundle.verifyPrior(manifest,reader);
+            }
+            return;
+        }
         if (TrackerBinding.PRIVATE_ACCEPTANCE || foregroundAi) {
             AiStageSheetsBackend backend = stageBackend("", true);
             if(observedRevisions){AiForegroundStage.stablePlanning(backend,1);return;}

@@ -1173,6 +1173,10 @@ public final class AndroidRuntimeTest {
     @Test public void recoverSegmentedAfterProcessRestart() throws Exception {
         AndroidStageProtocol.recoverSegmentedProcessRestart(instrumentation.getTargetContext());
     }
+    @Test public void privateSegmentedLifecycleRecovery() throws Exception {
+        org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
+        AndroidStageProtocol.runSegmentedLifecycle(instrumentation.getTargetContext());
+    }
     @Test public void privateSegmentedProductionScale() throws Exception {
         org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
         AndroidStageProtocol.runPackedProductionScale(instrumentation.getTargetContext(),true);

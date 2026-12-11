@@ -27,7 +27,9 @@ final class AiForegroundStage {
 
     static String pendingScope(Context context, String tracker) throws IOException {
         byte[] saved = ProvisionalCheckpointFile.aiStageIntent(context, INTENT_LIMIT).read();
-        if (saved == null) return null;
+        String segmented=TrackerBinding.PRIVATE_ACCEPTANCE?AiSegmentedForeground.pendingScope(context,tracker):null;
+        require(saved==null||segmented==null,"Conflicting pending AI publication formats");
+        if (saved == null) return segmented;
         Intent intent = Intent.decode(saved);
         require(tracker.equals(intent.tracker) && R74BulkDelta.validScope(intent.scope), "AI publication is not approved");
         return intent.scope;
@@ -38,6 +40,7 @@ final class AiForegroundStage {
         ProvisionalCheckpointFile.aiStageSource(context).delete();
         ProvisionalCheckpointFile.aiStageReceipt(context).delete();
         AiStageFileJournal.foregroundJournal(context).clear();
+        if(TrackerBinding.PRIVATE_ACCEPTANCE)AiSegmentedForeground.clearPrivateState(context);
     }
 
     AiForegroundStage(Context context, GoogleSheetsTransport transport, String tracker, String scope) {
@@ -86,6 +89,11 @@ final class AiForegroundStage {
 
     boolean resume() throws IOException {
         try {
+            if(transport.segmentedLifecycleFixture()){
+                require(intentFile.read()==null,"Legacy AI publication pending");
+                return new AiSegmentedForeground(context,transport,tracker,scope).resume();
+            }
+            require(!TrackerBinding.PRIVATE_ACCEPTANCE||AiSegmentedForeground.pendingScope(context,tracker)==null,"Segmented publication requires its authorized lifecycle");
             return resumeSaved();
         } catch (IOException e) {
             throw AiStagedPublisher.during("saved publication recovery", e);
@@ -107,6 +115,11 @@ final class AiForegroundStage {
 
     String publishLatest() throws IOException {
         try {
+            if(transport.segmentedLifecycleFixture()){
+                require(intentFile.read()==null,"Legacy AI publication pending");
+                return new AiSegmentedForeground(context,transport,tracker,scope).publishLatest();
+            }
+            require(!TrackerBinding.PRIVATE_ACCEPTANCE||AiSegmentedForeground.pendingScope(context,tracker)==null,"Segmented publication requires its authorized lifecycle");
             return publishVerifiedSnapshot();
         } catch (IOException e) {
             throw AiStagedPublisher.during("verified source and plan", e);
@@ -115,6 +128,7 @@ final class AiForegroundStage {
 
     /** A saved receipt can select the read-only path. Sheets still proves every managed cell. */
     boolean verifyCachedUnchanged(ProvisionalUnitSnapshot capture, R79BulkUpload.Progress progress) throws IOException {
+        if(transport.segmentedLifecycleFixture()||(TrackerBinding.PRIVATE_ACCEPTANCE&&AiSegmentedForeground.pendingScope(context,tracker)!=null))return false; // pending work must reconcile first
         if (!transport.usesObservedRevisions() || !R74BulkDelta.eligible(capture)) return false;
         if (transport.hasPendingAppendReceipt() || intentFile.read() != null || transport.hasPendingProjection()) {
             transport.observedCacheStatus("pending work requires full reconciliation");
@@ -378,7 +392,7 @@ final class AiForegroundStage {
         }
     }
 
-    private static Map<String, List<List<String>>> metadataAt(Map<String, List<List<String>>> tables, long revision) {
+    static Map<String, List<List<String>>> metadataAt(Map<String, List<List<String>>> tables, long revision) {
         Map<String, List<List<String>>> copy = new HashMap<>(tables);
         List<List<String>> rows = new ArrayList<>();
         for (List<String> row : tables.get("Metadata")) {

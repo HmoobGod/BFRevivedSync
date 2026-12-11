@@ -96,13 +96,29 @@ public final class AiSegmentedPublicationTest {
         r.foregroundSchema=true;refuse(()->AiPackedBundle.verify(r.old,r));
         r.old.put("proof_scope","FOREGROUND_CONFIRMED_LEDGER");r.pointer=text(r.old);
         r.foregroundSchema=false;refuse(()->AiPackedBundle.verify(r.old,r));
-        r.foregroundSchema=true;r.revision=334;r.source=hex('e');
+        r.foregroundSchema=true;r.revision=334;byte[] checkpoint="fictional source checkpoint".getBytes(java.nio.charset.StandardCharsets.US_ASCII);r.source=digest(checkpoint);
         refuse(()->AiPackedBundle.verify(r.old,r));AiPackedBundle.Proof prior=AiPackedBundle.verifyPrior(r.old,r);
         check(prior.foreground&&prior.revision==294&&!offline.equals(r.pointer));
         r.decoder=AiPackedPublicationTest.decoder(target.get("Unit details"));
         AiCompactPublication.Plan p=AiSegmentedPlanner.plan(prior,r.inspect(),r,target,"foreground-seg",334);
         check(AiSegmentedBundle.LIVE_VERSION.equals(p.candidate.get("schema"))&&"FOREGROUND_CONFIRMED_LEDGER".equals(p.candidate.get("proof_scope")));
         File dir=Files.createTempDirectory("foreground-seg").toFile();try{
+            // A restart before the initial journal must recover the exact saved plan.
+            String tracker="BFRevivedAcceptanceFixture",scope="bulk-"+hex('a');
+            AiSegmentedIntent binding=new AiSegmentedIntent(tracker,scope,r.source,p.fingerprint,334,p.base.revision);
+            AiSegmentedIntent restored=AiSegmentedIntent.decode(binding.encode());restored.bind(tracker,scope,checkpoint);restored.bindPlan(p);
+            check(Arrays.equals(binding.encode(),restored.encode()));
+            refuse(()->restored.bind("different-fake-tracker",scope,checkpoint));
+            refuse(()->restored.bind(tracker,"bulk-"+hex('b'),checkpoint));
+            refuse(()->restored.bind(tracker,scope,new byte[]{1}));
+            byte[] corrupt=binding.encode();corrupt[corrupt.length-1]^=1;refuse(()->AiSegmentedIntent.decode(corrupt));
+            refuse(()->AiSegmentedIntent.decode(new byte[513]));
+            refuse(()->new AiSegmentedIntent(tracker,scope,r.source,hex('f'),334,p.base.revision).bindPlan(p));
+            File orphan=new File(dir,"intent-plan.bin");AiCompactRecovery.save(orphan,p);
+            AiCompactPublication.Plan reloaded=AiCompactRecovery.load(orphan,restored.initial(),true);restored.bindPlan(reloaded);
+            check(reloaded.fingerprint.equals(p.fingerprint)&&reloaded.pointer.equals(p.pointer));
+            check(orphan.delete());
+            System.out.println("R159 segmented durable account/source binding and pre-journal plan recovery PASS");
             File file=new File(dir,"plan.bin");AiCompactPublicationTest.Journal j=new AiCompactPublicationTest.Journal(new File(dir,"journal"));
             refuse(()->AiCompactRecovery.startObserved(file,p,r,j));check(!file.exists()&&j.load()==null&&r.alloc==0&&r.writes==0);
             r.allowForeground=true;r.foregroundSchema=false;refuse(()->AiCompactRecovery.startObserved(file,p,r,j));check(!file.exists()&&j.load()==null&&r.alloc==0&&r.writes==0);

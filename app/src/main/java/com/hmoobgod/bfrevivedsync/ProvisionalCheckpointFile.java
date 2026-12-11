@@ -17,6 +17,8 @@ final class ProvisionalCheckpointFile {
     static ProvisionalCheckpointFile aiStageIntent(Context context,int limit){return new ProvisionalCheckpointFile(context,"ai-stage-foreground-intent-v1.txt",limit);}
     static ProvisionalCheckpointFile aiStageSource(Context context){return new ProvisionalCheckpointFile(context,"ai-stage-foreground-source-v1.bin",R80BulkIndex.CHECKPOINT_LIMIT);}
     static ProvisionalCheckpointFile aiStageReceipt(Context context){return new ProvisionalCheckpointFile(context,"ai-stage-foreground-receipt-v1.txt",64);}
+    static ProvisionalCheckpointFile segmentedIntent(Context context){return new ProvisionalCheckpointFile(context,"ai-segmented-intent-v1.txt",AiSegmentedIntent.LIMIT);}
+    static ProvisionalCheckpointFile segmentedSource(Context context){return new ProvisionalCheckpointFile(context,"ai-segmented-source-v1.bin",R80BulkIndex.CHECKPOINT_LIMIT);}
     private ProvisionalCheckpointFile(Context context,String name,int max){file=new AtomicFile(new File(context.getNoBackupFilesDir(),name));limit=max;}
     byte[] read()throws IOException{
         if(!file.getBaseFile().exists()&&!new File(file.getBaseFile().getPath()+".bak").exists())return null;
