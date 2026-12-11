@@ -435,6 +435,41 @@ final class AndroidStageProtocol {
             Log.i("BF-Sync-Benchmark","packed-foreground-source-proof native_gets="+sheet.reads()+" native_posts="+sheet.writes()+" allocation="+sheet.aiAllocations()+" PASS");
         }finally{for(File f:dir.listFiles())assertTrue(f.delete());assertTrue(dir.delete());}
     }
+    /** Full-sized native wire migration, with a real synthetic ledger/roster
+     * checkpoint, metadata-only occupied capacity and durable grouped recovery. */
+    static void runPackedProductionScale(Context context)throws Exception{
+        assertTrue(TrackerBinding.PRIVATE_ACCEPTANCE);String tracker=SpreadsheetFixture.TRACKER,scope=R151PackedLedgerFixture.SCOPE;
+        SpreadsheetFixture sheet=new SpreadsheetFixture(true,true);byte[][] priorBytes={null};
+        Map<String,Object> pointer=sheet.seedPackedScalePrior(priorBytes);
+        File dir=new File(context.getNoBackupFilesDir(),"packed-production-fixture");assertTrue(dir.mkdir()||dir.isDirectory());File recovery=new File(dir,"plan.bin"),journal=new File(dir,"journal.json");
+        long start=SystemClock.elapsedRealtime();
+        try{
+            AiPackedBundle.Proof prior;
+            try(AiStageSheetsBackend.CompactWriteSession reader=sheet.transport().compactForegroundFixture(dir,901,priorBytes[0],scope)){
+                reader.verifySource(R151PackedLedgerFixture.OLD_REVISION,AiStageJson.digest(priorBytes[0]));prior=AiPackedBundle.verify(pointer,reader);assertEquals(R151PackedLedgerFixture.CELLS,prior.observed.cells);
+            }priorBytes[0]=null;
+            byte[] checkpoint=sheet.advancePackedScaleSource();AiCompactPublication.Plan plan;
+            try(AiStageSheetsBackend.CompactWriteSession changed=sheet.transport().compactForegroundFixture(dir,901,checkpoint,scope)){
+                changed.verifySource(R151PackedLedgerFixture.REVISION,AiStageJson.digest(checkpoint));
+                plan=AiPackedPlanner.plan(prior,changed.inspect(),AiInventorySnapshot.verifiedTables(R80BulkIndex.decodeLocalCheckpoint(checkpoint,tracker,scope)),"packed-scale-next",R151PackedLedgerFixture.REVISION);
+            }
+            long added=0;for(AiCompactBundle.Grid g:plan.additions)added+=(long)g.rows*g.cols;
+            assertEquals(R151PackedLedgerFixture.CELLS,plan.base.cells);assertTrue(added<=611666);
+            Map<?,?> candidate=plan.candidate;String expected=plan.pointer;int chunks=plan.parts.size();sheet.expectCompactPublication(candidate);
+            sheet.foregroundFault("lost allocation");final AiCompactPublication.Plan initial=plan;
+            assertThrows(IOException.class,()->AiForegroundStage.compactFixturePublish(sheet.transport(),tracker,scope,checkpoint,recovery,journal,initial));
+            assertEquals(1,sheet.aiAllocations());assertEquals(prior.observed.pointer,sheet.foregroundPointer());
+            sheet.foregroundFault("lost write");assertThrows(IOException.class,()->AiForegroundStage.compactFixturePublish(sheet.transport(),tracker,scope,checkpoint,recovery,journal,null));
+            AiStagedPublisher.Progress pending=new AiStageFileJournal(journal).load();assertTrue(pending.pending&&pending.pendingCount>0);assertEquals(prior.observed.pointer,sheet.foregroundPointer());
+            int writesBeforeConflict=sheet.writes();String oldLevel=sheet.editFirstLevel("139");try{assertThrows(IOException.class,()->AiForegroundStage.compactFixturePublish(sheet.transport(),tracker,scope,checkpoint,recovery,journal,null));}finally{sheet.editFirstLevel(oldLevel);}assertEquals(writesBeforeConflict,sheet.writes());
+            AiForegroundStage.compactFixturePublish(sheet.transport(),tracker,scope,checkpoint,recovery,journal,null);
+            assertEquals(expected,sheet.foregroundPointer());assertEquals(1,sheet.aiAllocations());assertEquals(1,sheet.aiPointerWrites());assertEquals(chunks,sheet.aiValueWrites());
+            int writes=sheet.writes(),reads=sheet.reads(),ledgerReads=sheet.ledgerReadRequests();AiForegroundStage.compactFixturePublish(sheet.transport(),tracker,scope,checkpoint,recovery,journal,null);
+            assertEquals(writes,sheet.writes());assertEquals(R151PackedLedgerFixture.ROWS,sheet.ledger().size());assertFalse(new AiStageFileJournal(journal).load().pending);
+            Debug.MemoryInfo info=new Debug.MemoryInfo();Debug.getMemoryInfo(info);
+            Log.i("BF-Sync-Benchmark","packed-production-native rows="+R151PackedLedgerFixture.ROWS+" current="+R151PackedLedgerFixture.CURRENT+" historical="+(R151PackedLedgerFixture.TOTAL-R151PackedLedgerFixture.CURRENT)+" added_cells="+added+" chunks="+chunks+" gets="+sheet.reads()+" posts="+writes+" ledger_reads="+sheet.ledgerReadRequests()+" completed_replay_gets="+(sheet.reads()-reads)+" completed_replay_ledger_reads="+(sheet.ledgerReadRequests()-ledgerReads)+" max_ai_response_bytes="+sheet.measuredAiReadBytes()+" max_ai_heap_bytes="+sheet.measuredAiReadHeap()+" pss_kib="+info.getTotalPss()+" elapsed_ms="+(SystemClock.elapsedRealtime()-start)+" PASS");
+        }finally{for(File f:dir.listFiles())assertTrue(f.delete());assertTrue(dir.delete());}
+    }
     static void runCompactForeground(Context context)throws Exception{
         assertTrue(TrackerBinding.PRIVATE_ACCEPTANCE);String tracker=SpreadsheetFixture.TRACKER,scope=R80BulkIndexTest.scope();
         SpreadsheetFixture sheet=new SpreadsheetFixture(true,true);GoogleSheetsTransport transport=sheet.transport();

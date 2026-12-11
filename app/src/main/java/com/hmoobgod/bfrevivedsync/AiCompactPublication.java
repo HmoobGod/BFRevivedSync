@@ -17,6 +17,8 @@ final class AiCompactPublication {
         void allocate(List<Grid> additions) throws IOException;
         void write(AiStagePlan.Chunk chunk) throws IOException;
         default void releaseProof() throws IOException {}
+        default boolean packedBatchSupported(){return false;}
+        default void writeBatch(List<AiStagePlan.Chunk> chunks)throws IOException{throw new IOException("Atomic packed batch unavailable");}
     }
     static final class Part {
         final Grid grid; final int start,count; final String sha;
@@ -96,7 +98,7 @@ final class AiCompactPublication {
         require(a.revision==rev&&a.source.equals(p.base.source)&&a.pointer.equals(published?p.pointer:p.base.pointer)&&a.grids.equals(expected),"publication observation conflict");
         b.verifySource(rev,p.base.source);require(a.same(b.inspect()),"publication source observation moved");return a;
     }
-    private static void candidate(Plan p,Backend b,Observation actual,boolean planned)throws IOException{
+    static void candidate(Plan p,Backend b,Observation actual,boolean planned)throws IOException{
         Set<Integer> used=new HashSet<>();Observation virtual=new Observation(p.pointer,actual.source,actual.revision,p.all);
         try { AiCompactBundle.Backend reader=new AiCompactBundle.Backend(){
             public Observation inspect()throws IOException{fence(actual,b.inspect());return virtual;}
@@ -109,7 +111,7 @@ final class AiCompactPublication {
         b.verifySource(actual.revision,p.base.source);fence(actual,b.inspect());
         } finally { b.releaseProof(); }
     }
-    private static boolean matches(Backend b,AiStagePlan.Chunk c,boolean blank)throws IOException{
+    static boolean matches(Backend b,AiStagePlan.Chunk c,boolean blank)throws IOException{
         int[] n={0};boolean[] equal={true};b.rows(c.sheet).read(c.start,c.rows.size(),r->{require(n[0]<c.rows.size()&&r!=null&&r.size()==c.width(),"stage readback shape");for(Object v:r)require(literal(v),"stage readback literal");if(blank){for(String v:r)if(!v.isEmpty())equal[0]=false;}else if(!r.equals(c.rows.get(n[0])))equal[0]=false;n[0]++;});require(n[0]==c.rows.size(),"stage readback count");return equal[0];
     }
     static void publish(Plan p,Backend b,AiStagedPublisher.Journal journal)throws IOException{
@@ -138,12 +140,14 @@ final class AiCompactPublication {
      * under a stable source/ownership/pointer observation, never by version alone.
      * Exclusive synthetic/disposable transport only; Sheets has no atomic CAS. */
     static void publishObserved(Plan p,Backend b,AiStagedPublisher.Journal journal)throws IOException{
+        if(AiPackedBundle.VERSION.equals(p.candidate.get("schema"))&&b.packedBatchSupported()){AiPackedObservedPublication.publish(p,b,journal);return;}
         AiStagedPublisher.Progress j=journal.load();
         if(j==null){
             Observation fresh=observe(p,b,p.base.revision,o->{layout(p,o,false,false);});
             j=new AiStagedPublisher.Progress(p.fingerprint,0,fresh.revision,false);journal.save(j);
         }
         validateObservedCursor(p,j);
+        require(j.pendingCount<=1,"Grouped packed recovery requires atomic batch backend");
         final AiStagedPublisher.Progress saved=j;
         final int[] recovered={j.next};
         Observation resumed=observe(p,b,j.revision,o->{
@@ -198,26 +202,28 @@ final class AiCompactPublication {
         observe(p,b,revision,o->{layout(p,o,true,true);candidate(p,b,o,false);});
     }
     static void validateObservedCursor(Plan p,AiStagedPublisher.Progress j)throws IOException{
-        require(j!=null&&p.fingerprint.equals(j.plan)&&j.next>=0&&j.next<=p.total()&&j.revision>=p.base.revision&&j.pendingCount<=1&&!(j.next==p.total()&&j.pending),"observed compact journal mismatch");
+        require(j!=null&&p.fingerprint.equals(j.plan)&&j.next>=0&&j.next<=p.total()&&j.revision>=p.base.revision&&j.pendingCount>=0&&j.pendingCount<=AiStagePlan.BATCH_CHUNKS&&j.pendingCount<=p.total()-j.next&&!(j.next==p.total()&&j.pending),"observed compact journal mismatch");
+        require(j.pendingCount<=1||(AiPackedBundle.VERSION.equals(p.candidate.get("schema"))&&j.next>0&&j.next+j.pendingCount<=p.total()-1),"observed compact grouped cursor");
     }
-    private interface ObservedProof {void check(Observation observation)throws IOException;}
-    private static Observation observe(Plan p,Backend b,long minimum,ObservedProof proof)throws IOException{
+    interface ObservedProof {void check(Observation observation)throws IOException;}
+    static Observation observe(Plan p,Backend b,long minimum,ObservedProof proof)throws IOException{return observe(p,b,minimum,true,proof);}
+    static Observation observe(Plan p,Backend b,long minimum,boolean source,ObservedProof proof)throws IOException{
         return R112StableRead.prove(minimum,()->b.inspect().revision,rev->{
             Observation o=b.inspect();R112StableRead.sameRevision(rev,o.revision);
             require(p.base.source.equals(o.source),"compact source changed");
-            b.verifySource(rev,p.base.source);proof.check(o);fence(o,b.inspect());return o;
+            if(source)b.verifySource(rev,p.base.source);proof.check(o);fence(o,b.inspect());return o;
         });
     }
-    private static void fence(Observation a,Observation b)throws IOException{
+    static void fence(Observation a,Observation b)throws IOException{
         R112StableRead.sameRevision(a.revision,b.revision);require(a.same(b),"compact observation changed");
     }
-    private static boolean hasAllocation(Plan p,Observation o){
+    static boolean hasAllocation(Plan p,Observation o){
         return o.grids.size()==p.all.size()&&o.grids.values().containsAll(p.all);
     }
-    private static void layout(Plan p,Observation o,boolean allocated,boolean published)throws IOException{
+    static void layout(Plan p,Observation o,boolean allocated,boolean published)throws IOException{
         require((allocated?hasAllocation(p,o):p.base.grids.equals(o.grids))&&(published?p.pointer:p.base.pointer).equals(o.pointer),"compact layout or pointer conflict");
     }
-    private static void prefix(Plan p,Backend b,int next)throws IOException{
+    static void prefix(Plan p,Backend b,int next)throws IOException{
         for(int i=1;i<p.total()-1;i++)require(matches(b,p.chunk(i),i>=next),i<next?"completed compact range changed":"unwritten compact range changed");
     }
 

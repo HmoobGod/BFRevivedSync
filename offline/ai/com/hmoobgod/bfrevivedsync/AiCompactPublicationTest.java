@@ -16,10 +16,10 @@ public final class AiCompactPublicationTest {
     static final class Journal implements AiStagedPublisher.Journal {
         final File file;Journal(File f){file=f;}
         public AiStagedPublisher.Progress load()throws IOException{
-            if(!file.exists())return null;try(DataInputStream in=new DataInputStream(new FileInputStream(file))){String plan=in.readUTF();int n=in.readInt();long rev=in.readLong();boolean pending=in.readBoolean();require(in.read()==-1,"test journal trailing");return new AiStagedPublisher.Progress(plan,n,rev,pending);}
+            if(!file.exists())return null;try(DataInputStream in=new DataInputStream(new FileInputStream(file))){String plan=in.readUTF();int n=in.readInt();long rev=in.readLong();int pending=in.readInt();require(in.read()==-1,"test journal trailing");return new AiStagedPublisher.Progress(plan,n,rev,pending);}
         }
         public void save(AiStagedPublisher.Progress p)throws IOException{
-            File tmp=new File(file.getPath()+".tmp");try(FileOutputStream f=new FileOutputStream(tmp);DataOutputStream o=new DataOutputStream(f)){o.writeUTF(p.plan);o.writeInt(p.next);o.writeLong(p.revision);o.writeBoolean(p.pending);o.flush();f.getFD().sync();}Files.move(tmp.toPath(),file.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+            File tmp=new File(file.getPath()+".tmp");try(FileOutputStream f=new FileOutputStream(tmp);DataOutputStream o=new DataOutputStream(f)){o.writeUTF(p.plan);o.writeInt(p.next);o.writeLong(p.revision);o.writeInt(p.pendingCount);o.flush();f.getFD().sync();}Files.move(tmp.toPath(),file.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
         }
     }
     static final class Remote implements AiCompactPublication.Backend {

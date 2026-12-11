@@ -1160,6 +1160,11 @@ public final class AndroidRuntimeTest {
         AndroidStageProtocol.recoverCompactProcessRestart(instrumentation.getTargetContext());
     }
 
+    @Test public void privatePackedProductionScale() throws Exception {
+        org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
+        AndroidStageProtocol.runPackedProductionScale(instrumentation.getTargetContext());
+    }
+
     @Test public void privatePackedForegroundUsesExactLedgerAndAllocation() throws Exception {
         org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
         AndroidStageProtocol.runPackedForeground(instrumentation.getTargetContext());

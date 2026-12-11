@@ -53,7 +53,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private int unavailableReads;
     private String unavailableRetryAfter;
     private int ledgerPageReads, ledgerReadRequests;
-    private int allocatedLedgerRows, groupedFaults;
+    private int allocatedLedgerRows, groupedFaults, packedScaleFiller;
     private boolean productionHeapPolicy;
     private long largestResponseBytes;
     private int measuredAiReadCells, measuredAiReadBytes;
@@ -182,6 +182,24 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
             refs.add(AiCompactBundleTest.obj("name",name,"sheetId",grid.id,"rows",grid.rows,"cols",grid.cols,"owner",grid.owner,"sha256",AiStagePlan.tableDigest(rows)));}
         Map<String,Object> pointer=AiCompactBundleTest.obj("schema",AiPackedBundle.LEGACY,"generation","legacy","proof_scope","OFFLINE_SYNTHETIC_ONLY","source_revision",at,"source_sha256",source,"membership_sha256",meta.get("membership_sha256"),"roster_sha256",meta.get("roster_sha256"),"tables",refs);
         foreground.compactFixture=true;replaceFixturePointer(AiCompactBundleTest.text(pointer));return pointer;
+    }
+    // Production-shaped private fixture. Inactive filler is metadata-only;
+    // no millions of blank mock rows are allocated in the app process.
+    synchronized Map<String,Object> seedPackedScalePrior(byte[][] checkpoint)throws IOException{
+        require(TrackerBinding.PRIVATE_ACCEPTANCE&&foreground!=null&&observedRevisions&&ledger.size()==1&&roster.isEmpty(),"packed scale fixture");
+        int tailSize=R151PackedLedgerFixture.tail().size();ledger.clear();ledger.addAll(R151PackedLedgerFixture.prior(tailSize));
+        allocatedLedgerRows=R151PackedLedgerFixture.GRID_ROWS;revision=R151PackedLedgerFixture.OLD_REVISION;productionHeapPolicy=true;
+        R80BulkIndex index=R151PackedLedgerFixture.index(ledger,false);roster=new ArrayList<>(index.projection());
+        while(roster.size()<R151PackedLedgerFixture.TOTAL+2)roster.add(R88Projection.blank());
+        checkpoint[0]=index.encodeCheckpoint(TRACKER);Map<String,Object> pointer=installPackedLegacyPrior(AiInventorySnapshot.verifiedTables(index),AiStageJson.digest(checkpoint[0]),revision);
+        long occupied=(long)allocatedLedgerRows*12+(long)roster.size()*R88Projection.WIDTH+4;
+        for(AiStagePlan.Grid g:foreground.grids.values())occupied+=(long)g.rows*g.cols;
+        require(occupied<R151PackedLedgerFixture.CELLS,"packed scale filler budget");packedScaleFiller=(int)(R151PackedLedgerFixture.CELLS-occupied);return pointer;
+    }
+    synchronized byte[] advancePackedScaleSource()throws IOException{
+        require(TrackerBinding.PRIVATE_ACCEPTANCE&&packedScaleFiller>0&&revision==R151PackedLedgerFixture.OLD_REVISION,"packed scale transition");
+        ledger.addAll(R151PackedLedgerFixture.tail());require(ledger.size()==R151PackedLedgerFixture.ROWS,"packed scale source rows");revision=R151PackedLedgerFixture.REVISION;
+        R80BulkIndex index=R151PackedLedgerFixture.index(ledger,true);roster=new ArrayList<>(index.projection());return index.encodeCheckpoint(TRACKER);
     }
     // Seed an already-published fictional generation; all subsequent reads
     // and writes go through the actual Android transport. No remote I/O.
@@ -567,6 +585,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
             JSONObject book = SpreadsheetFixture.this.metadata();
             JSONArray tabs = book.getJSONArray("sheets");
             tabs.put(new JSONObject().put("properties", properties("Manual notes", 19, 2, 2)));
+            if(packedScaleFiller>0)tabs.put(new JSONObject().put("properties",properties("Fictional occupied capacity",20,1,packedScaleFiller)));
             for (AiStagePlan.Grid grid : grids.values()) {
                 JSONObject location = new JSONObject().put("sheetId", grid.id);
                 JSONObject marker = new JSONObject().put("metadataKey", AiStageSheetsBackend.OWNER_KEY)
@@ -605,6 +624,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                 require(title(grid).equals(tab.getString("title")), "AI grid title");
                 additions.add(grid);
             }
+            if(packedScaleFiller>0){long occupied=(long)allocatedLedgerRows*12+(long)roster.size()*R88Projection.WIDTH+4+packedScaleFiller;for(AiStagePlan.Grid g:grids.values())occupied+=(long)g.rows*g.cols;long added=0;for(AiStagePlan.Grid g:additions)added+=(long)g.rows*g.cols;AiWorkbookCapacity.require(occupied,added);}
             if(fault.equals("uncommitted allocation")){fault="";throw new SocketTimeoutException("Synthetic allocation response lost before commit");}
             for (AiStagePlan.Grid grid : additions) add(grid);
             allocations++;

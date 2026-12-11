@@ -275,6 +275,8 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
         @Override public void allocate(List<AiCompactBundle.Grid> additions)throws IOException{allocator.allocate(additions);}
         @Override public void write(AiStagePlan.Chunk chunk)throws IOException{AiStageSheetsBackend.this.write(chunk);}
         @Override public void releaseProof()throws IOException{releaseSpools();}
+        @Override public boolean packedBatchSupported(){return true;}
+        @Override public void writeBatch(List<AiStagePlan.Chunk> chunks)throws IOException{AiStageSheetsBackend.this.writeBatch(chunks);}
     }
 
     private String range(int id, int start, int count, int width) throws IOException {
