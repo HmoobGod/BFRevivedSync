@@ -470,6 +470,31 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             if(verified!=index.version()){index.version(verified);index.projectionProof("");}
         }else if(index.version()>0&&revision()!=index.version())throw new IOException("Tracker changed before publication");
     }
+    private R160WorkbookBudget capacityBudget(long expectedRevision)throws IOException{
+        // Use the complete workbook metadata (including inactive/hidden grids).
+        // No mutation or blind rebase if the exact observed source moves.
+        if(expectedRevision<=0||revision()!=expectedRevision)throw new IOException("Tracker changed before publication");
+        try{
+            JSONObject meta=stageRequest("GET","?fields="+encode(AiStageSheetsBackend.FOREGROUND_FIELDS),null,"workbook capacity metadata");
+            if(!trackerId.equals(meta.getString("spreadsheetId")))throw new IOException("Invalid workbook capacity metadata");
+            JSONArray tabs=meta.getJSONArray("sheets");List<R160WorkbookBudget.Grid> grids=new ArrayList<>();
+            for(int i=0;i<tabs.length();i++){
+                JSONObject p=tabs.getJSONObject(i).getJSONObject("properties");
+                if(!"GRID".equals(p.getString("sheetType")))throw new IOException("Invalid workbook capacity metadata");
+                JSONObject g=p.getJSONObject("gridProperties");
+                grids.add(new R160WorkbookBudget.Grid(p.getInt("sheetId"),p.getString("title"),g.getInt("rowCount"),g.getInt("columnCount")));
+            }
+            R160WorkbookBudget budget=R160WorkbookBudget.inspect(grids);
+            if(revision()!=expectedRevision)throw new IOException("Tracker changed before publication");
+            return budget;
+        }catch(JSONException e){throw new IOException("Invalid workbook capacity metadata",e);}
+    }
+    @Override public void preflightIndexedCapacity(R80BulkIndex index,List<List<List<String>>> plan,R86Membership manifest)throws IOException{
+        if(!foregroundAi||!observedRevisions)return;
+        long inserted=0;for(List<List<String>> part:plan)inserted+=part.size();
+        int roster=manifest==null?0:index.plannedRosterRows(plan,manifest);
+        capacityBudget(index.version()).reserve(index.lastRow(),inserted,roster);
+    }
     @Override public void appendIndexed(R80BulkIndex index,List<List<String>> rows)throws IOException{
         deleteIndexFile();
         final String predicted="A"+(index.lastRow()+1)+":L"+(index.lastRow()+rows.size());

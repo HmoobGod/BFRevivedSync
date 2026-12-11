@@ -485,6 +485,34 @@ final class AndroidStageProtocol {
             assertEquals(after,sheet.writes());Log.i("BF-Sync-Benchmark","segmented-lifecycle native_gets="+sheet.reads()+" native_posts="+sheet.writes()+" allocation="+sheet.aiAllocations()+" unchanged_zero_write PASS");
         }finally{AiForegroundStage.clearPrivateState(context);ProvisionalCheckpointFile.bulkIndex(context).delete();GoogleSheetsTransport.clearBulkIndex();}
     }
+    /** Full-sized coordinator path: persist intent, reconcile a lost allocation
+     * acknowledgement through authorized recovery, then verify unchanged replay. */
+    static void runSegmentedLifecycleScale(Context context)throws Exception{
+        assertTrue(TrackerBinding.PRIVATE_ACCEPTANCE);String tracker=SpreadsheetFixture.TRACKER,scope=R151PackedLedgerFixture.SCOPE;
+        AiForegroundStage.clearPrivateState(context);GoogleSheetsTransport.clearBulkIndex();
+        SpreadsheetFixture sheet=new SpreadsheetFixture(true,true);byte[][] old={null};long start=SystemClock.elapsedRealtime();
+        try{
+            sheet.seedPackedScalePrior(old,true);old[0]=null;
+            byte[] checkpoint=sheet.advancePackedScaleSource();ProvisionalCheckpointFile.bulkIndex(context).write(checkpoint);
+            GoogleSheetsTransport transport=sheet.transport();transport.enableSegmentedLifecycleFixture();transport.verifyAiDestination();
+            AiCompactPublication.Plan preview=transport.previewSegmented(context.getNoBackupFilesDir(),checkpoint,scope);
+            String expected=preview.pointer,prior=preview.base.pointer;long added=0;for(AiCompactBundle.Grid g:preview.additions)added+=(long)g.rows*g.cols;
+            assertEquals(R151PackedLedgerFixture.CELLS,preview.base.cells);assertTrue(added<=611666);assertTrue(preview.additions.size()>8);
+            sheet.expectCompactPublication(preview.candidate);preview=null;checkpoint=null;
+            AiForegroundStage stage=new AiForegroundStage(context,transport,tracker,scope);sheet.foregroundFault("lost allocation");
+            assertThrows(IOException.class,stage::publishLatest);assertEquals(scope,AiForegroundStage.pendingScope(context,tracker));
+            assertEquals(1,sheet.aiAllocations());assertEquals(prior,sheet.foregroundPointer());
+            GoogleSheetsTransport retry=sheet.transport();retry.enableSegmentedLifecycleFixture();
+            assertTrue(AiBackgroundPublication.resumeAuthorized(context,tracker,scope,retry,()->{}));
+            assertNull(AiForegroundStage.pendingScope(context,tracker));assertEquals(expected,sheet.foregroundPointer());
+            assertEquals(1,sheet.aiAllocations());assertEquals(1,sheet.aiPointerWrites());assertNotNull(ProvisionalCheckpointFile.aiStageReceipt(context).read());
+            int writes=sheet.writes(),reads=sheet.reads();GoogleSheetsTransport unchanged=sheet.transport();unchanged.enableSegmentedLifecycleFixture();
+            assertEquals("AI tables unchanged and verified.",new AiForegroundStage(context,unchanged,tracker,scope).publishLatest());
+            assertEquals(writes,sheet.writes());assertEquals(R151PackedLedgerFixture.ROWS,sheet.ledger().size());
+            Debug.MemoryInfo info=new Debug.MemoryInfo();Debug.getMemoryInfo(info);
+            Log.i("BF-Sync-Benchmark","segmented-lifecycle-scale native_gets="+sheet.reads()+" native_posts="+writes+" unchanged_gets="+(sheet.reads()-reads)+" added_cells="+added+" max_ai_heap_bytes="+sheet.measuredAiReadHeap()+" pss_kib="+info.getTotalPss()+" elapsed_ms="+(SystemClock.elapsedRealtime()-start)+" PASS");
+        }finally{AiForegroundStage.clearPrivateState(context);ProvisionalCheckpointFile.bulkIndex(context).delete();GoogleSheetsTransport.clearBulkIndex();}
+    }
     /** Full-sized native wire migration, with a real synthetic ledger/roster
      * checkpoint, metadata-only occupied capacity and durable grouped recovery. */
     static void runPackedProductionScale(Context context)throws Exception{runPackedProductionScale(context,false);}

@@ -188,13 +188,14 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     }
     // Production-shaped private fixture. Inactive filler is metadata-only;
     // no millions of blank mock rows are allocated in the app process.
-    synchronized Map<String,Object> seedPackedScalePrior(byte[][] checkpoint)throws IOException{
+    synchronized Map<String,Object> seedPackedScalePrior(byte[][] checkpoint)throws IOException{return seedPackedScalePrior(checkpoint,false);}
+    synchronized Map<String,Object> seedPackedScalePrior(byte[][] checkpoint,boolean foregroundSchema)throws IOException{
         require(TrackerBinding.PRIVATE_ACCEPTANCE&&foreground!=null&&observedRevisions&&ledger.size()==1&&roster.isEmpty(),"packed scale fixture");
         int tailSize=R151PackedLedgerFixture.tail().size();ledger.clear();ledger.addAll(R151PackedLedgerFixture.prior(tailSize));
         allocatedLedgerRows=R151PackedLedgerFixture.GRID_ROWS;revision=R151PackedLedgerFixture.OLD_REVISION;productionHeapPolicy=true;
         R80BulkIndex index=R151PackedLedgerFixture.index(ledger,false);roster=new ArrayList<>(index.projection());
         while(roster.size()<R151PackedLedgerFixture.TOTAL+2)roster.add(R88Projection.blank());
-        checkpoint[0]=index.encodeCheckpoint(TRACKER);Map<String,Object> pointer=installPackedLegacyPrior(AiInventorySnapshot.verifiedTables(index),AiStageJson.digest(checkpoint[0]),revision);
+        checkpoint[0]=index.encodeCheckpoint(TRACKER);Map<String,Object> pointer=installPackedLegacyPrior(AiInventorySnapshot.verifiedTables(index),AiStageJson.digest(checkpoint[0]),revision,foregroundSchema);
         long occupied=(long)allocatedLedgerRows*12+(long)roster.size()*R88Projection.WIDTH+4;
         for(AiStagePlan.Grid g:foreground.grids.values())occupied+=(long)g.rows*g.cols;
         require(occupied<R151PackedLedgerFixture.CELLS,"packed scale filler budget");packedScaleFiller=(int)(R151PackedLedgerFixture.CELLS-occupied);return pointer;
@@ -206,6 +207,14 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     }
     // Seed an already-published fictional generation; all subsequent reads
     // and writes go through the actual Android transport. No remote I/O.
+    /** Metadata-only fixture: leave exactly the requested free physical cells. */
+    synchronized void capacityFixtureHeadroom(int headroom){
+        require(TrackerBinding.PRIVATE_ACCEPTANCE&&foreground!=null&&observedRevisions&&headroom>=0,"capacity fixture binding");
+        long occupied=(long)ledgerRows()*12+(long)roster.size()*R88Projection.WIDTH+4;
+        for(AiStagePlan.Grid g:foreground.grids.values())occupied+=(long)g.rows*g.cols;
+        long filler=AiWorkbookCapacity.LIMIT-occupied-headroom;
+        require(filler>0&&filler<=Integer.MAX_VALUE,"capacity fixture budget");packedScaleFiller=(int)filler;revision++;
+    }
     synchronized void seedCombinedLedger() throws IOException {
         require(stage==null&&foreground!=null&&observedRevisions&&ledger.size()==1&&roster.isEmpty()
             &&foreground.grids.size()==1,"Combined fixture must start empty");

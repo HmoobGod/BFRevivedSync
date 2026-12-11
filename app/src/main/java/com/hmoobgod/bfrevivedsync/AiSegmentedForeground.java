@@ -54,26 +54,28 @@ final class AiSegmentedForeground {
         AiSegmentedIntent binding=AiSegmentedIntent.decode(saved);byte[] checkpoint=source.read();binding.bind(tracker,scope,checkpoint);
         AiStagedPublisher.Progress progress=journal.load();if(progress==null)progress=binding.initial();
         AiCompactPublication.Plan plan=AiCompactRecovery.load(planFile,progress,true);binding.bindPlan(plan);
+        // The write session retains a verified source index. End its lifetime
+        // before decoding the receipt-refresh index at production scale.
         try(AiStageSheetsBackend.CompactWriteSession session=transport.compactForegroundFixture(planFile.getParentFile(),plan.pointerChunk.sheet,checkpoint,scope,plan.candidate)){
             AiCompactPublication.publishObserved(plan,session,journal);
-            AiStagedPublisher.Progress done=journal.load();require(done!=null&&!done.pending&&done.next==plan.total()&&plan.fingerprint.equals(done.plan),"segmented completion not verified");
-            R80BulkIndex verified=R80BulkIndex.decodeLocalCheckpoint(checkpoint,tracker,scope);
-            String retained=transport.retainAfterAi(verified,done.revision);
-            // No success cache if the optional index refresh failed. The
-            // remote publication is already exact; the next run re-proves it.
-            saveReceipt(plan.pointer,done.revision,retained);
         }
+        AiStagedPublisher.Progress done=journal.load();require(done!=null&&!done.pending&&done.next==plan.total()&&plan.fingerprint.equals(done.plan),"segmented completion not verified");
+        R80BulkIndex verified=R80BulkIndex.decodeLocalCheckpoint(checkpoint,tracker,scope);
+        String retained=transport.retainAfterAi(verified,done.revision);
+        // No success cache if the optional index refresh failed. The
+        // remote publication is already exact; the next run re-proves it.
+        saveReceipt(plan.pointer,done.revision,retained);
         intent.delete();journal.clear();
         require(!planFile.exists()||planFile.delete(),"segmented completed plan cleanup");source.delete();return true;
     }
     String publishLatest()throws IOException{
         require(intent.read()==null,"segmented pending publication must reconcile first");cleanRetired();
         byte[] checkpoint=index.read();require(checkpoint!=null,"verified segmented checkpoint unavailable");
-        R80BulkIndex verified=R80BulkIndex.decodeLocalCheckpoint(checkpoint,tracker,scope);
+        long sourceRevision=R80BulkIndex.decodeLocalCheckpoint(checkpoint,tracker,scope).version();
         GoogleSheetsTransport.SegmentedReceipt unchanged=transport.verifySegmentedUnchanged(planFile.getParentFile(),checkpoint,scope);
         if(unchanged!=null){saveReceipt(unchanged.pointer,unchanged.revision,unchanged.checkpoint);return "AI tables unchanged and verified.";}
         AiCompactPublication.Plan plan=transport.previewSegmented(planFile.getParentFile(),checkpoint,scope);
-        AiSegmentedIntent binding=new AiSegmentedIntent(tracker,scope,digest(checkpoint),plan.fingerprint,verified.version(),plan.base.revision);
+        AiSegmentedIntent binding=new AiSegmentedIntent(tracker,scope,digest(checkpoint),plan.fingerprint,sourceRevision,plan.base.revision);
         binding.bindPlan(plan);
         // Persist exact source and immutable plan before installing intent.
         // The shared observed publisher fsyncs its journal before any POST.

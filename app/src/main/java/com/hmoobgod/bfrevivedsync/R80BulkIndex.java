@@ -15,6 +15,7 @@ final class R80BulkIndex {
     interface Backend {
         R80BulkIndex readBulkIndex(String scope)throws IOException;
         void beginIndexedWrites(R80BulkIndex index)throws IOException;
+        default void preflightIndexedCapacity(R80BulkIndex index,List<List<List<String>>> plan,R86Membership manifest)throws IOException{}
         void appendIndexed(R80BulkIndex index,List<List<String>> rows)throws IOException;
         void finishBulkIndex(R80BulkIndex index)throws IOException;
         default boolean membershipEnabled(){return false;}
@@ -81,6 +82,8 @@ final class R80BulkIndex {
         this.scope=scope;membership=new R86Membership.Reader(scope);
     }
     int lastRow(){return last;}
+    /** Literal history digest only; caller must separately prove remote identity and revision. */
+    String historyDigestHex(){return R90Fast.hex(historyDigest);}
     int writes(){return writes;}
     void resetWrites(){writes=0;}
     List<String> tail(){return tail;}
@@ -170,6 +173,24 @@ final class R80BulkIndex {
             if(!p.invalid&&!p.conflict&&p.value!=null)unit.put(field,p.value);
         }
         return R88Projection.make(membership.latest,units);
+    }
+    /** Upper bound of the full historical roster after this plan, not just
+     * the current capture. Counts existing and newly planned projection IDs. */
+    int plannedRosterRows(List<List<List<String>>> plan,R86Membership manifest)throws IOException{
+        Set<String> units=new HashSet<>();
+        for(String k:fields.keySet()){
+            if(!k.startsWith("UNITS:bulk-"))continue;
+            int sep=k.indexOf(':',11);if(sep<0||!R88Projection.KEYS.contains(k.substring(sep+1)))continue;
+            String id=k.substring(11,sep);if(R90Fast.id(id))units.add(id);
+        }
+        for(List<List<String>> part:plan)for(List<String> row:part){
+            if("UNITS".equals(row.get(2))&&"PROVISIONAL_FIELD".equals(row.get(11))&&R88Projection.KEYS.contains(row.get(7))&&row.get(5).startsWith("bulk-")){
+                String id=row.get(5).substring(5);if(R90Fast.id(id))units.add(id);
+            }
+        }
+        if(manifest!=null)units.addAll(manifest.copies);
+        if(units.size()+2>R88Projection.MAX_ROWS)throw new IOException("projection capacity");
+        return units.size()+2;
     }
     void preflight(ProvisionalUnitSnapshot changed,List<List<List<String>>> parts)throws IOException{
         if(ids.contains(changed.id()))throw new IOException("bulk snapshot ID conflict");
@@ -280,7 +301,10 @@ final class R80BulkIndex {
         if(changed!=null)index.preflight(changed,fields);
         if(membershipChanged&&(index.ids.contains(manifest.id)||index.lastRow()+(long)manifestRows.size()+fields.stream().mapToLong(List::size).sum()>PagedSheetRead.MAX_ROWS))
             throw new IOException("Invalid membership manifest");
-        if(!plan.isEmpty())backend.beginIndexedWrites(index);
+        if(!plan.isEmpty()){
+            backend.beginIndexedWrites(index);
+            backend.preflightIndexedCapacity(index,plan,manifest);
+        }
         for(List<List<String>> part:fields){
             backend.appendIndexed(index,part);
             index.committed(part);

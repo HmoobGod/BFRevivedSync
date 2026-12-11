@@ -94,6 +94,7 @@ final class AiStagedPublisher {
     }
 
     static String failureDetail(Throwable error) {
+        if (error instanceof AiWorkbookCapacity.Exceeded) return error.getMessage();
         if (error instanceof QuotaRejected) return "AI stage write rejected by the Sheets quota.";
         if (error instanceof RevisionNotSettled) return "AI readback revision changed repeatedly. Pending write retained.";
         if (!(error instanceof PublicationFailure)) return null;

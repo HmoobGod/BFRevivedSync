@@ -35,6 +35,9 @@ java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R148CapacityWindowTe
 javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R151PackedLedgerFixture.java
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R151PackedLedgerFixture
 
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R160WorkbookBudgetTest.java
+java -Xmx128m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R160WorkbookBudgetTest
+
 bash offline/ai/test-compact-publication.sh
 
 javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai" -cp "$tmp/classes" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiPackedDetailsTest.java
