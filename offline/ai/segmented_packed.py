@@ -7,10 +7,11 @@ from staged import (Grid, Plan, require, encode, digest, hash_ok, string_ok,
                     split, publish, BOOK_CELLS, NAMES, EXPORT_CELLS, EXPORT_BYTES)
 from compact_reader import grid_map,pointer_json,entry
 from packed_details import pack,physical_digest
-from packed_publication import VERSION, DETAIL, verify_packed
+from packed_publication import VERSION, LIVE_VERSION, DETAIL, verify_packed
 from reader import verify_bundle
 
 SCHEMA='bf-ai-stage-v5-segmented-offline'
+LIVE_SCHEMA='bf-ai-stage-v5-segmented'
 SCOPE='OFFLINE_SYNTHETIC_ONLY'
 PACKED='Packed Unit details'
 PHYSICAL=(NAMES-{DETAIL})|{PACKED}
@@ -44,9 +45,9 @@ def _metadata(grids):
     return m
 
 
-def _assemble(pointer, grids, physical):
+def _assemble(pointer, grids, physical, *, synthetic=True):
     p=pointer_json(pointer);m=_metadata(grids)
-    require(string_ok(pointer) and isinstance(p,dict) and p.get('schema')==SCHEMA and p.get('proof_scope')==SCOPE and encode(p).decode()==pointer,'segmented pointer scope or canonical encoding')
+    require(string_ok(pointer) and isinstance(p,dict) and p.get('schema')==(SCHEMA if synthetic else LIVE_SCHEMA) and p.get('proof_scope')==(SCOPE if synthetic else 'FOREGROUND_CONFIRMED_LEDGER') and encode(p).decode()==pointer,'segmented pointer scope or canonical encoding')
     require(set(p)=={'schema','generation','proof_scope','source_revision','source_sha256','membership_sha256','roster_sha256','tables','segments'},'segmented pointer fields')
     require(isinstance(p['segments'],dict) and set(p['segments'])==PHYSICAL,'segment coverage')
     require(isinstance(p['tables'],list) and len(p['tables'])==8 and all(isinstance(t,dict) and isinstance(t.get('name'),str) for t in p['tables']) and {t['name'] for t in p['tables']}==NAMES,'segmented logical coverage')
@@ -74,7 +75,7 @@ def _assemble(pointer, grids, physical):
     def vref(rows):
         sid=next(i for i in range(len(used)+1) if i not in used);used.add(sid)
         g=Grid(sid,len(rows),len(rows[0]),'stage:'+p['generation']);virtual.append(g);return entry(g,rows)
-    legacy={k:v for k,v in p.items() if k!='segments'};legacy['schema']=VERSION
+    legacy={k:v for k,v in p.items() if k!='segments'};legacy['schema']=VERSION if synthetic else LIVE_VERSION
     tables=[]
     for t in p['tables']:
         name=t['name']
@@ -82,13 +83,13 @@ def _assemble(pointer, grids, physical):
         if name==DETAIL:tables.append(dict(t,storage='packed'));continue
         r=vref(out[name]);require(all(t[k]==r[k] for k in ('rows','cols','sha256')),'segmented logical digest');tables.append(dict(name=name,**r))
     legacy['tables']=tables;legacy['packed_details']=vref(out[PACKED]);v=encode(legacy).decode()
-    inv=verify_packed(v,v,tuple(g for g in m.values() if g.owner=='pointer')+tuple(virtual),{k:v for k,v in out.items() if k!=PACKED},out[PACKED],synthetic=True)
+    inv=verify_packed(v,v,tuple(g for g in m.values() if g.owner=='pointer')+tuple(virtual),{k:v for k,v in out.items() if k!=PACKED},out[PACKED],synthetic=synthetic)
     return inv,out,p
 
 
-def verify_segmented(before,after,grids,physical):
+def verify_segmented(before,after,grids,physical,*,synthetic=True):
     require(before==after,'segmented observation moved')
-    return _assemble(before,grids,physical)[0]
+    return _assemble(before,grids,physical,synthetic=synthetic)[0]
 
 
 def plan_segmented(before,after,grids,physical,target,*,generation,source,revision,synthetic=False):

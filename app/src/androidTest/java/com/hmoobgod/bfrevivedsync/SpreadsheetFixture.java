@@ -703,7 +703,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                         public AiCompactDetails.Rows rows(int id)throws IOException{List<List<String>> rows=values.get(id);if(rows==null)throw new IOException("fixture missing grid");return AiCompactDetailsTest.memory(rows);}
                         public AiPackedDetails.Decoder packedDecoder(){return AiPackedAndroidDecoder::group;}
                     };
-                    if(AiPackedBundle.VERSION.equals(compactExpected.get("schema")))AiPackedBundle.verify(compactExpected,proof);else AiCompactBundle.verify(compactExpected,proof);
+                    if(AiSegmentedBundle.isPacked(compactExpected.get("schema")))AiPackedBundle.verify(compactExpected,proof);else AiCompactBundle.verify(compactExpected,proof);
                 }else verifiedTables();
             } else valueWrites++;
             return grid.id == pointerId;

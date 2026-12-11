@@ -1172,6 +1172,11 @@ public final class AndroidRuntimeTest {
         AndroidStageProtocol.runPackedProductionScale(instrumentation.getTargetContext());
     }
 
+    @Test public void privateSegmentedForegroundUsesExactLedgerAndAllocation() throws Exception {
+        org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
+        AndroidStageProtocol.runPackedForeground(instrumentation.getTargetContext(),true);
+    }
+
     @Test public void privatePackedForegroundUsesExactLedgerAndAllocation() throws Exception {
         org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
         AndroidStageProtocol.runPackedForeground(instrumentation.getTargetContext());

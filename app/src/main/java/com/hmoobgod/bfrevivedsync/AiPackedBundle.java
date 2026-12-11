@@ -13,7 +13,9 @@ final class AiPackedBundle {
     static final String VERSION="bf-ai-stage-v4-packed-offline", LEGACY="bf-ai-stage-v2", DETAIL="Unit details";
     static final class Proof {
         final Observation observed;final long revision;final String generation;final Map<String,Map<?,?>> tables;final Map<?,?> physical;
-        private Proof(Observation o,long r,String g,Map<String,Map<?,?>> t,Map<?,?> p){observed=o;revision=r;generation=g;tables=Collections.unmodifiableMap(t);physical=p;}
+        final Map<String,List<Map<?,?>>> segments;
+        private Proof(Observation o,long r,String g,Map<String,Map<?,?>> t,Map<?,?> p){this(o,r,g,t,p,null);}
+        Proof(Observation o,long r,String g,Map<String,Map<?,?>> t,Map<?,?> p,Map<String,List<Map<?,?>>> segments){observed=o;revision=r;generation=g;tables=Collections.unmodifiableMap(t);physical=p;this.segments=segments==null?null:Collections.unmodifiableMap(segments);}
     }
     static Proof verify(Map<?,?> p,Backend b)throws IOException{return verify(p,b,false);}
     /** Admit the prior published bundle as historical readback only. Its own
@@ -21,6 +23,7 @@ final class AiPackedBundle {
      * independently prove the new source at all publication boundaries. */
     static Proof verifyPrior(Map<?,?> p,Backend b)throws IOException{return verify(p,b,true);}
     private static Proof verify(Map<?,?> p,Backend b,boolean historical)throws IOException{
+        if(AiSegmentedBundle.VERSION.equals(p.get("schema")))return AiSegmentedBundle.verify(p,b,historical);
         Observation o=b.inspect();require(new String(encode(p),StandardCharsets.UTF_8).equals(o.pointer),"pointer bytes");
         boolean packed=VERSION.equals(p.get("schema"));require(packed||LEGACY.equals(p.get("schema")),"packed or legacy schema");
         if(packed)keys(p,"schema","generation","proof_scope","source_revision","source_sha256","membership_sha256","roster_sha256","tables","packed_details");

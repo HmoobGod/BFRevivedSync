@@ -57,6 +57,34 @@ class SegmentTests(unittest.TestCase):
         with self.assertRaises(Refused):plan_segmented(self.ptr,self.ptr,self.g,physical(self.ptr,self.old),self.target,generation='seg1',source='d'*64,revision=330)
         used=sum(x.rows*x.cols for x in self.g)
         with self.assertRaisesRegex(Refused,'capacity'):plan_segmented(self.ptr,self.ptr,self.g+[Grid(1,10_000_000-used,1,'manual')],physical(self.ptr,self.old),self.target,generation='seg1',source='d'*64,revision=330,synthetic=True)
+    def test_proposed_foreground_read_only_scope(self):
+        from reader import verify_bundle
+        from segmented_packed import LIVE_SCHEMA
+        p,s=self.plan();b=Book(p,self.ptr,self.old);publish_segmented(p,b,Journal());ptr=p.pointer.rows[0][0];g,data=b.segmented_observation(ptr)
+        with self.assertRaises(Refused):verify_bundle(ptr,ptr,g,None,segmented=data)
+        synthetic=verify_bundle(ptr,ptr,g,None,segmented=data,synthetic=True)
+        a=json.loads(ptr);a['schema']=LIVE_SCHEMA;a['proof_scope']='FOREGROUND_CONFIRMED_LEDGER';live=encode(a).decode()
+        verified=verify_bundle(live,live,g,None,segmented=data)
+        self.assertEqual(verified.copy(LONG)['details'],synthetic.copy(LONG)['details'])
+        with self.assertRaises(Refused):verify_bundle(live,live,g,None,segmented=data,synthetic=True)
+        with self.assertRaises(Refused):plan_segmented(live,live,g,data,self.target,generation='next',source='e'*64,revision=340,synthetic=True)
+
+    def test_segmented_archive_review(self):
+        from packed_retention import Archive, Observation, review
+        p,_=self.plan();b=Book(p,self.ptr,self.old);publish_segmented(p,b,Journal());first=p.pointer.rows[0][0];grids,data=b.segmented_observation(first)
+        archive=Archive(first,digest(first.encode()),tuple(grids),None,segmented=copy.deepcopy(data))
+        target=advance(self.target,340);target['Unit details'][1][2]='152'
+        q,_=plan_segmented(first,first,grids,data,target,generation='seg2',source='e'*64,revision=340,synthetic=True);b.install(q);publish_segmented(q,b,Journal());ptr=q.pointer.rows[0][0];g,physical=b.segmented_observation(ptr)
+        pending=();observe=lambda:Observation(ptr,340,tuple(g),pending)
+        result=review(observe,lambda grid:iter(b.data[grid.id]),None,segmented=physical,archives=(archive,),synthetic=True)
+        old_ids={r['sheetId'] for refs in json.loads(first)['segments'].values() for r in refs}
+        active_ids={r['sheetId'] for refs in json.loads(ptr)['segments'].values() for r in refs}
+        self.assertEqual({r['sheetId'] for r in result['matches']},old_ids-active_ids)
+        self.assertTrue(old_ids-active_ids);self.assertFalse(result['delete_authorized']);self.assertFalse(result['write_authorized'])
+        pending=None;self.assertFalse(review(observe,lambda grid:iter(b.data[grid.id]),None,segmented=physical,archives=(archive,),synthetic=True)['matches'])
+        pending=();sid=next(iter(old_ids-active_ids));b.data[sid][0][0]+='changed'
+        with self.assertRaises(Refused):review(observe,lambda grid:iter(b.data[grid.id]),None,segmented=physical,archives=(archive,),synthetic=True)
+
     def test_retained_mutation_stops_pointer(self):
         p,s=self.plan();b=Book(p,self.ptr,self.old);retained=next(t['sheetId'] for t in json.loads(self.ptr)['tables'] if t['name']=='Current roster');orig=b.write
         def mutate(c):

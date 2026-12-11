@@ -63,7 +63,7 @@ final class AiPackedObservedPublication {
         }
     }
     static void publish(Plan p,Backend b,AiStagedPublisher.Journal journal)throws IOException{
-        require(AiPackedBundle.VERSION.equals(p.candidate.get("schema"))&&b.packedBatchSupported(),"packed batch backend");
+        require(AiSegmentedBundle.isPacked(p.candidate.get("schema"))&&b.packedBatchSupported(),"packed batch backend");
         AiStagedPublisher.Progress j=journal.load();
         boolean fresh=j==null;Observation initial=null;
         if(fresh){initial=observe(p,b,p.base.revision,a->{layout(p,a,false,false);});j=new AiStagedPublisher.Progress(p.fingerprint,0,initial.revision,false);journal.save(j);}

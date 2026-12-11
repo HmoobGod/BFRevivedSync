@@ -20,12 +20,17 @@ def _index(rows, keys):
     return [dict(zip(rows[0], row)) for row in rows[1:]]
 
 
-def verify_bundle(before, after, grids, tables, *, synthetic=False, packed=None):
+def verify_bundle(before, after, grids, tables, *, synthetic=False, packed=None, segmented=None):
     """Verify pointer stability, per-grid ownership, and all eight content hashes.
     Tables must be complete padded literal rows keyed by the manifest table name.
     `grids` are exact observed Grid objects, including pointer and retained tables.
     No result asserts freshness of the game account or rechecks the source ledger.
     """
+    require(packed is None or segmented is None, 'ambiguous physical format')
+    if segmented is not None:
+        from segmented_packed import verify_segmented
+        require(tables is None, 'segmented reader requires physical grids only')
+        return verify_segmented(before, after, grids, segmented, synthetic=synthetic)
     if packed is not None:
         # Deferred import avoids a cycle: packed verification reuses the same
         # eight-table logical proof and Inventory API.

@@ -50,7 +50,7 @@ final class AiCompactPublication {
         private Plan(long priorRevision,Observation base,Map<?,?> candidate,Map<Grid,Rows> staged)throws IOException{
             require(priorRevision>0&&base!=null&&candidate!=null&&staged!=null&&!staged.isEmpty(),"compact plan inputs");
             this.priorRevision=priorRevision;this.base=base;this.candidate=candidate;pointer=new String(encode(candidate),StandardCharsets.UTF_8);
-            boolean packed=AiPackedBundle.VERSION.equals(candidate.get("schema"));
+            boolean packed=AiSegmentedBundle.isPacked(candidate.get("schema"));
             require(literal(pointer)&&!pointer.equals(base.pointer)&&(packed||VERSION.equals(candidate.get("schema")))&&"OFFLINE_SYNTHETIC_ONLY".equals(candidate.get("proof_scope")),"compact schema");
             Object gen=candidate.get("generation"),rev=candidate.get("source_revision"),overlay=candidate.get("overlay");
             require(gen instanceof String&&((String)gen).matches("[A-Za-z0-9_-]{1,64}")&&rev instanceof Number&&((Number)rev).longValue()>priorRevision&&((Number)rev).longValue()<=base.revision&&base.source.equals(candidate.get("source_sha256"))&&(packed||overlay instanceof Map),"candidate source");
@@ -111,7 +111,7 @@ final class AiCompactPublication {
             public Rows physical(Grid g,String sha)throws IOException{used.add(g.id);return planned&&p.inputs.containsKey(g.id)?p.inputs.get(g.id):b.physical(g,sha);}
             public AiPackedDetails.Decoder packedDecoder()throws IOException{return b.packedDecoder();}
         };
-        if(AiPackedBundle.VERSION.equals(p.candidate.get("schema")))AiPackedBundle.verify(p.candidate,reader);else AiCompactBundle.verify(p.candidate,reader);
+        if(AiSegmentedBundle.isPacked(p.candidate.get("schema")))AiPackedBundle.verify(p.candidate,reader);else AiCompactBundle.verify(p.candidate,reader);
         require(used.containsAll(p.inputs.keySet()),"unreferenced new grid");
         b.verifySource(actual.revision,p.base.source);fence(actual,b.inspect());
         } finally { b.releaseProof(); }
@@ -145,7 +145,7 @@ final class AiCompactPublication {
      * under a stable source/ownership/pointer observation, never by version alone.
      * Exclusive synthetic/disposable transport only; Sheets has no atomic CAS. */
     static void publishObserved(Plan p,Backend b,AiStagedPublisher.Journal journal)throws IOException{
-        if(AiPackedBundle.VERSION.equals(p.candidate.get("schema"))&&b.packedBatchSupported()){AiPackedObservedPublication.publish(p,b,journal);return;}
+        if(AiSegmentedBundle.isPacked(p.candidate.get("schema"))&&b.packedBatchSupported()){AiPackedObservedPublication.publish(p,b,journal);return;}
         AiStagedPublisher.Progress j=journal.load();
         if(j==null){
             Observation fresh=observe(p,b,p.base.revision,o->{layout(p,o,false,false);});
@@ -208,7 +208,7 @@ final class AiCompactPublication {
     }
     static void validateObservedCursor(Plan p,AiStagedPublisher.Progress j)throws IOException{
         require(j!=null&&p.fingerprint.equals(j.plan)&&j.next>=0&&j.next<=p.total()&&j.revision>=p.base.revision&&j.pendingCount>=0&&j.pendingCount<=AiStagePlan.BATCH_CHUNKS&&j.pendingCount<=p.total()-j.next&&!(j.next==p.total()&&j.pending),"observed compact journal mismatch");
-        require(j.pendingCount<=1||(AiPackedBundle.VERSION.equals(p.candidate.get("schema"))&&j.next>0&&j.next+j.pendingCount<=p.total()-1),"observed compact grouped cursor");
+        require(j.pendingCount<=1||(AiSegmentedBundle.isPacked(p.candidate.get("schema"))&&j.next>0&&j.next+j.pendingCount<=p.total()-1),"observed compact grouped cursor");
     }
     interface ObservedProof {void check(Observation observation)throws IOException;}
     static Observation observe(Plan p,Backend b,long minimum,ObservedProof proof)throws IOException{return observe(p,b,minimum,true,proof);}

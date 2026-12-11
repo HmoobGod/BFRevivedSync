@@ -1,4 +1,4 @@
-"""Read-only, content-bound review of inactive v2/v4 grids.
+"""Read-only, content-bound review of inactive v2/v4/v5 grids.
 
 No native connector or delete path. An archive is not proof of current contents.
 The observer must independently supply complete stable metadata, exact literal
@@ -28,6 +28,7 @@ class Archive:
     grids: tuple
     tables: dict
     packed: list | None = None
+    segmented: dict | None = None
 
 
 def refs(pointer):
@@ -36,6 +37,16 @@ def refs(pointer):
     if p['schema'] in (VERSION,LIVE_VERSION):
         out['Packed Unit details']=dict(p['packed_details'])
     return out
+
+
+def physical_refs(pointer):
+    # Multiple segments of one logical table share the same table name;
+    # identity is always the independently verified physical sheet ID.
+    from segmented_packed import SCHEMA, LIVE_SCHEMA
+    p=pointer_json(pointer)
+    if p['schema'] in (SCHEMA,LIVE_SCHEMA):
+        return [(name,dict(ref)) for name,parts in p['segments'].items() for ref in parts]
+    return list(refs(pointer).items())
 
 
 def exact_digest(grid, rows):
@@ -51,7 +62,7 @@ def exact_digest(grid, rows):
     return h.hexdigest()
 
 
-def review(observe, read_grid, tables, *, packed=None, archives=(), synthetic=False):
+def review(observe, read_grid, tables, *, packed=None, segmented=None, archives=(), synthetic=False):
     """Return exact-current-content matches, not authorization to delete or write.
 
     `observe()` returns independent pointer/revision/layout/pending snapshots.
@@ -63,8 +74,8 @@ def review(observe, read_grid, tables, *, packed=None, archives=(), synthetic=Fa
     before=observe()
     require(isinstance(before,Observation) and type(before.revision) is int and before.revision>0,'retention observation')
     grids=grid_map(before.grids)
-    verify_bundle(before.pointer,before.pointer,before.grids,tables,packed=packed,synthetic=synthetic)
-    active={v['sheetId'] for v in refs(before.pointer).values()}
+    verify_bundle(before.pointer,before.pointer,before.grids,tables,packed=packed,segmented=segmented,synthetic=synthetic)
+    active={v['sheetId'] for _,v in physical_refs(before.pointer)}
     pending=before.pending
     require(pending is None or (isinstance(pending,tuple) and len(set(pending))==len(pending) and all(type(i) is int and i in grids for i in pending)),'retention pending identities')
     protected=active|{g.id for g in grids.values() if g.owner=='pointer'}|set(pending or ())
@@ -72,9 +83,9 @@ def review(observe, read_grid, tables, *, packed=None, archives=(), synthetic=Fa
     require(len(archives)<=32,'retention archive count')
     for a in archives:
         require(isinstance(a,Archive) and string_ok(a.pointer) and hash_ok(a.receipt) and digest(a.pointer.encode('utf-8'))==a.receipt,'historical pointer receipt')
-        verify_bundle(a.pointer,a.pointer,a.grids,a.tables,packed=a.packed,synthetic=synthetic)
+        verify_bundle(a.pointer,a.pointer,a.grids,a.tables,packed=a.packed,segmented=a.segmented,synthetic=synthetic)
         old=grid_map(a.grids)
-        for name,ref in refs(a.pointer).items():
+        for name,ref in physical_refs(a.pointer):
             sid=ref['sheetId'];g=grids.get(sid)
             if pending is None or sid in protected or g is None or old.get(sid)!=g:continue
             if not g.owner.startswith('stage:'):continue

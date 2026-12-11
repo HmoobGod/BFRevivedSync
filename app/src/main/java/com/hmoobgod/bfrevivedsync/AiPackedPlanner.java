@@ -14,7 +14,7 @@ final class AiPackedPlanner {
     private static Rows memory(List<List<String>> data){return (start,n,sink)->{for(int i=start;i<start+n;i++)sink.row(data.get(i));};}
     private static boolean same(Map<?,?> old,int n,int w,String sha){return old!=null&&((Number)old.get("rows")).intValue()==n&&((Number)old.get("cols")).intValue()==w&&sha.equals(old.get("sha256"));}
     static AiCompactPublication.Plan plan(AiPackedBundle.Proof prior,Observation base,Map<String,List<List<String>>> target,String generation,long revision)throws IOException{
-        require(prior!=null&&base!=null&&base.pointer.equals(prior.observed.pointer)&&base.grids.equals(prior.observed.grids)&&base.revision>=prior.observed.revision,"packed prior observation changed");
+        require(prior!=null&&prior.segments==null&&base!=null&&base.pointer.equals(prior.observed.pointer)&&base.grids.equals(prior.observed.grids)&&base.revision>=prior.observed.revision,"packed prior observation changed");
         require(generation!=null&&generation.matches("[A-Za-z0-9_-]{1,64}")&&!generation.equals(prior.generation)&&revision>prior.revision&&revision<=base.revision,"packed planning context");
         require(target!=null&&target.keySet().equals(new HashSet<>(NAMES)),"packed target coverage");
         String owner="stage:"+generation;for(Grid g:base.grids.values())require(!owner.equals(g.owner),"packed generation already allocated");

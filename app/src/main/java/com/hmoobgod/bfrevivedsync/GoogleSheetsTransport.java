@@ -212,7 +212,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         if(candidate!=null){AiStageJson.require(source.equals(candidate.get("source_sha256")),"compact source digest binding");AiForegroundStage.verifyCompactLogicalSource(index,candidate);}
         return foregroundStageBackend(source,index).compactForegroundFixtureWriter(dir,pointerId,additions->{
             List<AiStagePlan.Grid> grids=new ArrayList<>();for(AiCompactBundle.Grid g:additions)grids.add(new AiStagePlan.Grid(g.id,g.rows,g.cols,g.owner));
-            createAiStageGrids(grids); // Existing eight-grid bound remains in force.
+            createAiStageGrids(grids,candidate!=null&&AiSegmentedBundle.VERSION.equals(candidate.get("schema"))?AiSegmentedBundle.MAX_SEGMENTS:AiStagePlan.NAMES.size());
         });
     }
 
@@ -273,7 +273,11 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     }
 
     void createAiStageGrids(List<AiStagePlan.Grid> additions) throws IOException {
-        if (!foregroundAi || additions.isEmpty() || additions.size() > AiStagePlan.NAMES.size()) {
+        createAiStageGrids(additions,AiStagePlan.NAMES.size());
+    }
+
+    private void createAiStageGrids(List<AiStagePlan.Grid> additions,int limit) throws IOException {
+        if (!foregroundAi || additions.isEmpty() || additions.size() > limit) {
             throw new IOException("AI grid creation is not authorized");
         }
         try {

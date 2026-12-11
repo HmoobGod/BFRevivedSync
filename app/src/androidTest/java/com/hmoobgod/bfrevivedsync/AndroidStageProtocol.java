@@ -409,25 +409,27 @@ final class AndroidStageProtocol {
     /** Small genuine ledger/roster fixture through the actual foreground HTTP
      * encoder, source proof, allocation request, and durable Android journal. */
     /** Private fixture only: v2 -> v4 over the real transport and durable journal. */
-    static void runPackedForeground(Context context)throws Exception{
+    static void runPackedForeground(Context context)throws Exception{runPackedForeground(context,false);}
+    static void runPackedForeground(Context context,boolean segmented)throws Exception{
         assertTrue(TrackerBinding.PRIVATE_ACCEPTANCE);String tracker=SpreadsheetFixture.TRACKER,scope=R80BulkIndexTest.scope();
-        SpreadsheetFixture sheet=new SpreadsheetFixture(true,true);GoogleSheetsTransport transport=sheet.transport();
-        R80BulkIndex old=sheet.seedCompactSource(R80BulkIndexTest.snapshot(1796710000000L,"150",2),20);
+        SpreadsheetFixture sheet=new SpreadsheetFixture(true,true);GoogleSheetsTransport transport=sheet.transport();int copies=segmented?530:2;
+        R80BulkIndex old=sheet.seedCompactSource(R80BulkIndexTest.snapshot(1796710000000L,"150",copies),20);
         byte[] oldCheckpoint=old.encodeCheckpoint(tracker);String oldSource=AiStageJson.digest(oldCheckpoint);
         Map<String,Object> pointer=sheet.installPackedLegacyPrior(AiInventorySnapshot.verifiedTables(old),oldSource,20);
-        File dir=new File(context.getNoBackupFilesDir(),"packed-native-foreground-fixture");assertTrue(dir.mkdir()||dir.isDirectory());
+        File dir=new File(context.getNoBackupFilesDir(),segmented?"segmented-native-foreground-fixture":"packed-native-foreground-fixture");assertTrue(dir.mkdir()||dir.isDirectory());
         File recovery=new File(dir,"plan.bin"),journal=new File(dir,"journal.json");
         try{
             // Simulate migration after a raw sync already advanced the ledger.
             // Do not use the old local checkpoint to admit the prior generation.
-            R80BulkIndex current=sheet.seedCompactSource(R80BulkIndexTest.snapshot(1796710001000L,"151",2),21);byte[] checkpoint=current.encodeCheckpoint(tracker);
+            R80BulkIndex current=sheet.seedCompactSource(R80BulkIndexTest.snapshot(1796710001000L,"151",copies),21);byte[] checkpoint=current.encodeCheckpoint(tracker);
             Map<String,List<List<String>>> target=AiInventorySnapshot.verifiedTables(current);AiCompactPublication.Plan plan;AiPackedBundle.Proof prior;
             try(AiStageSheetsBackend.CompactWriteSession changed=transport.compactForegroundFixture(dir,901,checkpoint,scope)){
                 changed.verifySource(21,AiStageJson.digest(checkpoint));
                 assertThrows(IOException.class,()->AiPackedBundle.verify(pointer,changed));
                 prior=AiPackedBundle.verifyPrior(pointer,changed);assertEquals(20,prior.revision);
-                plan=AiPackedPlanner.plan(prior,changed.inspect(),target,"packed-next",21);
+                plan=segmented?AiSegmentedPlanner.plan(prior,changed.inspect(),changed,target,"segmented-next",21):AiPackedPlanner.plan(prior,changed.inspect(),target,"packed-next",21);
             }
+            if(segmented)assertTrue(plan.additions.size()>AiStagePlan.NAMES.size());
             sheet.expectCompactPublication(plan.candidate);sheet.foregroundFault("lost allocation");
             assertThrows(IOException.class,()->AiForegroundStage.compactFixturePublish(sheet.transport(),tracker,scope,checkpoint,recovery,journal,plan));
             assertEquals(1,sheet.aiAllocations());assertEquals(prior.observed.pointer,sheet.foregroundPointer());assertTrue(new AiStageFileJournal(journal).load().pending);
@@ -435,7 +437,7 @@ final class AndroidStageProtocol {
             assertEquals(1,sheet.aiAllocations());assertEquals(1,sheet.aiPointerWrites());assertFalse(new AiStageFileJournal(journal).load().pending);int writes=sheet.writes();
             AiForegroundStage.compactFixturePublish(sheet.transport(),tracker,scope,checkpoint,recovery,journal,null);assertEquals(writes,sheet.writes());
             assertEquals(plan.pointer,sheet.foregroundPointer());assertThrows(IOException.class,()->sheet.transport().verifyAiDestination());
-            Log.i("BF-Sync-Benchmark","packed-foreground-source-proof native_gets="+sheet.reads()+" native_posts="+sheet.writes()+" allocation="+sheet.aiAllocations()+" PASS");
+            Log.i("BF-Sync-Benchmark",(segmented?"segmented":"packed")+"-foreground-source-proof native_gets="+sheet.reads()+" native_posts="+sheet.writes()+" allocation="+sheet.aiAllocations()+" PASS");
         }finally{for(File f:dir.listFiles())assertTrue(f.delete());assertTrue(dir.delete());}
     }
     /** Full-sized native wire migration, with a real synthetic ledger/roster
