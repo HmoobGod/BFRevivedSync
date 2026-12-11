@@ -20,6 +20,14 @@ public final class AiPackedDetailsTest {
         AiPackedDetails.Decoder lookup=payload->{List<List<String>> group=groups.get(payload);require(group!=null,"fixture group");return group;};
         List<List<String>> actual=new ArrayList<>();AiPackedDetails.verify(p.rows,p.logicalRows,p.logicalSha,p.physicalSha,lookup,actual::add);check(rows.equals(actual));
         List<List<String>> bad=new ArrayList<>(p.rows);bad.set(2,Arrays.asList(id,"99",bad.get(2).get(2)));try{AiPackedDetails.verify(bad,p.logicalRows,p.logicalSha,p.physicalSha,lookup,null);throw new AssertionError("part corruption accepted");}catch(IOException expected){}
+        // Same decoded payload and a newly computed physical hash are not
+        // enough: noncanonical UTF-8 split points must still be refused.
+        List<List<String>> shifted=new ArrayList<>(p.rows);String left=shifted.get(3).get(2),right=shifted.get(4).get(2);int split=left.offsetByCodePoints(left.length(),-1);
+        shifted.set(3,Arrays.asList(id,"1",left.substring(0,split)));shifted.set(4,Arrays.asList(id,"2",left.substring(split)+right));
+        try{AiPackedDetails.verify(shifted,p.logicalRows,p.logicalSha,digest(encode(shifted)),lookup,null);throw new AssertionError("noncanonical split accepted");}catch(IOException expected){}
+        // An otherwise equivalent parsed group with whitespace is noncanonical.
+        List<List<String>> spaced=new ArrayList<>(p.rows);String header=spaced.get(1).get(2);spaced.set(1,Arrays.asList("HEADER","0"," "+header));
+        try{AiPackedDetails.verify(spaced,p.logicalRows,p.logicalSha,digest(encode(spaced)),json->lookup.group(json.trim()),null);throw new AssertionError("noncanonical JSON accepted");}catch(IOException expected){}
         System.out.println("R149 packed Java/Python canonical parity, round trip and corrupt part rejection PASS (host decoder fixture; Android parser pending)");
     }
 }

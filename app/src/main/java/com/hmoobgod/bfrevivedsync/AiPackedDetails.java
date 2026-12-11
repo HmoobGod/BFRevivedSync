@@ -46,8 +46,22 @@ final class AiPackedDetails {
     private static void decode(String key,List<String> parts,Decoder decoder,HashRows logical,int count,Sink sink)throws IOException{
         if(parts.isEmpty())return;String payload=String.join("",parts);byte[] raw=payload.getBytes(StandardCharsets.UTF_8);require(raw.length<=MAX_GROUP_BYTES,"packed group bytes");
         List<List<String>> group=decoder.group(payload);require(group!=null&&!group.isEmpty()&&group.size()<=MAX_GROUP_ROWS,"packed group shape");
-        for(List<String> row:group){require(key(row,logical.rows==0).equals(key),"packed copy identity");logical.add(encode(row));require(logical.rows<=count,"packed logical count");}
-        require(Arrays.equals(encode(group),raw)&&pieces(raw).equals(parts),"packed canonical group");
+        // Reuse the exact row bytes for logical hashing and canonical payload
+        // comparison instead of encoding the entire group a second time.
+        int offset=0;require(raw.length>=2&&raw[offset++]=='[',"packed canonical group");
+        for(int i=0;i<group.size();i++){
+            List<String> row=group.get(i);require(key(row,logical.rows==0).equals(key),"packed copy identity");
+            if(i>0)require(offset<raw.length&&raw[offset++]==',',"packed canonical group");
+            byte[] encoded=encode(row);require(encoded.length<=raw.length-offset,"packed canonical group");
+            for(byte v:encoded)require(raw[offset++]==v,"packed canonical group");
+            logical.add(encoded);require(logical.rows<=count,"packed logical count");
+        }
+        require(offset==raw.length-1&&raw[offset]==']',"packed canonical group");
+        // The payload is the concatenation of valid literal parts. Validate
+        // maximal UTF-8 split lengths without allocating duplicate strings.
+        int pos=0;for(String part:parts){int end=Math.min(pos+PART_BYTES,raw.length);while(end<raw.length&&(raw[end]&0xc0)==0x80)end--;
+            require(end>pos&&part.getBytes(StandardCharsets.UTF_8).length==end-pos,"packed canonical group");pos=end;}
+        require(pos==raw.length,"packed canonical group");
         if(sink!=null)for(List<String> row:group)sink.row(row);
     }
     /** Decoder is a bounded strict array-of-string-arrays parser supplied by the

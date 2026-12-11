@@ -43,16 +43,36 @@ final class AiPackedObservedPublication {
         if(committed)return chunks.size();if(untouched)return 0;
         throw new IOException("Pending AI batch differs from both complete outcomes");
     }
+    // Group the confirmed prefix and blank tail separately, retaining exact
+    // range comparison. The pending range was already classified in this same
+    // stable observation and need not be read again.
+    static void packedPrefix(Plan p,Backend b,int next,int skipStart,int skipCount)throws IOException{
+        require(next>=1&&next<=p.total()-1&&skipCount>=0&&(skipCount==0||(skipStart>=1&&skipStart+skipCount<=p.total()-1)),"packed prefix cursor");
+        int i=1;
+        while(i<p.total()-1){
+            if(skipCount>0&&i>=skipStart&&i<skipStart+skipCount){i=skipStart+skipCount;continue;}
+            boolean blank=i>=next;int end=blank?p.total()-1:next;
+            if(skipCount>0&&i<skipStart)end=Math.min(end,skipStart);
+            List<AiStagePlan.Chunk> group=new ArrayList<>();int cells=0;
+            while(i<end&&group.size()<2){
+                AiStagePlan.Chunk c=p.chunk(i);int n=c.rows.size()*c.width();
+                if(!group.isEmpty()&&cells+n>AiStagePlan.BATCH_CELLS)break;
+                group.add(c);cells+=n;i++;
+            }
+            require(!group.isEmpty(),"packed prefix coverage");matchAll(b,group,blank);
+        }
+    }
     static void publish(Plan p,Backend b,AiStagedPublisher.Journal journal)throws IOException{
         require(AiPackedBundle.VERSION.equals(p.candidate.get("schema"))&&b.packedBatchSupported(),"packed batch backend");
         AiStagedPublisher.Progress j=journal.load();
-        if(j==null){Observation o=observe(p,b,p.base.revision,a->{layout(p,a,false,false);});j=new AiStagedPublisher.Progress(p.fingerprint,0,o.revision,false);journal.save(j);}
+        boolean fresh=j==null;Observation initial=null;
+        if(fresh){initial=observe(p,b,p.base.revision,a->{layout(p,a,false,false);});j=new AiStagedPublisher.Progress(p.fingerprint,0,initial.revision,false);journal.save(j);}
         validateObservedCursor(p,j);final AiStagedPublisher.Progress saved=j;final int[] recovered={j.next};
-        Observation resumed=observe(p,b,j.revision,o->{
+        Observation resumed=fresh?initial:observe(p,b,j.revision,o->{
             recovered[0]=saved.next;
             if(saved.next==p.total()){layout(p,o,true,true);candidate(p,b,o,false);return;}
             if(saved.next==0){
-                if(saved.pending&&hasAllocation(p,o)){layout(p,o,true,false);prefix(p,b,1);candidate(p,b,o,true);recovered[0]=1;}
+                if(saved.pending&&hasAllocation(p,o)){layout(p,o,true,false);packedPrefix(p,b,1,0,0);candidate(p,b,o,true);recovered[0]=1;}
                 else layout(p,o,false,false);
                 return;
             }
@@ -60,7 +80,7 @@ final class AiPackedObservedPublication {
             layout(p,o,true,published);
             if(published){candidate(p,b,o,false);recovered[0]=p.total();return;}
             if(saved.pending&&!pointer)recovered[0]+=resolve(b,batch(p,saved.next,saved.pendingCount));
-            prefix(p,b,recovered[0]);candidate(p,b,o,pointer?false:true);
+            packedPrefix(p,b,recovered[0],saved.next,saved.pending&&!pointer?saved.pendingCount:0);candidate(p,b,o,pointer?false:true);
         });
         int next=recovered[0];long revision=resumed.revision;boolean retry=saved.pending&&next==saved.next;
         if(!retry)journal.save(new AiStagedPublisher.Progress(p.fingerprint,next,revision,false));
@@ -75,13 +95,13 @@ final class AiPackedObservedPublication {
                 layout(p,o,!alloc,false);
                 if(alloc)candidate(p,b,o,true);
                 else if(pointer)candidate(p,b,o,false);
-                else {if(repairing){prefix(p,b,i);candidate(p,b,o,true);}matchAll(b,chunks,true);}
+                else {if(repairing){packedPrefix(p,b,i,0,0);candidate(p,b,o,true);}matchAll(b,chunks,true);}
             });
             journal.save(new AiStagedPublisher.Progress(p.fingerprint,i,before.revision,count));fence(before,b.inspect());
             if(alloc)b.allocate(p.additions);else if(pointer)b.write(p.pointerChunk);else b.writeBatch(chunks);
             Observation after=observe(p,b,before.revision,alloc||pointer,o->{
                 layout(p,o,true,pointer);
-                if(alloc)prefix(p,b,1);else if(pointer)candidate(p,b,o,false);else matchAll(b,chunks,false);
+                if(alloc)packedPrefix(p,b,1,0,0);else if(pointer)candidate(p,b,o,false);else matchAll(b,chunks,false);
             });
             next+=count;revision=after.revision;retry=false;journal.save(new AiStagedPublisher.Progress(p.fingerprint,next,revision,false));
         }

@@ -71,6 +71,20 @@ public final class AiPackedBatchTest {
             refuse(()->f.r.compareBatch(chunks,false));refuse(()->f.r.compareBatch(chunks,true));
         }
     }
+    static void groupedPrefix(boolean scale)throws Exception{
+        try(Fixture f=new Fixture(scale)){
+            f.r.allocate(f.p.additions);
+            int startReads=f.r.rangeReads;AiCompactPublication.prefix(f.p,f.r,1);int baseline=f.r.rangeReads-startReads;
+            int startGroups=f.r.groupReads;AiPackedObservedPublication.packedPrefix(f.p,f.r,1,0,0);int grouped=f.r.groupReads-startGroups;
+            check(baseline==f.p.parts.size()&&grouped<baseline);
+            List<AiStagePlan.Chunk> chunks=AiPackedObservedPublication.batch(f.p,1,0);f.r.writeBatch(chunks);
+            int next=1+chunks.size();AiPackedObservedPublication.packedPrefix(f.p,f.r,next,0,0);
+            AiStagePlan.Chunk first=chunks.get(0);List<String> old=f.r.data.get(first.sheet).get(first.start);List<String> bad=new ArrayList<>(old);bad.set(0,"unexpected");
+            f.r.data.get(first.sheet).set(first.start,bad);refuse(()->AiPackedObservedPublication.packedPrefix(f.p,f.r,next,0,0));f.r.data.get(first.sheet).set(first.start,old);
+            if(next<f.p.total()-1){AiStagePlan.Chunk tail=f.p.chunk(next);List<String> blank=f.r.data.get(tail.sheet).get(tail.start);List<String> dirty=new ArrayList<>(blank);dirty.set(0,"unexpected");f.r.data.get(tail.sheet).set(tail.start,dirty);refuse(()->AiPackedObservedPublication.packedPrefix(f.p,f.r,next,0,0));f.r.data.get(tail.sheet).set(tail.start,blank);}
+            System.out.printf("R154 exact blank-prefix read requests %d -> %d; confirmed and unwritten range edits rejected PASS%n",baseline,grouped);
+        }
+    }
     /** Test-only snapshot of the fictional remote workbook, independent of the
      * client journal. No credentials, real rows, or Java deserialization. */
     static void saveRemote(Remote r,AiCompactPublication.Plan p,File file)throws IOException{
@@ -113,7 +127,7 @@ public final class AiPackedBatchTest {
     public static void main(String[] args)throws Exception{
         if(args.length==2&&args[0].equals("seed-restart")){seedRestart(new File(args[1]),AiCompactPublicationTest.Journal::new);return;}
         if(args.length==2&&args[0].equals("recover-restart")){recoverRestart(new File(args[1]),AiCompactPublicationTest.Journal::new);return;}
-        groupedReadback();
+        groupedReadback();groupedPrefix(args.length>0);
         faults();int baselinePosts,baselineChecks;String baselinePointer;
         try(Fixture baseline=new Fixture(args.length>0)){baseline.r.batchEnabled=false;baseline.r.fail=1;refuse(baseline::start);baseline.resume();baseline.complete();baselinePosts=baseline.r.posts;baselineChecks=baseline.r.sourceChecks;baselinePointer=baseline.p.pointer;}
         try(Fixture f=new Fixture(args.length>0)){f.r.fault=1;refuse(f::start);check(f.j.load().pendingCount>1);f.resume();f.complete();check(f.r.maxBatch<=4&&f.r.maxBytes<=AiStagePlan.BATCH_RAW_BYTES&&f.r.batches<f.p.parts.size());check(f.r.posts<baselinePosts&&f.r.sourceChecks<baselineChecks&&f.p.pointer.equals(baselinePointer));System.out.printf(Locale.ROOT,"R151 %s data_chunks=%d data_batches=%d total_posts=%d source_checks_including_recovery_and_replay=%d baseline_posts=%d baseline_source_checks=%d max_batch=%d max_raw_bytes=%d assertions=%d PASS%n",args.length>0?"production-shape":"small",f.p.parts.size(),f.r.batches,f.r.posts,f.r.sourceChecks,baselinePosts,baselineChecks,f.r.maxBatch,f.r.maxBytes,assertions);}

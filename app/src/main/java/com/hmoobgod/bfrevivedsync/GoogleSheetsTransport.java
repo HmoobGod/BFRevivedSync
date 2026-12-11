@@ -201,11 +201,15 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     /** Native foreground wire adapter, restricted to injected private acceptance
      * fixtures. Never a production capability or authorization grant. */
     AiStageSheetsBackend.CompactWriteSession compactForegroundFixture(java.io.File dir,int pointerId,byte[] checkpoint,String scope)throws IOException{
+        return compactForegroundFixture(dir,pointerId,checkpoint,scope,null);
+    }
+    AiStageSheetsBackend.CompactWriteSession compactForegroundFixture(java.io.File dir,int pointerId,byte[] checkpoint,String scope,Map<?,?> candidate)throws IOException{
         if(connections==LIVE_CONNECTION||!foregroundAi||!observedRevisions||!TrackerBinding.PRIVATE_ACCEPTANCE||!"BFRevivedAcceptanceFixture".equals(trackerId)||checkpoint==null)
             throw new IOException("Compact foreground fixture is not authorized");
         R80BulkIndex index=R80BulkIndex.decodeLocalCheckpoint(checkpoint,trackerId,scope);
         if(!index.canReuseProjection(R88Projection.digest(index.projection()),index.version()))throw new IOException("Compact source checkpoint is unverified");
         String source=AiStageJson.digest(checkpoint);
+        if(candidate!=null){AiStageJson.require(source.equals(candidate.get("source_sha256")),"compact source digest binding");AiForegroundStage.verifyCompactLogicalSource(index,candidate);}
         return foregroundStageBackend(source,index).compactForegroundFixtureWriter(dir,pointerId,additions->{
             List<AiStagePlan.Grid> grids=new ArrayList<>();for(AiCompactBundle.Grid g:additions)grids.add(new AiStagePlan.Grid(g.id,g.rows,g.cols,g.owner));
             createAiStageGrids(grids); // Existing eight-grid bound remains in force.
