@@ -506,6 +506,11 @@ final class AndroidStageProtocol {
             assertTrue(AiBackgroundPublication.resumeAuthorized(context,tracker,scope,retry,()->{}));
             assertNull(AiForegroundStage.pendingScope(context,tracker));assertEquals(expected,sheet.foregroundPointer());
             assertEquals(1,sheet.aiAllocations());assertEquals(1,sheet.aiPointerWrites());assertNotNull(ProvisionalCheckpointFile.aiStageReceipt(context).read());
+            // The observed mock revision stays unchanged across allocation/RAW writes.
+            // The retained source must therefore match the exact published digest.
+            byte[] retained=ProvisionalCheckpointFile.bulkIndex(context).read();
+            assertEquals(R151PackedLedgerFixture.REVISION,R80BulkIndex.decodeLocalCheckpoint(retained,tracker,scope).version());
+            assertEquals(AiManifestAndroidDecoder.decode(expected).get("source_sha256"),AiStageJson.digest(retained));retained=null;
             int writes=sheet.writes(),reads=sheet.reads();GoogleSheetsTransport unchanged=sheet.transport();unchanged.enableSegmentedLifecycleFixture();
             assertEquals("AI tables unchanged and verified.",new AiForegroundStage(context,unchanged,tracker,scope).publishLatest());
             assertEquals(writes,sheet.writes());assertEquals(R151PackedLedgerFixture.ROWS,sheet.ledger().size());

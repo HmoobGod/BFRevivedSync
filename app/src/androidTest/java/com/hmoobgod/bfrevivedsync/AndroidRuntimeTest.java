@@ -1195,16 +1195,22 @@ public final class AndroidRuntimeTest {
         org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
         SpreadsheetFixture sheets=new SpreadsheetFixture(true,true);
         sheets.capacityFixtureHeadroom(1);
-        GoogleSheetsTransport transport=sheets.transport();transport.verifyAiDestination();
+        Context context=instrumentation.getTargetContext();
+        ProvisionalCheckpointFile.bulkIndex(context).delete();ProvisionalCheckpointFile.projectionReceipt(context).delete();GoogleSheetsTransport.clearBulkIndex();
+        try{
+        GoogleSheetsTransport transport=combinedTransport(context,sheets);transport.verifyAiDestination();
         List<List<String>> original=sheets.ledger();String pointer=sheets.foregroundPointer();
         AiWorkbookCapacity.Exceeded e=org.junit.Assert.assertThrows(AiWorkbookCapacity.Exceeded.class,
             ()->new SheetsWriter(transport).publishBulk(R86MembershipTest.snapshot(100,1,3)));
         assertEquals(9999999L,e.allocated);assertTrue(e.additional>1);
         assertEquals(0,sheets.writes());assertEquals(original,sheets.ledger());assertEquals(pointer,sheets.foregroundPointer());
         sheets.capacityFixtureHeadroom(20000);
-        GoogleSheetsTransport retry=sheets.transport();retry.verifyAiDestination();
+        GoogleSheetsTransport retry=combinedTransport(context,sheets);retry.verifyAiDestination();
         assertEquals(SheetsWriter.Outcome.WRITTEN,new SheetsWriter(retry).publishBulk(R86MembershipTest.snapshot(101,1,3)));
         assertTrue(sheets.appends()>0);assertEquals(1,sheets.rosterWrites());
+        assertNull(ProvisionalCheckpointFile.projectionReceipt(context).read());
+        assertNotNull(ProvisionalCheckpointFile.bulkIndex(context).read());
+        }finally{ProvisionalCheckpointFile.bulkIndex(context).delete();ProvisionalCheckpointFile.projectionReceipt(context).delete();GoogleSheetsTransport.clearBulkIndex();}
     }
     @Test public void privateSegmentedLifecycleRecovery() throws Exception {
         org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);

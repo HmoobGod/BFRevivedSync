@@ -169,13 +169,20 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     boolean usesObservedRevisions() { return observedRevisions; }
 
     String retainAfterAi(R80BulkIndex index, long verifiedRevision) {
+        return retainAfterAi(index,verifiedRevision,null);
+    }
+    String retainSegmentedAfterAi(R80BulkIndex.LocalCheckpoint source,long verifiedRevision){
+        return retainAfterAi(source.index,verifiedRevision,source);
+    }
+    private String retainAfterAi(R80BulkIndex index,long verifiedRevision,R80BulkIndex.LocalCheckpoint original){
         if (!foregroundAi || indexFile == null || index.writes() != 0 || verifiedRevision < index.version()
             || (!observedRevisions && verifiedRevision == index.version())) return "";
         try {
             // The publisher has verified the source and its managed destinations.
             if (revision() != verifiedRevision) return "";
-            index.version(verifiedRevision);
-            byte[] saved = index.encodeCheckpoint(trackerId);
+            byte[] saved;
+            if(original!=null)saved=original.retain(verifiedRevision);
+            else{index.version(verifiedRevision);saved=index.encodeCheckpoint(trackerId);}
             indexFile.write(saved);
             rememberIndex(index);
             return AiStageJson.digest(saved);
@@ -254,7 +261,8 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     }
     SegmentedReceipt verifySegmentedUnchanged(java.io.File dir,byte[] checkpoint,String scope)throws IOException{
         AiStageJson.require(segmentedFixture&&checkpoint!=null,"segmented unchanged fixture binding");
-        R80BulkIndex index=R80BulkIndex.decodeLocalCheckpoint(checkpoint,trackerId,scope);
+        R80BulkIndex.LocalCheckpoint original=new R80BulkIndex.LocalCheckpoint(checkpoint,trackerId,scope);
+        R80BulkIndex index=original.index;
         AiStageJson.require(index.canReuseProjection(R88Projection.digest(index.projection()),index.version()),"segmented unchanged checkpoint unverified");
         AiStageSheetsBackend backend=foregroundStageBackend(AiStageJson.digest(checkpoint),index);
         int pointer=AiForegroundStage.pointerId(backend.inspectFresh().grids);
@@ -270,7 +278,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                 if(AiCompactBundle.num(ref.get("rows"))!=rows.size()||AiCompactBundle.num(ref.get("cols"))!=rows.get(0).size()||!AiStagePlan.tableDigest(rows).equals(ref.get("sha256")))return null;
             }
             reader.verifyBoundSource(before);
-            return new SegmentedReceipt(before.pointer,before.revision,retainAfterAi(index,before.revision));
+            return new SegmentedReceipt(before.pointer,before.revision,retainSegmentedAfterAi(original,before.revision));
         }
     }
 

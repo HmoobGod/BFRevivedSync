@@ -50,6 +50,9 @@ for path in Path(sys.argv[1]).glob('*.zip'):
     print('R161 Python independent ZIP verification:',path.name,verify(path,file_digest(path),source)['verified_rows'])
 PY161
 
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R162StableReceiptTest.java
+java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R162StableReceiptTest
+
 bash offline/ai/test-compact-publication.sh
 
 javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai" -cp "$tmp/classes" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiPackedDetailsTest.java

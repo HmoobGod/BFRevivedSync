@@ -231,6 +231,38 @@ final class R80BulkIndex {
     static R80BulkIndex decodeLocalCheckpoint(byte[] bytes,String tracker,String scope)throws IOException{
         return readCheckpoint(bytes,tracker,scope,0);
     }
+    /** A locally validated checkpoint and its exact original bytes. The caller
+     * must independently verify the remote source before retaining it. HashMap
+     * serialization order is not a canonical source identity: a decode/encode
+     * round trip can change bytes even when all logical fields are identical. */
+    static final class LocalCheckpoint {
+        final R80BulkIndex index;
+        private final byte[] original;
+        private final long originalRevision;
+        private final int originalRows;
+        private final byte[] originalChecksum,originalHistory;
+        private final String tracker,originalProjection;
+        LocalCheckpoint(byte[] bytes,String tracker,String scope)throws IOException{
+            this.index=decodeLocalCheckpoint(bytes,tracker,scope);this.original=bytes;
+            this.originalRevision=index.version();this.originalRows=index.lastRow();this.tracker=tracker;
+            this.originalChecksum=Arrays.copyOfRange(bytes,bytes.length-32,bytes.length);
+            this.originalHistory=index.historyDigest.clone();this.originalProjection=index.projectionProof();
+        }
+        byte[] retain(long verifiedRevision)throws IOException{
+            if(index.writes()!=0||index.version()!=originalRevision||verifiedRevision<originalRevision||
+                    index.lastRow()!=originalRows||!MessageDigest.isEqual(originalHistory,index.historyDigest)||
+                    !originalProjection.equals(index.projectionProof()))
+                throw new IOException("checkpoint receipt source or revision changed");
+            MessageDigest proof=AiStageJson.sha256();proof.update(original,0,original.length-32);
+            if(!MessageDigest.isEqual(originalChecksum,proof.digest())||
+                    !MessageDigest.isEqual(originalChecksum,Arrays.copyOfRange(original,original.length-32,original.length)))
+                throw new IOException("checkpoint receipt bytes changed");
+            // An observed revision may remain stable after acknowledged writes.
+            // Keep the exact source SHA in that case, not a reserialized map.
+            if(verifiedRevision==originalRevision)return original;
+            index.version(verifiedRevision);return index.encodeCheckpoint(tracker);
+        }
+    }
     private static R80BulkIndex readCheckpoint(byte[] bytes,String tracker,String scope,long expectedVersion)throws IOException{
         if(bytes==null||bytes.length<36||bytes.length>CHECKPOINT_LIMIT)throw new IOException("index checkpoint size");
         int payloadLength = bytes.length - 32;

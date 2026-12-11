@@ -60,8 +60,8 @@ final class AiSegmentedForeground {
             AiCompactPublication.publishObserved(plan,session,journal);
         }
         AiStagedPublisher.Progress done=journal.load();require(done!=null&&!done.pending&&done.next==plan.total()&&plan.fingerprint.equals(done.plan),"segmented completion not verified");
-        R80BulkIndex verified=R80BulkIndex.decodeLocalCheckpoint(checkpoint,tracker,scope);
-        String retained=transport.retainAfterAi(verified,done.revision);
+        R80BulkIndex.LocalCheckpoint verified=new R80BulkIndex.LocalCheckpoint(checkpoint,tracker,scope);
+        String retained=transport.retainSegmentedAfterAi(verified,done.revision);
         // No success cache if the optional index refresh failed. The
         // remote publication is already exact; the next run re-proves it.
         saveReceipt(plan.pointer,done.revision,retained);
