@@ -107,7 +107,9 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         summary.append("\nRevision samples: ").append(revisions).append("; write accounting: ").append(revisionAccounting).append(".");
         summary.append("\nPacing wait ").append(pacingNanos/1000000).append(" ms; projection construction ").append(projectionBuildNanos/1000000).append(" ms; local checkpoint ").append(checkpointNanos/1000000).append(" ms (").append(diskState).append(").");
         summary.append("\nProjection plan: ").append(projectionPlan).append("; receipt: ").append(projectionReceiptState).append("; post-publication cache: ").append(projectionCache).append("; pre-append roster: ").append(preAppendProjection).append(".");
-        summary.append("\nGrouped ledger fallback: ").append(literalGroupFallback).append(".");
+        summary.append("\nGrouped ledger fallback: ").append(literalGroupFallback).append("; window ")
+            .append(literalWindow.singles()?"single pages":literalWindow.page()+" rows per range")
+            .append("; reductions ").append(literalWindow.reductions()).append(".");
         for(Map.Entry<String,long[]> entry:stages.entrySet()){long[] s=entry.getValue();summary.append("\n").append(entry.getKey()).append(": ").append(s[0]).append(" requests, ").append(s[1]/1000000).append(" ms, ").append(s[2]).append(" failed.");}
         return summary.toString();
     }
@@ -413,11 +415,11 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         if(connections==LIVE_CONNECTION)throw new IllegalStateException("Live heap policy cannot be overridden");
         ledgerGrouping=Objects.requireNonNull(sample);
     }
-    private boolean literalGroupsDisabled;
+    private final PagedSheetRead.AdaptiveWindow literalWindow=new PagedSheetRead.AdaptiveWindow(R85HistoryRead.RAW_PAGE);
     private String literalGroupFallback="none";
     private void visitLiteralHistory(PagedSheetRead.Visitor visitor)throws IOException{
-        PagedSheetRead.visitGrouped(gridRows(),R85HistoryRead.RAW_PAGE,
-            (a,b)->readRawRange("A"+a+":L"+b,false,true),this::readLiteralHistoryPages,()->!literalGroupsDisabled&&ledgerGrouping.getAsBoolean(),visitor);
+        PagedSheetRead.visitAdaptiveGrouped(gridRows(),R85HistoryRead.RAW_PAGE,
+            (a,b)->readRawRange("A"+a+":L"+b,false,true),this::readLiteralHistoryPages,ledgerGrouping,literalWindow,visitor);
     }
     private List<List<List<String>>> readLiteralHistoryPages(List<R89ReadBatch.Range> ranges)throws IOException{
         if(ranges.isEmpty()||ranges.size()>R89ReadBatch.HISTORY_GROUP)throw new IOException("Invalid raw grouped range");
@@ -431,7 +433,6 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         try{return request("GET",url.toString(),null,"raw history grouped",R89ReadBatch.HISTORY_TIMEOUT,
             in->R115LiteralStream.parse(R115LiteralStream.bounded(in,R89ReadBatch.HISTORY_GROUP_BYTES),trackerId,ranges));}
         catch(PagedSheetRead.TooLarge|SocketTimeoutException bounded){
-            literalGroupsDisabled=true;
             literalGroupFallback=bounded instanceof PagedSheetRead.TooLarge?"response size limit":"request timeout";
             throw bounded;
         }

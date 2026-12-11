@@ -61,6 +61,48 @@ public final class PagedSheetRead {
         }
         if(scan.result.isEmpty())throw new IOException("Managed header missing");
     }
+    /** Learn a smaller bounded request window across exact scans in one transport.
+     * A failed group is never admitted, and the next read starts at the same row. */
+    static final class AdaptiveWindow {
+        private final int initial;
+        private int page;
+        private boolean singles;
+        private int reductions;
+        AdaptiveWindow(int initial){
+            if(initial<4||initial>20000)throw new IllegalArgumentException("group window");
+            this.initial=initial;this.page=initial;
+        }
+        int page(){return page;}
+        boolean singles(){return singles;}
+        int reductions(){return reductions;}
+        void reduce(){
+            reductions++;
+            int smaller=page*3/4;
+            // Below half the original page, two ranges offer no request-count gain.
+            if(smaller<=initial/2){singles=true;return;}
+            page=smaller;
+        }
+    }
+    static void visitAdaptiveGrouped(int gridRows,int page,Reader reader,GroupReader grouped,
+            java.util.function.BooleanSupplier allowGroup,AdaptiveWindow window,Visitor visitor)throws IOException{
+        if(gridRows<1||gridRows>MAX_ROWS||page<4||page>20000||window.initial!=page)
+            throw new IOException("Invalid managed grid row count or page size");
+        PagedSheetRead scan=new PagedSheetRead(Collections.emptySet(),Objects.requireNonNull(reader),Objects.requireNonNull(visitor));
+        for(int start=1;start<=gridRows;){
+            if(window.singles()||!allowGroup.getAsBoolean()||gridRows-start+1<=page){
+                int last=Math.min(gridRows,start+page-1);
+                scan.range(start,last);start=last+1;continue;
+            }
+            List<R89ReadBatch.Range> ranges=R89ReadBatch.ranges(start,gridRows,window.page(),R89ReadBatch.HISTORY_GROUP);
+            List<List<List<String>>> pages;
+            try{pages=grouped.read(ranges);}
+            catch(TooLarge|java.net.SocketTimeoutException bounded){window.reduce();continue;}
+            R89ReadBatch.checkShape(ranges,pages,false);
+            for(int i=0;i<ranges.size();i++)scan.acceptRows(ranges.get(i).first,ranges.get(i).last,pages.get(i));
+            start=ranges.get(ranges.size()-1).last+1;
+        }
+        if(scan.result.isEmpty())throw new IOException("Managed header missing");
+    }
     private void range(int start,int end)throws IOException{
         List<List<String>> rows;
         try{rows=reader.read(start,end);}catch(TooLarge e){

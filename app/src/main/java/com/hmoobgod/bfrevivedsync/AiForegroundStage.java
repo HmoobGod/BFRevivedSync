@@ -208,6 +208,14 @@ final class AiForegroundStage {
             additions.add(grid);
             layout.add(grid);
         }
+        // Fail before creating a journal or allocating any grid. Include exact
+        // current and proposed cell budgets without exposing account values.
+        long allocated=0, added=0;
+        for (AiStagePlan.Grid grid : observed.grids)
+            allocated=AiWorkbookCapacity.addGrid(allocated,grid.rows,grid.cols);
+        for (AiStagePlan.Grid grid : additions)
+            added=AiWorkbookCapacity.addGrid(added,grid.rows,grid.cols);
+        AiWorkbookCapacity.require(allocated,added);
         Intent intent = new Intent(tracker, scope, source, revision, generation, pointer, oldPointer,
             AiStagePlan.sortedGrids(layout), targets);
         // Validate the full allocation and publication before sending any new sheet request.

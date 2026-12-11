@@ -31,7 +31,7 @@ final class AiStagePlan {
     static final int BATCH_RAW_BYTES = 1_800_000;
     static final int VERIFY_CHUNKS = 8;
     static final int VERIFY_CELLS = 90_000;
-    private static final long BOOK_CELLS = 10_000_000;
+    private static final long BOOK_CELLS = AiWorkbookCapacity.LIMIT;
     private static final String SCHEMA = "bf-ai-stage-v1";
     private static final String INCREMENTAL_SCHEMA = "bf-ai-stage-v2";
     private static final Pattern COPY_ID = Pattern.compile("[1-9][0-9]{0,31}");

@@ -29,4 +29,7 @@ java -Xmx96m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiCompactDetailsTest
 javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiCompactBundleTest.java
 java -Xmx64m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiCompactBundleTest
 
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R148CapacityWindowTest.java
+java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R148CapacityWindowTest
+
 bash offline/ai/test-compact-publication.sh

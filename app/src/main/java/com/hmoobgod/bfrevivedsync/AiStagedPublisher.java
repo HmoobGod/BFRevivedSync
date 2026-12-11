@@ -88,14 +88,24 @@ final class AiStagedPublisher {
         return new PublicationFailure(phase, error);
     }
 
+    static boolean capacityBlocked(Throwable error) {
+        return error instanceof AiWorkbookCapacity.Exceeded ||
+            (error instanceof PublicationFailure && error.getCause() instanceof AiWorkbookCapacity.Exceeded);
+    }
+
     static String failureDetail(Throwable error) {
         if (error instanceof QuotaRejected) return "AI stage write rejected by the Sheets quota.";
         if (error instanceof RevisionNotSettled) return "AI readback revision changed repeatedly. Pending write retained.";
         if (!(error instanceof PublicationFailure)) return null;
         PublicationFailure failure = (PublicationFailure) error;
+        if (failure.getCause() instanceof AiWorkbookCapacity.Exceeded)
+            return "AI publication stopped at " + failure.phase + ". " + failure.getCause().getMessage();
         String detail = failure.getCause().getMessage();
         if (detail != null) {
             switch (detail) {
+                case "workbook allocated cell cap":
+                case "export cell cap":
+                case "AI publication needs verified roster readback":
                 case "Read-only revision proof did not settle":
                 case "AI allocation base changed":
                 case "AI grid visibility changed":

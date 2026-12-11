@@ -233,24 +233,35 @@ public final class AndroidRuntimeTest {
         return R115LiteralStream.parse(new java.io.ByteArrayInputStream(json.getBytes(java.nio.charset.StandardCharsets.UTF_8)),"fixture",ranges);
     }
 
+    @Test public void capacityFailureIsSafeAndActionable() throws Exception {
+        IOException blocked=org.junit.Assert.assertThrows(AiWorkbookCapacity.Exceeded.class,
+            ()->AiWorkbookCapacity.require(9_400_000L,1_040_000L));
+        IOException wrapped=AiStagedPublisher.during("verified source and plan",blocked);
+        assertTrue(AiStagedPublisher.capacityBlocked(wrapped));
+        String label=AiStagedPublisher.failureDetail(wrapped);
+        assertTrue(label.contains("9400000 allocated, 1040000 additional needed, limit 10000000"));
+        assertTrue(label.contains("Existing AI pointer and grids retained"));
+        assertFalse(AiStagedPublisher.capacityBlocked(new IOException("arbitrary error")));
+    }
+
     @Test public void productionSizedLiteralLedgerBenchmark() throws Exception {
         List<List<String>> rows=R103LedgerFixture.rows();
         String single=benchmarkLedger("production-ledger-single",rows,false,false,27,()->true);
         String grouped=benchmarkLedger("production-ledger-grouped",rows,true,false,14,()->true);
         assertEquals("Complete literal checkpoint differs",single,grouped);
-        String recovered=benchmarkLedger("production-ledger-fallback",rows,true,true,28,()->true);
+        String recovered=benchmarkLedger("production-ledger-fallback",rows,true,true,26,()->true);
         assertEquals("Fallback must preserve complete literal checkpoint",single,recovered);
         SpreadsheetFixture oversized=new SpreadsheetFixture(false,true);
         oversized.seedBenchmarkLedger(rows,R103LedgerFixture.GRID_ROWS);
         oversized.groupedReadFaults(SpreadsheetFixture.GroupedReadFault.OVERSIZE);
         GoogleSheetsTransport bounded=oversized.transport();bounded.fixtureLedgerGrouping(()->true);
         R80BulkIndex first=bounded.readBulkIndex(R103LedgerFixture.SCOPE);
-        assertEquals(28,oversized.ledgerReadRequests());assertEquals(1,oversized.groupedFaults());
+        assertEquals(19,oversized.ledgerReadRequests());assertEquals(1,oversized.groupedFaults());
         assertEquals(single,AiStageJson.digest(first.encodeCheckpoint(SpreadsheetFixture.TRACKER)));
         first=null;
         oversized.advanceDuringNextLedgerRead();
         R80BulkIndex second=bounded.readBulkIndex(R103LedgerFixture.SCOPE);
-        assertEquals(28+54,oversized.ledgerReadRequests());assertEquals(1,oversized.groupedFaults());
+        assertEquals(19+36,oversized.ledgerReadRequests());assertEquals(1,oversized.groupedFaults());
         assertEquals(235L,second.version());R103LedgerFixture.checkIndex(second);
         assertEquals(0,oversized.writes());
         second=null;bounded=null;oversized=null;
@@ -288,7 +299,7 @@ public final class AndroidRuntimeTest {
         long elapsed=SystemClock.elapsedRealtime()-start;
         Debug.getMemoryInfo(memory);
         assertEquals(234L,index.version());
-        assertEquals(27,sheets.ledgerPageReads());
+        assertEquals(faults?48:27,sheets.ledgerPageReads());
         if(expectedReads>=0)assertEquals(expectedReads,sheets.ledgerReadRequests());
         else {
             assertTrue(sheets.ledgerReadRequests()>=14&&sheets.ledgerReadRequests()<=27);
@@ -297,7 +308,7 @@ public final class AndroidRuntimeTest {
             }
         }
         assertTrue(sheets.largestResponseBytes() < R89ReadBatch.HISTORY_GROUP_BYTES);
-        assertEquals(sheets.ledgerReadRequests()+3,sheets.reads());assertEquals(0,sheets.writes());assertEquals(faults?1:0,sheets.groupedFaults());
+        assertEquals(sheets.ledgerReadRequests()+3,sheets.reads());assertEquals(0,sheets.writes());assertEquals(faults?2:0,sheets.groupedFaults());
         R103LedgerFixture.checkIndex(index);
         String proof=AiStageJson.digest(index.encodeCheckpoint(SpreadsheetFixture.TRACKER));
         Log.i("BF-Sync-Benchmark",phase+" rows="+index.lastRow()+" fields="+index.fieldCount()

@@ -2451,7 +2451,7 @@ public final class MainActivity extends Activity {
         status.setText(categories!=null?"Verifying destination and uploading captured categories...":provisional!=null?"Verifying destination and uploading provisional details...":uploadAccount==null?"Checking sync tab header...":"Verifying destination and uploading saved snapshots...");
         new Thread(()->{
             String message,compact=null;
-            boolean verified=false,problem=true,recoveredAi=false;
+            boolean verified=false,problem=true,recoveredAi=false,capacityBlocked=false;
             final boolean bulkOperation=provisional!=null&&R73BulkData.SOURCE.equals(provisional.rows().get(0).get(10));
             final AiForegroundStage ai=bulkOperation&&transport.foregroundAiEnabled()
                 ?new AiForegroundStage(getApplicationContext(),transport,target,provisional.rows().get(0).get(1)):null;
@@ -2539,13 +2539,14 @@ public final class MainActivity extends Activity {
             }catch(SheetsRateLimit limited){problem=true;compact=null;message=limited.status()+(bulkOperation?" "+bulkProgress.summary()+" Tap Sync All again after the pause to reconcile existing rows.":"");}
             catch(java.io.IOException|RuntimeException e){
                 problem=true;compact=null;
+                capacityBlocked=AiStagedPublisher.capacityBlocked(e);
                 String failure=AiStagedPublisher.failureDetail(e);
                 if(failure==null)failure=R79BulkUpload.failure(e,transport.attemptedWrite());
-                message=bulkOperation?failure+" "+bulkProgress.summary()+(transport.attemptedWrite()?" Committed rows retained. Tap Sync All to reconcile before any new append.":" Existing history retained. Tap Sync All to retry."):"Tracker operation failed or could not be confirmed. Saved history retained. Verify OAuth, per-file grant and Sheets API.";
+                message=bulkOperation?failure+" "+bulkProgress.summary()+(capacityBlocked?" Confirmed history retained. Do not retry until workbook capacity is resolved.":transport.attemptedWrite()?" Committed rows retained. Tap Sync All to reconcile before any new append.":" Existing history retained. Tap Sync All to retry."):"Tracker operation failed or could not be confirmed. Saved history retained. Verify OAuth, per-file grant and Sheets API.";
             }
             finally{STORE_WORK.set(false);}
             if(problem&&recoveredAi)message+="\nPrevious AI publication recovered and verified. Current capture reconciliation is not confirmed.";
-            if(problem&&ai!=null&&transport.usesLiveForegroundAi()){
+            if(problem&&!capacityBlocked&&ai!=null&&transport.usesLiveForegroundAi()){
                 try{AiBackgroundPublication.schedule(getApplicationContext(),target);}
                 catch(RuntimeException unavailable){message+="\nBackground retry was unavailable. Use Sync All to resume.";}
             }
