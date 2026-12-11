@@ -241,7 +241,7 @@ public final class AndroidRuntimeTest {
         String label=AiStagedPublisher.failureDetail(wrapped);
         assertTrue(label.contains("9400000 allocated, 1040000 additional needed, limit 10000000"));
         assertTrue(label.contains("Existing AI pointer and grids retained"));
-        assertFalse(AiStagedPublisher.capacityBlocked(new IOException("arbitrary error")));
+        assertTrue(!AiStagedPublisher.capacityBlocked(new IOException("arbitrary error")));
     }
 
     @Test public void productionSizedLiteralLedgerBenchmark() throws Exception {
