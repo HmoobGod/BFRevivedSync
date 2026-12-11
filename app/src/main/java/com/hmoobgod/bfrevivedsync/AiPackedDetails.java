@@ -53,12 +53,31 @@ final class AiPackedDetails {
     /** Decoder is a bounded strict array-of-string-arrays parser supplied by the
      * caller. Sink is provisional until the entire physical/logical proof passes. */
     static void verify(List<List<String>> packed,int count,String logicalSha,String physicalSha,Decoder decoder,Sink sink)throws IOException{
-        require(packed!=null&&!packed.isEmpty()&&PHYSICAL_HEADER.equals(packed.get(0))&&(long)packed.size()*3<=MAX_CELLS&&count>0&&(long)count*6<=MAX_CELLS&&validHash(logicalSha)&&validHash(physicalSha),"packed descriptor");
-        require(decoder!=null,"packed decoder");HashRows h=new HashRows();Set<String> seen=new HashSet<>();String prev=null;List<String> parts=new ArrayList<>();long bytes=0,total=2;
-        for(int i=1;i<packed.size();i++){List<String> row=packed.get(i);require(row!=null&&row.size()==3,"packed physical width");for(Object cell:row)require(literal(cell),"packed physical literal");
-            total+=encode(row).length+1;require(total<=MAX_BYTES,"packed physical bytes");String k=row.get(0),p=row.get(1),text=row.get(2);
-            if(!k.equals(prev)){decode(prev,parts,decoder,h,count,sink);require(seen.size()<MAX_GROUPS+1&&seen.add(k),"duplicate packed group");parts.clear();bytes=0;prev=k;}
-            int len=text.getBytes(StandardCharsets.UTF_8).length;bytes+=len;require(p.equals(Integer.toString(parts.size()))&&len>0&&len<=PART_BYTES&&bytes<=MAX_GROUP_BYTES,"packed part order or bound");parts.add(text);}
-        decode(prev,parts,decoder,h,count,sink);require(h.rows==count&&h.finish().equals(logicalSha)&&physicalHash(packed).equals(physicalSha),"packed exact digest");
+        require(packed!=null,"packed rows");
+        verify((start,n,out)->{for(int i=start;i<start+n;i++)out.row(packed.get(i));},packed.size(),count,logicalSha,physicalSha,decoder,sink);
+    }
+    /** Stream physical pages and retain only the current copy group. The physical
+     * digest is accumulated in the same pass; no full packed or expanded table. */
+    static long verify(Rows packed,int physicalRows,int count,String logicalSha,String physicalSha,Decoder decoder,Sink sink)throws IOException{
+        require(packed!=null&&physicalRows>0&&(long)physicalRows*3<=MAX_CELLS&&count>0&&(long)count*6<=MAX_CELLS&&validHash(logicalSha)&&validHash(physicalSha),"packed descriptor");
+        require(decoder!=null,"packed decoder");
+        final class Reader implements Sink {
+            final HashRows h=new HashRows();final java.security.MessageDigest physical=sha256();final Set<String> seen=new HashSet<>();final List<String> parts=new ArrayList<>();String prev;long bytes,total=2;int n,limit;
+            Reader(){physical.update((byte)'[');}
+            public void row(List<String> row)throws IOException{
+                require(n<limit&&row!=null&&row.size()==3,"packed physical width or count");for(Object cell:row)require(literal(cell),"packed physical literal");
+                byte[] encoded=encode(row);total+=encoded.length+(n==0?0:1);require(total<=MAX_BYTES,"packed physical bytes");if(n!=0)physical.update((byte)',');physical.update(encoded);
+                if(n++==0){require(PHYSICAL_HEADER.equals(row),"packed physical header");return;}
+                String k=row.get(0),part=row.get(1),text=row.get(2);
+                if(!k.equals(prev)){decode(prev,parts,decoder,h,count,sink);require(seen.size()<MAX_GROUPS+1&&seen.add(k),"duplicate packed group");parts.clear();bytes=0;prev=k;}
+                int len=text.getBytes(StandardCharsets.UTF_8).length;bytes+=len;require(part.equals(Integer.toString(parts.size()))&&len>0&&len<=PART_BYTES&&bytes<=MAX_GROUP_BYTES,"packed part order or bound");parts.add(text);
+            }
+            long finish()throws IOException{decode(prev,parts,decoder,h,count,sink);physical.update((byte)']');require(n==physicalRows&&h.rows==count&&h.finish().equals(logicalSha)&&R90Fast.hex(physical.digest()).equals(physicalSha),"packed exact digest");return h.bytes;}
+        }
+        Reader r=new Reader();
+        // Payload is bounded by 8KB UTF-8 per part. Keep response size bounded
+        // even with escaped JSON and worst-case text rather than 1200 rows/page.
+        for(int start=0;start<physicalRows;){int n=Math.min(64,physicalRows-start);r.limit=start+n;packed.read(start,n,r);require(r.n==r.limit,"packed page count");start+=n;}
+        return r.finish();
     }
 }

@@ -242,6 +242,7 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
                 for(List<String> row:rows)sink.row(row);
             };
         }
+        @Override public AiPackedDetails.Decoder packedDecoder(){return AiPackedAndroidDecoder::group;}
         @Override public AiCompactDetails.Rows physical(AiCompactBundle.Grid grid,String sha)throws IOException{
             require(!closed&&observed!=null,"compact observation required");
             AiCompactSpool spool=spoolCompactSource(dir,new AiStagePlan.Grid(grid.id,grid.rows,grid.cols,grid.owner),sha,observed.revision);

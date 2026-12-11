@@ -35,6 +35,7 @@ final class AiCompactBundle {
         Observation inspect() throws IOException;
         Rows rows(int sheet) throws IOException;
         default Rows physical(Grid grid,String sha)throws IOException{return rows(grid.id);}
+        default AiPackedDetails.Decoder packedDecoder()throws IOException{throw new IOException("packed decoder unavailable");}
     }
     static final class Result {
         final State state; final Verified details; final Observation observed;
@@ -45,15 +46,15 @@ final class AiCompactBundle {
             return AiCompactDetails.plan(state,details.sources,state.receipt(),state.pointer,state.source,state.revision,target,count,sha,alias,parent,source,revision,true,otherCells);
         }
     }
-    private static Map<?,?> map(Object x)throws IOException{require(x instanceof Map,"object");return (Map<?,?>)x;}
-    private static List<?> list(Object x)throws IOException{require(x instanceof List,"array");return (List<?>)x;}
-    private static String str(Object x)throws IOException{require(literal(x),"literal");return (String)x;}
-    private static String hash(Object x)throws IOException{String s=str(x);require(validHash(s),"hash");return s;}
-    private static long num(Object x)throws IOException{require(x instanceof Integer||x instanceof Long,"integer");return ((Number)x).longValue();}
-    private static int integer(Object x)throws IOException{long n=num(x);require(n>=0&&n<=Integer.MAX_VALUE,"integer bounds");return (int)n;}
+    static Map<?,?> map(Object x)throws IOException{require(x instanceof Map,"object");return (Map<?,?>)x;}
+    static List<?> list(Object x)throws IOException{require(x instanceof List,"array");return (List<?>)x;}
+    static String str(Object x)throws IOException{require(literal(x),"literal");return (String)x;}
+    static String hash(Object x)throws IOException{String s=str(x);require(validHash(s),"hash");return s;}
+    static long num(Object x)throws IOException{require(x instanceof Integer||x instanceof Long,"integer");return ((Number)x).longValue();}
+    static int integer(Object x)throws IOException{long n=num(x);require(n>=0&&n<=Integer.MAX_VALUE,"integer bounds");return (int)n;}
     private static int uint(String x)throws IOException{require(x.matches("0|[1-9][0-9]{0,9}"),"canonical integer");try{return integer(Long.parseLong(x));}catch(NumberFormatException e){throw new IOException("integer bounds",e);}}
-    private static void keys(Map<?,?> m,String... k)throws IOException{require(m.keySet().equals(new HashSet<>(Arrays.asList(k))),"manifest fields");}
-    private static Grid grid(Map<?,?> ref,Observation o,Set<Integer> used)throws IOException{
+    static void keys(Map<?,?> m,String... k)throws IOException{require(m.keySet().equals(new HashSet<>(Arrays.asList(k))),"manifest fields");}
+    static Grid grid(Map<?,?> ref,Observation o,Set<Integer> used)throws IOException{
         int id=integer(ref.get("sheetId")),r=integer(ref.get("rows")),c=integer(ref.get("cols"));String owner=str(ref.get("owner"));
         Grid g=o.grids.get(id);require(owner.matches("stage:[A-Za-z0-9_-]{1,64}")&&r>0&&c>0&&c<=128&&new Grid(id,r,c,owner).equals(g)&&used.add(id),"physical ownership/alias");return g;
     }
@@ -71,19 +72,9 @@ final class AiCompactBundle {
         keys(ref,"sheetId","owner","rows","cols","sha256");Grid g=grid(ref,o,used);require(g.rows<=limit&&g.cols==header.size(),"descriptor bounds");
         List<List<String>> rows=new ArrayList<>();require(read(g,b.rows(g.id),hash(ref.get("sha256")),null,r->rows.add(new ArrayList<>(r))).equals(header),"descriptor header");return rows;
     }
-    /** Parsed pointer must reproduce the exact observed canonical JSON (duplicates and
-     * alternate encodings cannot be silently normalized). Synthetic scope only. */
-    static Result verify(Map<?,?> p,Backend b)throws IOException{
-        Observation o=b.inspect();require(new String(encode(p),StandardCharsets.UTF_8).equals(o.pointer),"pointer bytes");
-        keys(p,"schema","generation","proof_scope","source_revision","source_sha256","membership_sha256","roster_sha256","tables","overlay");
-        require(VERSION.equals(p.get("schema"))&&"OFFLINE_SYNTHETIC_ONLY".equals(p.get("proof_scope"))&&str(p.get("generation")).matches("[A-Za-z0-9_-]{1,64}"),"synthetic schema only");
-        long rev=num(p.get("source_revision"));String source=hash(p.get("source_sha256"));require(rev>0&&o.revision>=rev&&source.equals(o.source),"source context");
-        String membership=hash(p.get("membership_sha256")),roster=hash(p.get("roster_sha256"));
-        Map<?,?> overlay=map(p.get("overlay"));keys(overlay,"parent_pointer_sha256","state_sha256","allocated","index","descriptors");
-        long allocated=num(overlay.get("allocated"));require(o.cells<=allocated&&allocated<=BOOK_CELLS,"allocation receipt");
-        Set<Integer> used=new HashSet<>();Map<String,Map<?,?>> tables=new TreeMap<>();List<?> manifest=list(p.get("tables"));require(manifest.size()==8,"table coverage");
-        for(Object v:manifest){Map<?,?> t=map(v);String name=str(t.get("name"));require(NAMES.contains(name)&&tables.put(name,t)==null,"table name");}
-        Map<?,?> detail=tables.remove("Unit details");require(detail!=null,"detail table");keys(detail,"name","rows","cols","sha256","storage");require("compact".equals(detail.get("storage"))&&integer(detail.get("cols"))==6,"detail storage");
+    /** Shared exact literal and cross-table checks for synthetic v2/v3/v4. */
+    static Budget verifyDirect(Map<String,Map<?,?>> tables,Observation o,Set<Integer> used,Backend b,long rev,String membership,String roster)throws IOException{
+        require(tables.size()==7&&!tables.containsKey("Unit details")&&NAMES.containsAll(tables.keySet()),"direct table coverage");
         Budget budget=new Budget();Map<String,String> meta=new HashMap<>();Set<String> current=new HashSet<>(),builds=new HashSet<>();
         for(Map.Entry<String,Map<?,?>> e:tables.entrySet()){
             String name=e.getKey();Map<?,?> t=e.getValue();keys(t,"name","sheetId","owner","rows","cols","sha256");Grid g=grid(t,o,used);int[] count={0},availability={-1},status={-1};
@@ -100,6 +91,22 @@ final class AiCompactBundle {
             });
         }
         require(!current.isEmpty()&&current.equals(builds)&&Integer.toString(current.size()).equals(meta.get("membership_count"))&&"OFFLINE_FINAL_COMPARISON_MATCH".equals(meta.get("comparison_status"))&&Long.toString(rev).equals(meta.get("ledger_revision"))&&Long.toString(rev).equals(meta.get("final_revision"))&&membership.equals(meta.get("membership_sha256"))&&roster.equals(meta.get("roster_sha256")),"membership/metadata proof");
+        return budget;
+    }
+    /** Parsed pointer must reproduce the exact observed canonical JSON (duplicates and
+     * alternate encodings cannot be silently normalized). Synthetic scope only. */
+    static Result verify(Map<?,?> p,Backend b)throws IOException{
+        Observation o=b.inspect();require(new String(encode(p),StandardCharsets.UTF_8).equals(o.pointer),"pointer bytes");
+        keys(p,"schema","generation","proof_scope","source_revision","source_sha256","membership_sha256","roster_sha256","tables","overlay");
+        require(VERSION.equals(p.get("schema"))&&"OFFLINE_SYNTHETIC_ONLY".equals(p.get("proof_scope"))&&str(p.get("generation")).matches("[A-Za-z0-9_-]{1,64}"),"synthetic schema only");
+        long rev=num(p.get("source_revision"));String source=hash(p.get("source_sha256"));require(rev>0&&o.revision>=rev&&source.equals(o.source),"source context");
+        String membership=hash(p.get("membership_sha256")),roster=hash(p.get("roster_sha256"));
+        Map<?,?> overlay=map(p.get("overlay"));keys(overlay,"parent_pointer_sha256","state_sha256","allocated","index","descriptors");
+        long allocated=num(overlay.get("allocated"));require(o.cells<=allocated&&allocated<=BOOK_CELLS,"allocation receipt");
+        Set<Integer> used=new HashSet<>();Map<String,Map<?,?>> tables=new TreeMap<>();List<?> manifest=list(p.get("tables"));require(manifest.size()==8,"table coverage");
+        for(Object v:manifest){Map<?,?> t=map(v);String name=str(t.get("name"));require(NAMES.contains(name)&&tables.put(name,t)==null,"table name");}
+        Map<?,?> detail=tables.remove("Unit details");require(detail!=null,"detail table");keys(detail,"name","rows","cols","sha256","storage");require("compact".equals(detail.get("storage"))&&integer(detail.get("cols"))==6,"detail storage");
+        Budget budget=verifyDirect(tables,o,used,b,rev,membership,roster);
         List<List<String>> ix=small(map(overlay.get("index")),o,used,b,INDEX,MAX_GROUPS+2),ds=small(map(overlay.get("descriptors")),o,used,b,DESCRIPTORS,MAX_SOURCES+1);
         Map<String,Source> sources=new TreeMap<>();Map<String,Rows> inputs=new TreeMap<>();
         for(List<String> r:ds.subList(1,ds.size())){String alias=r.get(0);int id=uint(r.get(1));Grid g=o.grids.get(id);require(alias.matches("[A-Za-z0-9_-]{1,32}")&&!sources.containsKey(alias)&&used.add(id)&&g!=null&&g.cols==6&&g.owner.matches("stage:[A-Za-z0-9_-]{1,64}")&&g.owner.equals(r.get(2)),"source ownership/alias");sources.put(alias,new Source(g.rows,hash(r.get(3))));inputs.put(alias,b.physical(g,r.get(3)));}

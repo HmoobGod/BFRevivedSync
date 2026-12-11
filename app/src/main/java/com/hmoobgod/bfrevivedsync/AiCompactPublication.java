@@ -31,24 +31,32 @@ final class AiCompactPublication {
         Plan(Result prior,Observation base,Map<?,?> candidate,Map<Grid,Rows> staged)throws IOException{
             this(verifiedPrior(prior,base),base,candidate,staged);
         }
+        Plan(AiPackedBundle.Proof prior,Observation base,Map<?,?> candidate,Map<Grid,Rows> staged)throws IOException{
+            this(verifiedPackedPrior(prior,base),base,candidate,staged);
+        }
+        private static long verifiedPackedPrior(AiPackedBundle.Proof prior,Observation base)throws IOException{
+            require(prior!=null&&base!=null&&base.pointer.equals(prior.observed.pointer)&&base.grids.equals(prior.observed.grids)&&base.revision>=prior.observed.revision,"prior observation changed");return prior.revision;
+        }
         private static long verifiedPrior(Result prior,Observation base)throws IOException{
             require(prior!=null&&base!=null&&base.pointer.equals(prior.observed.pointer)&&base.grids.equals(prior.observed.grids)&&base.revision>=prior.observed.revision,"prior observation changed");return prior.state.revision;
         }
         private Plan(long priorRevision,Observation base,Map<?,?> candidate,Map<Grid,Rows> staged)throws IOException{
             require(priorRevision>0&&base!=null&&candidate!=null&&staged!=null&&!staged.isEmpty(),"compact plan inputs");
             this.priorRevision=priorRevision;this.base=base;this.candidate=candidate;pointer=new String(encode(candidate),StandardCharsets.UTF_8);
-            require(literal(pointer)&&!pointer.equals(base.pointer)&&VERSION.equals(candidate.get("schema"))&&"OFFLINE_SYNTHETIC_ONLY".equals(candidate.get("proof_scope")),"compact schema");
+            boolean packed=AiPackedBundle.VERSION.equals(candidate.get("schema"));
+            require(literal(pointer)&&!pointer.equals(base.pointer)&&(packed||VERSION.equals(candidate.get("schema")))&&"OFFLINE_SYNTHETIC_ONLY".equals(candidate.get("proof_scope")),"compact schema");
             Object gen=candidate.get("generation"),rev=candidate.get("source_revision"),overlay=candidate.get("overlay");
-            require(gen instanceof String&&((String)gen).matches("[A-Za-z0-9_-]{1,64}")&&rev instanceof Number&&((Number)rev).longValue()>priorRevision&&((Number)rev).longValue()<=base.revision&&base.source.equals(candidate.get("source_sha256"))&&overlay instanceof Map,"candidate source");
-            require(digest(base.pointer.getBytes(StandardCharsets.UTF_8)).equals(((Map<?,?>)overlay).get("parent_pointer_sha256")),"parent pointer proof");
+            require(gen instanceof String&&((String)gen).matches("[A-Za-z0-9_-]{1,64}")&&rev instanceof Number&&((Number)rev).longValue()>priorRevision&&((Number)rev).longValue()<=base.revision&&base.source.equals(candidate.get("source_sha256"))&&(packed||overlay instanceof Map),"candidate source");
+            if(!packed)require(digest(base.pointer.getBytes(StandardCharsets.UTF_8)).equals(((Map<?,?>)overlay).get("parent_pointer_sha256")),"parent pointer proof");
             Map<Integer,Grid> combined=new TreeMap<>(base.grids);Map<Integer,Rows> sources=new TreeMap<>();List<Grid> add=new ArrayList<>();
             for(Map.Entry<Grid,Rows> e:staged.entrySet()){
                 Grid g=e.getKey();require(g!=null&&g.id>=0&&g.rows>0&&g.cols>0&&g.cols<=128&&g.owner.equals("stage:"+gen)&&!combined.containsKey(g.id)&&e.getValue()!=null,"new grid identity");
                 combined.put(g.id,g);sources.put(g.id,e.getValue());add.add(g);
             }
             add.sort(Comparator.comparingInt(g->g.id));additions=Collections.unmodifiableList(add);all=Collections.unmodifiableList(new ArrayList<>(combined.values()));inputs=Collections.unmodifiableMap(sources);
+            long added=0;for(Grid g:additions)added=AiWorkbookCapacity.addGrid(added,g.rows,g.cols);AiWorkbookCapacity.require(base.cells,added);
             Observation projected=new Observation(pointer,base.source,base.revision,all);
-            require(projected.cells<=AiCompactDetails.BOOK_CELLS&&((Map<?,?>)overlay).get("allocated") instanceof Number&&((Number)((Map<?,?>)overlay).get("allocated")).longValue()>=projected.cells,"candidate allocation");
+            if(!packed)require(projected.cells<=AiCompactDetails.BOOK_CELLS&&((Map<?,?>)overlay).get("allocated") instanceof Number&&((Number)((Map<?,?>)overlay).get("allocated")).longValue()>=projected.cells,"candidate allocation");
             List<Part> descriptors=new ArrayList<>();
             for(Grid g:additions)describe(g,inputs.get(g.id),descriptors);
             parts=Collections.unmodifiableList(descriptors);
@@ -90,11 +98,13 @@ final class AiCompactPublication {
     }
     private static void candidate(Plan p,Backend b,Observation actual,boolean planned)throws IOException{
         Set<Integer> used=new HashSet<>();Observation virtual=new Observation(p.pointer,actual.source,actual.revision,p.all);
-        try { AiCompactBundle.verify(p.candidate,new AiCompactBundle.Backend(){
+        try { AiCompactBundle.Backend reader=new AiCompactBundle.Backend(){
             public Observation inspect()throws IOException{fence(actual,b.inspect());return virtual;}
             public Rows rows(int id)throws IOException{used.add(id);return planned&&p.inputs.containsKey(id)?p.inputs.get(id):b.rows(id);}
             public Rows physical(Grid g,String sha)throws IOException{used.add(g.id);return planned&&p.inputs.containsKey(g.id)?p.inputs.get(g.id):b.physical(g,sha);}
-        });
+            public AiPackedDetails.Decoder packedDecoder()throws IOException{return b.packedDecoder();}
+        };
+        if(AiPackedBundle.VERSION.equals(p.candidate.get("schema")))AiPackedBundle.verify(p.candidate,reader);else AiCompactBundle.verify(p.candidate,reader);
         require(used.containsAll(p.inputs.keySet()),"unreferenced new grid");
         b.verifySource(actual.revision,p.base.source);fence(actual,b.inspect());
         } finally { b.releaseProof(); }

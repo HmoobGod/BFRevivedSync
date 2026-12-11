@@ -408,6 +408,33 @@ final class AndroidStageProtocol {
 
     /** Small genuine ledger/roster fixture through the actual foreground HTTP
      * encoder, source proof, allocation request, and durable Android journal. */
+    /** Private fixture only: v2 -> v4 over the real transport and durable journal. */
+    static void runPackedForeground(Context context)throws Exception{
+        assertTrue(TrackerBinding.PRIVATE_ACCEPTANCE);String tracker=SpreadsheetFixture.TRACKER,scope=R80BulkIndexTest.scope();
+        SpreadsheetFixture sheet=new SpreadsheetFixture(true,true);GoogleSheetsTransport transport=sheet.transport();
+        R80BulkIndex old=sheet.seedCompactSource(R80BulkIndexTest.snapshot(1796710000000L,"150",2),20);
+        byte[] oldCheckpoint=old.encodeCheckpoint(tracker);String oldSource=AiStageJson.digest(oldCheckpoint);
+        Map<String,Object> pointer=sheet.installPackedLegacyPrior(AiInventorySnapshot.verifiedTables(old),oldSource,20);
+        File dir=new File(context.getNoBackupFilesDir(),"packed-native-foreground-fixture");assertTrue(dir.mkdir()||dir.isDirectory());
+        File recovery=new File(dir,"plan.bin"),journal=new File(dir,"journal.json");
+        try{
+            AiPackedBundle.Proof prior;try(AiStageSheetsBackend.CompactWriteSession reader=transport.compactForegroundFixture(dir,901,oldCheckpoint,scope)){
+                reader.verifySource(20,oldSource);prior=AiPackedBundle.verify(pointer,reader);}
+            R80BulkIndex current=sheet.seedCompactSource(R80BulkIndexTest.snapshot(1796710001000L,"151",2),21);byte[] checkpoint=current.encodeCheckpoint(tracker);
+            Map<String,List<List<String>>> target=AiInventorySnapshot.verifiedTables(current);AiCompactPublication.Plan plan;
+            try(AiStageSheetsBackend.CompactWriteSession changed=transport.compactForegroundFixture(dir,901,checkpoint,scope)){
+                plan=AiPackedPlanner.plan(prior,changed.inspect(),target,"packed-next",21);
+            }
+            sheet.expectCompactPublication(plan.candidate);sheet.foregroundFault("lost allocation");
+            assertThrows(IOException.class,()->AiForegroundStage.compactFixturePublish(sheet.transport(),tracker,scope,checkpoint,recovery,journal,plan));
+            assertEquals(1,sheet.aiAllocations());assertEquals(prior.observed.pointer,sheet.foregroundPointer());assertTrue(new AiStageFileJournal(journal).load().pending);
+            sheet.foregroundFault("coalesced write");AiForegroundStage.compactFixturePublish(sheet.transport(),tracker,scope,checkpoint,recovery,journal,null);
+            assertEquals(1,sheet.aiAllocations());assertEquals(1,sheet.aiPointerWrites());assertFalse(new AiStageFileJournal(journal).load().pending);int writes=sheet.writes();
+            AiForegroundStage.compactFixturePublish(sheet.transport(),tracker,scope,checkpoint,recovery,journal,null);assertEquals(writes,sheet.writes());
+            assertEquals(plan.pointer,sheet.foregroundPointer());assertThrows(IOException.class,()->sheet.transport().verifyAiDestination());
+            Log.i("BF-Sync-Benchmark","packed-foreground-source-proof native_gets="+sheet.reads()+" native_posts="+sheet.writes()+" allocation="+sheet.aiAllocations()+" PASS");
+        }finally{for(File f:dir.listFiles())assertTrue(f.delete());assertTrue(dir.delete());}
+    }
     static void runCompactForeground(Context context)throws Exception{
         assertTrue(TrackerBinding.PRIVATE_ACCEPTANCE);String tracker=SpreadsheetFixture.TRACKER,scope=R80BulkIndexTest.scope();
         SpreadsheetFixture sheet=new SpreadsheetFixture(true,true);GoogleSheetsTransport transport=sheet.transport();

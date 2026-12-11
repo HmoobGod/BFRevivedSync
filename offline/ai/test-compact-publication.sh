@@ -14,5 +14,8 @@ STUB
 cat > "$tmp/stubs/android/util/JsonReader.java" <<'STUB'
 package android.util; import java.io.*; public final class JsonReader implements Closeable { public JsonReader(Reader r){throw new UnsupportedOperationException("compile-only stub");} public void beginObject(){throw new UnsupportedOperationException();} public void endObject(){throw new UnsupportedOperationException();} public void beginArray(){throw new UnsupportedOperationException();} public void endArray(){throw new UnsupportedOperationException();} public boolean hasNext(){throw new UnsupportedOperationException();} public String nextName(){throw new UnsupportedOperationException();} public String nextString(){throw new UnsupportedOperationException();} public void skipValue(){throw new UnsupportedOperationException();} public JsonToken peek(){throw new UnsupportedOperationException();} public void close(){throw new UnsupportedOperationException();} }
 STUB
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai:$tmp/stubs" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiCompactPublicationTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai:$tmp/stubs" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiCompactPublicationTest.java offline/ai/com/hmoobgod/bfrevivedsync/AiPackedPublicationTest.java
 java -Xmx64m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiCompactPublicationTest "$@"
+
+java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiPackedPublicationTest
+if [[ "${R150_SCALE:-0}" == 1 ]]; then java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiPackedPublicationTest scale; fi
