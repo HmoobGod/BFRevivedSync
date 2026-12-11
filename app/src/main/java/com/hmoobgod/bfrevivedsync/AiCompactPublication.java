@@ -16,6 +16,8 @@ final class AiCompactPublication {
         void verifySource(long revision, String digest) throws IOException;
         void allocate(List<Grid> additions) throws IOException;
         void write(AiStagePlan.Chunk chunk) throws IOException;
+        // Only the injected private acceptance transport can opt into foreground-format writes.
+        default boolean allowsForegroundPublication(){return false;}
         default void releaseProof() throws IOException {}
         default boolean packedBatchSupported(){return false;}
         default void writeBatch(List<AiStagePlan.Chunk> chunks)throws IOException{throw new IOException("Atomic packed batch unavailable");}
@@ -39,10 +41,10 @@ final class AiCompactPublication {
             this(verifiedPrior(prior,base),base,candidate,staged);
         }
         Plan(AiPackedBundle.Proof prior,Observation base,Map<?,?> candidate,Map<Grid,Rows> staged)throws IOException{
-            this(verifiedPackedPrior(prior,base),base,candidate,staged);
+            this(verifiedPackedPrior(prior,base,candidate),base,candidate,staged);
         }
-        private static long verifiedPackedPrior(AiPackedBundle.Proof prior,Observation base)throws IOException{
-            require(prior!=null&&base!=null&&base.pointer.equals(prior.observed.pointer)&&base.grids.equals(prior.observed.grids)&&base.revision>=prior.observed.revision,"prior observation changed");return prior.revision;
+        private static long verifiedPackedPrior(AiPackedBundle.Proof prior,Observation base,Map<?,?> candidate)throws IOException{
+            require(prior!=null&&candidate!=null&&prior.foreground==foregroundCandidate(candidate)&&base!=null&&base.pointer.equals(prior.observed.pointer)&&base.grids.equals(prior.observed.grids)&&base.revision>=prior.observed.revision,"prior observation changed");return prior.revision;
         }
         private static long verifiedPrior(Result prior,Observation base)throws IOException{
             require(prior!=null&&base!=null&&base.pointer.equals(prior.observed.pointer)&&base.grids.equals(prior.observed.grids)&&base.revision>=prior.observed.revision,"prior observation changed");return prior.state.revision;
@@ -51,7 +53,8 @@ final class AiCompactPublication {
             require(priorRevision>0&&base!=null&&candidate!=null&&staged!=null&&!staged.isEmpty(),"compact plan inputs");
             this.priorRevision=priorRevision;this.base=base;this.candidate=candidate;pointer=new String(encode(candidate),StandardCharsets.UTF_8);
             boolean packed=AiSegmentedBundle.isPacked(candidate.get("schema"));
-            require(literal(pointer)&&!pointer.equals(base.pointer)&&(packed||VERSION.equals(candidate.get("schema")))&&"OFFLINE_SYNTHETIC_ONLY".equals(candidate.get("proof_scope")),"compact schema");
+            boolean foreground=foregroundCandidate(candidate);
+            require(literal(pointer)&&!pointer.equals(base.pointer)&&(packed||VERSION.equals(candidate.get("schema")))&&(foreground?"FOREGROUND_CONFIRMED_LEDGER":"OFFLINE_SYNTHETIC_ONLY").equals(candidate.get("proof_scope")),"compact schema");
             Object gen=candidate.get("generation"),rev=candidate.get("source_revision"),overlay=candidate.get("overlay");
             require(gen instanceof String&&((String)gen).matches("[A-Za-z0-9_-]{1,64}")&&rev instanceof Number&&((Number)rev).longValue()>priorRevision&&((Number)rev).longValue()<=base.revision&&base.source.equals(candidate.get("source_sha256"))&&(packed||overlay instanceof Map),"candidate source");
             if(!packed)require(digest(base.pointer.getBytes(StandardCharsets.UTF_8)).equals(((Map<?,?>)overlay).get("parent_pointer_sha256")),"parent pointer proof");
@@ -110,6 +113,7 @@ final class AiCompactPublication {
             public Rows rows(int id)throws IOException{used.add(id);return planned&&p.inputs.containsKey(id)?p.inputs.get(id):b.rows(id);}
             public Rows physical(Grid g,String sha)throws IOException{used.add(g.id);return planned&&p.inputs.containsKey(g.id)?p.inputs.get(g.id):b.physical(g,sha);}
             public AiPackedDetails.Decoder packedDecoder()throws IOException{return b.packedDecoder();}
+            public boolean foregroundSchema(){return b.foregroundSchema();}
         };
         if(AiSegmentedBundle.isPacked(p.candidate.get("schema")))AiPackedBundle.verify(p.candidate,reader);else AiCompactBundle.verify(p.candidate,reader);
         require(used.containsAll(p.inputs.keySet()),"unreferenced new grid");
@@ -119,7 +123,13 @@ final class AiCompactPublication {
     static boolean matches(Backend b,AiStagePlan.Chunk c,boolean blank)throws IOException{
         int[] n={0};boolean[] equal={true};b.rows(c.sheet).read(c.start,c.rows.size(),r->{require(n[0]<c.rows.size()&&r!=null&&r.size()==c.width(),"stage readback shape");for(Object v:r)require(literal(v),"stage readback literal");if(blank){for(String v:r)if(!v.isEmpty())equal[0]=false;}else if(!r.equals(c.rows.get(n[0])))equal[0]=false;n[0]++;});require(n[0]==c.rows.size(),"stage readback count");return equal[0];
     }
+    static boolean foregroundCandidate(Map<?,?> candidate){return AiSegmentedBundle.LIVE_VERSION.equals(candidate.get("schema"));}
+    static void requireDomain(Plan p,Backend b)throws IOException{
+        boolean foreground=foregroundCandidate(p.candidate);
+        require(p.pointer.equals(new String(encode(p.candidate),StandardCharsets.UTF_8))&&foreground==b.foregroundSchema()&&(!foreground||b.allowsForegroundPublication()),"compact publication domain not authorized");
+    }
     static void publish(Plan p,Backend b,AiStagedPublisher.Journal journal)throws IOException{
+        requireDomain(p,b);
         AiStagedPublisher.Progress j=journal.load();
         if(j==null){stable(p,b,p.base.revision,false,false);j=new AiStagedPublisher.Progress(p.fingerprint,0,p.base.revision,false);journal.save(j);}
         require(p.fingerprint.equals(j.plan)&&j.next>=0&&j.next<=p.total()&&j.revision==p.base.revision+j.next&&j.pendingCount<=1&&!(j.next==p.total()&&j.pending),"compact journal mismatch");
@@ -145,6 +155,7 @@ final class AiCompactPublication {
      * under a stable source/ownership/pointer observation, never by version alone.
      * Exclusive synthetic/disposable transport only; Sheets has no atomic CAS. */
     static void publishObserved(Plan p,Backend b,AiStagedPublisher.Journal journal)throws IOException{
+        requireDomain(p,b);
         if(AiSegmentedBundle.isPacked(p.candidate.get("schema"))&&b.packedBatchSupported()){AiPackedObservedPublication.publish(p,b,journal);return;}
         AiStagedPublisher.Progress j=journal.load();
         if(j==null){

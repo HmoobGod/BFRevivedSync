@@ -78,9 +78,10 @@ final class AiPackedDetails {
     }
     /** V5 uses ordered independently verified segment hashes. Only the typed
      * exact segment stream may omit the v4 aggregate physical SHA. */
-    static long verifySegments(AiSegmentedBundle.SegmentRows packed,int count,String logicalSha,Decoder decoder)throws IOException{
-        require(packed!=null&&packed.packed&&packed.width==3,"packed segment descriptor");
-        long bytes=verifyInternal(packed,packed.total,count,logicalSha,null,decoder,null);packed.complete();return bytes;
+    interface VerifiedSegments extends Rows { int physicalRows(); void complete() throws IOException; }
+    static long verifySegments(VerifiedSegments packed,int count,String logicalSha,Decoder decoder)throws IOException{
+        require(packed!=null,"packed segment descriptor");
+        long bytes=verifyInternal(packed,packed.physicalRows(),count,logicalSha,null,decoder,null);packed.complete();return bytes;
     }
     private static long verifyInternal(Rows packed,int physicalRows,int count,String logicalSha,String physicalSha,Decoder decoder,Sink sink)throws IOException{
         require(packed!=null&&physicalRows>0&&(long)physicalRows*3<=MAX_CELLS&&count>0&&(long)count*6<=MAX_CELLS&&validHash(logicalSha),"packed descriptor");

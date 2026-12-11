@@ -12,7 +12,7 @@ import static com.hmoobgod.bfrevivedsync.AiCompactDetails.Rows;
 final class AiSegmentedPlanner {
     private static Rows memory(List<List<String>> data){return (start,n,sink)->{for(int i=start;i<start+n;i++)sink.row(data.get(i));};}
     static AiCompactPublication.Plan plan(AiPackedBundle.Proof prior,Observation base,Backend b,Map<String,List<List<String>>> target,String generation,long revision)throws IOException{
-        require(prior!=null&&base!=null&&base.same(b.inspect())&&base.pointer.equals(prior.observed.pointer)&&base.grids.equals(prior.observed.grids)&&base.revision>=prior.observed.revision,"segmented prior observation changed");
+        require(prior!=null&&prior.foreground==b.foregroundSchema()&&base!=null&&base.same(b.inspect())&&base.pointer.equals(prior.observed.pointer)&&base.grids.equals(prior.observed.grids)&&base.revision>=prior.observed.revision,"segmented prior observation changed");
         require(generation!=null&&generation.matches("[A-Za-z0-9_-]{1,64}")&&!generation.equals(prior.generation)&&revision>prior.revision&&revision<=base.revision,"segmented planning context");
         require(target!=null&&target.keySet().equals(new HashSet<>(NAMES)),"segmented target coverage");
         String owner="stage:"+generation;for(Grid g:base.grids.values())require(!owner.equals(g.owner),"segmented generation already allocated");
@@ -35,7 +35,7 @@ final class AiSegmentedPlanner {
         Map<String,String> meta=new HashMap<>();for(List<String> row:target.get("Metadata"))require(row.size()==2&&meta.put(row.get(0),row.get(1))==null,"segmented metadata");
         List<Object> tables=new ArrayList<>();for(String name:new TreeSet<>(NAMES)){List<List<String>> r=target.get(name);tables.add(obj("name",name,"rows",r.size(),"cols",r.get(0).size(),"sha256",AiPackedBundle.DETAIL.equals(name)?packed.logicalSha:AiStagePlan.tableDigest(r)));}
         require(validHash(meta.get("membership_sha256"))&&validHash(meta.get("roster_sha256"))&&base.same(b.inspect()),"segmented source metadata or observation moved");
-        Map<String,Object> candidate=obj("schema",AiSegmentedBundle.VERSION,"generation",generation,"proof_scope","OFFLINE_SYNTHETIC_ONLY","source_revision",revision,"source_sha256",base.source,"membership_sha256",meta.get("membership_sha256"),"roster_sha256",meta.get("roster_sha256"),"tables",tables,"segments",refs);
+        Map<String,Object> candidate=obj("schema",prior.foreground?AiSegmentedBundle.LIVE_VERSION:AiSegmentedBundle.VERSION,"generation",generation,"proof_scope",prior.foreground?"FOREGROUND_CONFIRMED_LEDGER":"OFFLINE_SYNTHETIC_ONLY","source_revision",revision,"source_sha256",base.source,"membership_sha256",meta.get("membership_sha256"),"roster_sha256",meta.get("roster_sha256"),"tables",tables,"segments",refs);
         return new AiCompactPublication.Plan(prior,base,candidate,staged);
     }
 }

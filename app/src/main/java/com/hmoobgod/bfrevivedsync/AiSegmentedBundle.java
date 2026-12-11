@@ -11,12 +11,13 @@ import static com.hmoobgod.bfrevivedsync.AiCompactDetails.Rows;
 /** Synthetic v5 reader. Each immutable physical segment is independently
  * verified during the same streaming pass as the logical table proof. No live publication permission and no grid removal. */
 final class AiSegmentedBundle {
-    static final String VERSION="bf-ai-stage-v5-segmented-offline", PACKED="Packed Unit details";
+    static final String VERSION="bf-ai-stage-v5-segmented-offline", LIVE_VERSION="bf-ai-stage-v5-segmented", PACKED="Packed Unit details";
     static final int MAX_SEGMENTS=96, MAX_ROWS=512;
     static final Set<String> PHYSICAL;
     static {Set<String> s=new TreeSet<>(NAMES);s.remove(AiPackedBundle.DETAIL);s.add(PACKED);PHYSICAL=Collections.unmodifiableSet(s);}
     static Map<String,Object> obj(Object... kv){Map<String,Object> m=new TreeMap<>();for(int i=0;i<kv.length;i+=2)m.put((String)kv[i],kv[i+1]);return m;}
-    static boolean isPacked(Object schema){return VERSION.equals(schema)||AiPackedBundle.VERSION.equals(schema);}
+    static boolean isSegmented(Object schema){return VERSION.equals(schema)||LIVE_VERSION.equals(schema);}
+    static boolean isPacked(Object schema){return isSegmented(schema)||AiPackedBundle.VERSION.equals(schema); }
     static boolean boundary(int length,String last,String key){return length>=MAX_ROWS||(!key.equals(last)&&sha256().digest(key.getBytes(StandardCharsets.UTF_8))[3]==0);}
     static List<List<List<String>>> split(List<List<String>> rows)throws IOException{
         require(rows!=null&&!rows.isEmpty()&&rows.get(0)!=null,"segment input");int width=rows.get(0).size();
@@ -39,7 +40,7 @@ final class AiSegmentedBundle {
     /** A strictly forward-only stream. Physical SHA, canonical segment boundaries,
      * shape and export budgets are checked before accepting the logical proof.
      * A failure invalidates the whole proof; never cache or expose partial rows. */
-    static final class SegmentRows implements Rows {
+    static final class SegmentRows implements AiPackedDetails.VerifiedSegments {
         final Backend backend; final List<Grid> grids; final List<String> hashes;
         final boolean packed; final int total,width; final Budget physicalBudget;
         private int position,index,previousLength; private String last; private Hash part=new Hash();
@@ -64,13 +65,15 @@ final class AiSegmentedBundle {
                     physicalBudget.add((long)g.rows*width,part.bytes);previousLength=g.rows;index++;part=new Hash();}
             }
         }
-        void complete()throws IOException{require(position==total&&index==grids.size()&&part.rows==0,"segment proof incomplete");}
+        public int physicalRows(){return total;}
+        public void complete()throws IOException{require(position==total&&index==grids.size()&&part.rows==0,"segment proof incomplete");}
     }
     static AiPackedBundle.Proof verify(Map<?,?> p,Backend b,boolean historical)throws IOException{
         Observation o=b.inspect();require(new String(encode(p),StandardCharsets.UTF_8).equals(o.pointer),"segmented pointer bytes");
         keys(p,"schema","generation","proof_scope","source_revision","source_sha256","membership_sha256","roster_sha256","tables","segments");
         String generation=str(p.get("generation"));long rev=num(p.get("source_revision"));String source=hash(p.get("source_sha256"));
-        require(VERSION.equals(p.get("schema"))&&"OFFLINE_SYNTHETIC_ONLY".equals(p.get("proof_scope"))&&generation.matches("[A-Za-z0-9_-]{1,64}")&&rev>0&&rev<=o.revision&&(source.equals(o.source)||(historical&&rev<o.revision)),"segmented source context");
+        boolean foreground=b.foregroundSchema();
+        require((foreground?LIVE_VERSION:VERSION).equals(p.get("schema"))&&(foreground?"FOREGROUND_CONFIRMED_LEDGER":"OFFLINE_SYNTHETIC_ONLY").equals(p.get("proof_scope"))&&generation.matches("[A-Za-z0-9_-]{1,64}")&&rev>0&&rev<=o.revision&&(source.equals(o.source)||(historical&&rev<o.revision)),"segmented source context");
         Map<?,?> refs=map(p.get("segments"));require(refs.keySet().equals(PHYSICAL),"segment coverage");
         Map<String,Map<?,?>> logical=new TreeMap<>();List<?> tables=list(p.get("tables"));require(tables.size()==8,"logical coverage");
         for(Object x:tables){Map<?,?> t=map(x);keys(t,"name","rows","cols","sha256");String name=str(t.get("name"));require(NAMES.contains(name)&&logical.put(name,Collections.unmodifiableMap(new HashMap<>(t)))==null,"logical table name");integer(t.get("rows"));integer(t.get("cols"));hash(t.get("sha256"));}
@@ -98,6 +101,6 @@ final class AiSegmentedBundle {
         // separate aggregate physical digest. The packed decoder still checks
         // every logical row, canonical payload, ordering and the logical SHA.
         long bytes=AiPackedDetails.verifySegments(packedRows,n,hash(detail.get("sha256")),b.packedDecoder());logicalBudget.add((long)n*6,bytes);
-        require(o.same(b.inspect()),"segmented observation moved");return new AiPackedBundle.Proof(o,rev,generation,logical,null,segmentProof);
+        require(o.same(b.inspect()),"segmented observation moved");return new AiPackedBundle.Proof(o,rev,generation,logical,null,segmentProof,foreground);
     }
 }

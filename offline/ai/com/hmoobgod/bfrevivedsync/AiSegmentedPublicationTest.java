@@ -90,5 +90,29 @@ public final class AiSegmentedPublicationTest {
             }else{AiPackedBatchTest.restoreRemote(f.r,f.p,new File(dir,"mock.bin"));check(j.load().pending);AiCompactRecovery.resumeObserved(file,f.r,j);check(f.r.pointer.equals(f.p.pointer)&&j.load().next==f.p.total()&&!j.load().pending&&f.r.alloc==1&&f.r.writes==f.p.total()-1);int posts=f.r.posts;AiCompactRecovery.resumeObserved(file,f.r,j);check(f.r.posts==posts);System.out.println("R156 fresh JVM v5 "+fault+" recovery PASS");}
         }
     }
-    public static void main(String[] args)throws Exception{if(args.length==2){restart(new File(args[1]),args[0].equals("seed-restart"));return;}run(args.length>0);System.out.println("R157 assertions="+assertions+" PASS");}
+    static void foregroundDomain()throws Exception{
+        Map<String,List<List<String>>> old=AiPackedPublicationTest.tables(20,30,294,false),target=AiPackedPublicationTest.tables(19,31,334,true);
+        AiPackedBatchTest.Remote r=new AiPackedBatchTest.Remote(old);String offline=r.pointer;
+        r.foregroundSchema=true;refuse(()->AiPackedBundle.verify(r.old,r));
+        r.old.put("proof_scope","FOREGROUND_CONFIRMED_LEDGER");r.pointer=text(r.old);
+        r.foregroundSchema=false;refuse(()->AiPackedBundle.verify(r.old,r));
+        r.foregroundSchema=true;r.revision=334;r.source=hex('e');
+        refuse(()->AiPackedBundle.verify(r.old,r));AiPackedBundle.Proof prior=AiPackedBundle.verifyPrior(r.old,r);
+        check(prior.foreground&&prior.revision==294&&!offline.equals(r.pointer));
+        r.decoder=AiPackedPublicationTest.decoder(target.get("Unit details"));
+        AiCompactPublication.Plan p=AiSegmentedPlanner.plan(prior,r.inspect(),r,target,"foreground-seg",334);
+        check(AiSegmentedBundle.LIVE_VERSION.equals(p.candidate.get("schema"))&&"FOREGROUND_CONFIRMED_LEDGER".equals(p.candidate.get("proof_scope")));
+        File dir=Files.createTempDirectory("foreground-seg").toFile();try{
+            File file=new File(dir,"plan.bin");AiCompactPublicationTest.Journal j=new AiCompactPublicationTest.Journal(new File(dir,"journal"));
+            refuse(()->AiCompactRecovery.startObserved(file,p,r,j));check(!file.exists()&&j.load()==null&&r.alloc==0&&r.writes==0);
+            r.allowForeground=true;r.foregroundSchema=false;refuse(()->AiCompactRecovery.startObserved(file,p,r,j));check(!file.exists()&&j.load()==null&&r.alloc==0&&r.writes==0);
+            r.foregroundSchema=true;r.fail=0;refuse(()->AiCompactRecovery.startObserved(file,p,r,j));check(j.load().pending&&r.alloc==1&&r.pointer.equals(p.base.pointer));
+            r.allowForeground=false;int writes=r.writes;refuse(()->AiCompactRecovery.resumeObserved(file,r,j));check(r.writes==writes&&r.alloc==1&&j.load().pending);
+            r.allowForeground=true;AiCompactRecovery.resumeObserved(file,r,j);check(r.pointer.equals(p.pointer)&&r.alloc==1&&j.load().next==p.total());
+            check(AiPackedBundle.verify(p.candidate,r).foreground);writes=r.writes;AiCompactRecovery.resumeObserved(file,r,j);check(r.writes==writes);
+            r.foregroundSchema=false;refuse(()->AiPackedBundle.verify(p.candidate,r));
+        }finally{for(File f:dir.listFiles())require(f.delete(),"cleanup");require(dir.delete(),"cleanup dir");}
+        System.out.println("R158 foreground manifest domain, write guard and lost allocation recovery PASS");
+    }
+    public static void main(String[] args)throws Exception{if(args.length==2){restart(new File(args[1]),args[0].equals("seed-restart"));return;}run(args.length>0);if(args.length==0)foregroundDomain();System.out.println("R157 assertions="+assertions+" PASS");}
 }

@@ -204,6 +204,9 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         return compactForegroundFixture(dir,pointerId,checkpoint,scope,null);
     }
     AiStageSheetsBackend.CompactWriteSession compactForegroundFixture(java.io.File dir,int pointerId,byte[] checkpoint,String scope,Map<?,?> candidate)throws IOException{
+        return compactForegroundFixture(dir,pointerId,checkpoint,scope,candidate,candidate!=null&&AiCompactPublication.foregroundCandidate(candidate));
+    }
+    AiStageSheetsBackend.CompactWriteSession compactForegroundFixture(java.io.File dir,int pointerId,byte[] checkpoint,String scope,Map<?,?> candidate,boolean schema)throws IOException{
         if(connections==LIVE_CONNECTION||!foregroundAi||!observedRevisions||!TrackerBinding.PRIVATE_ACCEPTANCE||!"BFRevivedAcceptanceFixture".equals(trackerId)||checkpoint==null)
             throw new IOException("Compact foreground fixture is not authorized");
         R80BulkIndex index=R80BulkIndex.decodeLocalCheckpoint(checkpoint,trackerId,scope);
@@ -212,8 +215,30 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         if(candidate!=null){AiStageJson.require(source.equals(candidate.get("source_sha256")),"compact source digest binding");AiForegroundStage.verifyCompactLogicalSource(index,candidate);}
         return foregroundStageBackend(source,index).compactForegroundFixtureWriter(dir,pointerId,additions->{
             List<AiStagePlan.Grid> grids=new ArrayList<>();for(AiCompactBundle.Grid g:additions)grids.add(new AiStagePlan.Grid(g.id,g.rows,g.cols,g.owner));
-            createAiStageGrids(grids,candidate!=null&&AiSegmentedBundle.VERSION.equals(candidate.get("schema"))?AiSegmentedBundle.MAX_SEGMENTS:AiStagePlan.NAMES.size());
-        });
+            createAiStageGrids(grids,candidate!=null&&AiSegmentedBundle.isSegmented(candidate.get("schema"))?AiSegmentedBundle.MAX_SEGMENTS:AiStagePlan.NAMES.size());
+        },schema);
+    }
+
+    /** Production-compatible, read-only capacity planning. No new writer is
+     * acquired and the normal V95 publication entry point is not changed. */
+    AiCompactPublication.Plan previewSegmented(java.io.File dir,byte[] checkpoint,String scope)throws IOException{
+        boolean privateFixture=connections!=LIVE_CONNECTION&&TrackerBinding.PRIVATE_ACCEPTANCE&&"BFRevivedAcceptanceFixture".equals(trackerId);
+        AiStageJson.require(foregroundAi&&observedRevisions&&TrackerBinding.APPROVED.equals(trackerId)&&TrackerBinding.permits(trackerId)&&(usesLiveForegroundAi()||privateFixture)&&checkpoint!=null,"segmented preview binding");
+        R80BulkIndex index=R80BulkIndex.decodeLocalCheckpoint(checkpoint,trackerId,scope);
+        AiStageJson.require(index.canReuseProjection(R88Projection.digest(index.projection()),index.version()),"segmented preview checkpoint unverified");
+        String source=AiStageJson.digest(checkpoint);
+        AiStageSheetsBackend backend=foregroundStageBackend(source,index);
+        int pointer=AiForegroundStage.pointerId(backend.inspectFresh().grids);
+        try(AiStageSheetsBackend.CompactReadSession reader=backend.compactForegroundPreviewReader(dir,pointer)){
+            AiCompactBundle.Observation before=reader.inspect();reader.verifyBoundSource(before);
+            Map<?,?> old=AiManifestAndroidDecoder.decode(before.pointer);
+            AiPackedBundle.Proof prior=AiPackedBundle.verifyPrior(old,reader);
+            AiStageJson.require(prior.foreground&&before.same(prior.observed),"segmented preview prior changed");
+            Map<String,List<List<String>>> tables=AiInventorySnapshot.verifiedTables(index);
+            AiCompactPublication.Plan plan=AiSegmentedPlanner.plan(prior,before,reader,tables,"fg-"+index.version()+"-"+source.substring(0,12),index.version());
+            reader.verifyBoundSource(before);
+            return plan;
+        }
     }
 
     void verifyAiDestination() throws IOException {

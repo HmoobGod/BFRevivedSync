@@ -215,13 +215,28 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
         require(!foreground && GoogleSheetsTransport.STAGED_TEST_WORKBOOK.equals(tracker),"compact synthetic workbook required");
         return new CompactReadSession(privateDir,pointerId);
     }
+    /** Read-only foreground-format preview. This session exposes no allocation,
+     * journal or pointer mutation operation. Source and ownership are proven by
+     * the same configured foreground backend used by the existing sync path. */
+    CompactReadSession compactForegroundPreviewReader(java.io.File privateDir,int pointerId)throws IOException{
+        require(foreground&&reconcileMetadata&&TrackerBinding.APPROVED.equals(tracker)&&TrackerBinding.permits(tracker),"foreground preview binding");
+        return new CompactReadSession(privateDir,pointerId,true);
+    }
     class CompactReadSession implements AiCompactBundle.Backend, java.io.Closeable {
         private final java.io.File dir;
         private final int pointerId;
         private final List<AiCompactSpool> spools=new ArrayList<>();
         private AiStagedPublisher.Inspection observed;
-        private boolean closed;
-        CompactReadSession(java.io.File dir,int pointerId){this.dir=dir;this.pointerId=pointerId;}
+        private boolean closed;private final boolean foregroundSchema;
+        CompactReadSession(java.io.File dir,int pointerId){this(dir,pointerId,false);}
+        CompactReadSession(java.io.File dir,int pointerId,boolean foregroundSchema){this.dir=dir;this.pointerId=pointerId;this.foregroundSchema=foregroundSchema;}
+        @Override public boolean foregroundSchema(){return foregroundSchema;}
+        void verifyBoundSource(AiCompactBundle.Observation at)throws IOException{
+            require(foregroundSchema&&!closed&&source.equals(at.source),"foreground preview source binding");
+            require(at.same(inspect()),"foreground preview observation changed");
+            sheets.verifySource(at.revision);
+            require(at.same(inspect()),"foreground preview source changed");
+        }
         @Override public AiCompactBundle.Observation inspect()throws IOException{
             require(!closed,"compact session closed");
             AiStagedPublisher.Inspection fresh=inspectFresh();
@@ -269,9 +284,15 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
         require(foreground&&reconcileMetadata&&TrackerBinding.PRIVATE_ACCEPTANCE&&"BFRevivedAcceptanceFixture".equals(tracker)&&allocator!=null,"compact foreground fixture required");
         return new CompactWriteSession(dir,pointerId,allocator,(at,sha)->sheets.verifySource(at));
     }
+    CompactWriteSession compactForegroundFixtureWriter(java.io.File dir,int pointerId,CompactAllocator allocator,boolean schema)throws IOException{
+        require(foreground&&reconcileMetadata&&TrackerBinding.PRIVATE_ACCEPTANCE&&"BFRevivedAcceptanceFixture".equals(tracker)&&allocator!=null,"compact foreground fixture required");
+        return new CompactWriteSession(dir,pointerId,allocator,(at,sha)->sheets.verifySource(at),schema);
+    }
     final class CompactWriteSession extends CompactReadSession implements AiCompactPublication.Backend {
         private final CompactAllocator allocator;private final CompactSourceCheck proof;
-        private CompactWriteSession(java.io.File dir,int pointerId,CompactAllocator allocator,CompactSourceCheck proof){super(dir,pointerId);this.allocator=allocator;this.proof=proof;}
+        private CompactWriteSession(java.io.File dir,int pointerId,CompactAllocator allocator,CompactSourceCheck proof){this(dir,pointerId,allocator,proof,false);}
+        private CompactWriteSession(java.io.File dir,int pointerId,CompactAllocator allocator,CompactSourceCheck proof,boolean schema){super(dir,pointerId,schema);this.allocator=allocator;this.proof=proof;}
+        @Override public boolean allowsForegroundPublication(){return foregroundSchema()&&TrackerBinding.PRIVATE_ACCEPTANCE&&"BFRevivedAcceptanceFixture".equals(tracker);}
         @Override public void verifySource(long revision,String sha)throws IOException{require(source.equals(sha),"compact source binding");proof.verify(revision,sha);}
         @Override public void allocate(List<AiCompactBundle.Grid> additions)throws IOException{allocator.allocate(additions);}
         @Override public void write(AiStagePlan.Chunk chunk)throws IOException{AiStageSheetsBackend.this.write(chunk);}

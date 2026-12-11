@@ -34,6 +34,8 @@ final class AiCompactBundle {
     interface Backend {
         Observation inspect() throws IOException;
         Rows rows(int sheet) throws IOException;
+        /** Explicit schema domain, not write authority. */
+        default boolean foregroundSchema(){return false;}
         default Rows physical(Grid grid,String sha)throws IOException{return rows(grid.id);}
         default AiPackedDetails.Decoder packedDecoder()throws IOException{throw new IOException("packed decoder unavailable");}
     }
@@ -98,7 +100,7 @@ final class AiCompactBundle {
     static Result verify(Map<?,?> p,Backend b)throws IOException{
         Observation o=b.inspect();require(new String(encode(p),StandardCharsets.UTF_8).equals(o.pointer),"pointer bytes");
         keys(p,"schema","generation","proof_scope","source_revision","source_sha256","membership_sha256","roster_sha256","tables","overlay");
-        require(VERSION.equals(p.get("schema"))&&"OFFLINE_SYNTHETIC_ONLY".equals(p.get("proof_scope"))&&str(p.get("generation")).matches("[A-Za-z0-9_-]{1,64}"),"synthetic schema only");
+        require(!b.foregroundSchema()&&VERSION.equals(p.get("schema"))&&"OFFLINE_SYNTHETIC_ONLY".equals(p.get("proof_scope"))&&str(p.get("generation")).matches("[A-Za-z0-9_-]{1,64}"),"synthetic schema only");
         long rev=num(p.get("source_revision"));String source=hash(p.get("source_sha256"));require(rev>0&&o.revision>=rev&&source.equals(o.source),"source context");
         String membership=hash(p.get("membership_sha256")),roster=hash(p.get("roster_sha256"));
         Map<?,?> overlay=map(p.get("overlay"));keys(overlay,"parent_pointer_sha256","state_sha256","allocated","index","descriptors");

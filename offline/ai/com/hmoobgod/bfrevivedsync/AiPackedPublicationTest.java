@@ -25,7 +25,7 @@ public final class AiPackedPublicationTest {
     }
     static AiPackedDetails.Decoder decoder(List<List<String>> detail){Map<String,List<List<String>>> groups=new HashMap<>();for(int i=0;i<detail.size();){int end=i+1;while(i>0&&end<detail.size()&&detail.get(i).get(0).equals(detail.get(end).get(0)))end++;List<List<String>> group=detail.subList(i,end);groups.put(text(group),group);i=end;}return payload->{List<List<String>> group=groups.get(payload);require(group!=null,"unknown fixture payload");return group;};}
     static class Remote implements AiCompactPublication.Backend {
-        final Map<Integer,Grid> grids=new TreeMap<>();final Map<Integer,List<List<String>>> data=new HashMap<>();final Set<Integer> retained=new HashSet<>();Map<String,Object> old;String pointer,source=hex('d');long revision=294;int mutations,alloc,writes,fail=-1,sourceChecks;boolean moved;AiPackedDetails.Decoder decoder;
+        final Map<Integer,Grid> grids=new TreeMap<>();final Map<Integer,List<List<String>>> data=new HashMap<>();final Set<Integer> retained=new HashSet<>();Map<String,Object> old;String pointer,source=hex('d');long revision=294;int mutations,alloc,writes,fail=-1,sourceChecks;boolean moved,foregroundSchema,allowForeground;AiPackedDetails.Decoder decoder;
         Remote(Map<String,List<List<String>>> tables,long occupied)throws IOException{
             grids.put(99,new Grid(99,1,1,"pointer"));List<Object> refs=new ArrayList<>();int id=100;long cells=1;
             for(Map.Entry<String,List<List<String>>> e:tables.entrySet()){List<List<String>> r=e.getValue();Grid g=new Grid(id++,r.size(),r.get(0).size(),"stage:old");grids.put(g.id,g);data.put(g.id,r);retained.add(g.id);cells+=(long)g.rows*g.cols;Map<String,Object> ref=entry(g,h(r));ref.put("name",e.getKey());refs.add(ref);}
@@ -33,6 +33,8 @@ public final class AiPackedPublicationTest {
         }
         public Observation inspect()throws IOException{return new Observation(pointer,source,revision,new ArrayList<>(grids.values()));}
         public Rows rows(int id)throws IOException{return (start,n,sink)->{if(id==99){require(start==0&&n==1,"pointer range");sink.row(Collections.singletonList(pointer));return;}List<List<String>> rows=data.get(id);require(rows!=null&&start>=0&&n>0&&(long)start+n<=rows.size(),"fixture range");for(int i=start;i<start+n;i++)sink.row(rows.get(i));};}
+        public boolean foregroundSchema(){return foregroundSchema;}
+        public boolean allowsForegroundPublication(){return allowForeground;}
         public AiPackedDetails.Decoder packedDecoder(){return decoder;}
         public void verifySource(long rev,String sha)throws IOException{sourceChecks++;require(!moved&&revision==rev&&source.equals(sha),"fixture source changed");}
         void after()throws IOException{if(mutations++==fail){fail=-1;throw new IOException("lost acknowledgement");}}

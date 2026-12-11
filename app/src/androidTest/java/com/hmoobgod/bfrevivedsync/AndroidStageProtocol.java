@@ -415,7 +415,7 @@ final class AndroidStageProtocol {
         SpreadsheetFixture sheet=new SpreadsheetFixture(true,true);GoogleSheetsTransport transport=sheet.transport();int copies=segmented?530:2;
         R80BulkIndex old=sheet.seedCompactSource(R80BulkIndexTest.snapshot(1796710000000L,"150",copies),20);
         byte[] oldCheckpoint=old.encodeCheckpoint(tracker);String oldSource=AiStageJson.digest(oldCheckpoint);
-        Map<String,Object> pointer=sheet.installPackedLegacyPrior(AiInventorySnapshot.verifiedTables(old),oldSource,20);
+        Map<String,Object> pointer=sheet.installPackedLegacyPrior(AiInventorySnapshot.verifiedTables(old),oldSource,20,segmented);
         File dir=new File(context.getNoBackupFilesDir(),segmented?"segmented-native-foreground-fixture":"packed-native-foreground-fixture");assertTrue(dir.mkdir()||dir.isDirectory());
         File recovery=new File(dir,"plan.bin"),journal=new File(dir,"journal.json");
         try{
@@ -423,15 +423,22 @@ final class AndroidStageProtocol {
             // Do not use the old local checkpoint to admit the prior generation.
             R80BulkIndex current=sheet.seedCompactSource(R80BulkIndexTest.snapshot(1796710001000L,"151",copies),21);byte[] checkpoint=current.encodeCheckpoint(tracker);
             Map<String,List<List<String>>> target=AiInventorySnapshot.verifiedTables(current);AiCompactPublication.Plan plan;AiPackedBundle.Proof prior;
-            try(AiStageSheetsBackend.CompactWriteSession changed=transport.compactForegroundFixture(dir,901,checkpoint,scope)){
+            try(AiStageSheetsBackend.CompactWriteSession changed=transport.compactForegroundFixture(dir,901,checkpoint,scope,null,segmented)){
                 changed.verifySource(21,AiStageJson.digest(checkpoint));
                 assertThrows(IOException.class,()->AiPackedBundle.verify(pointer,changed));
                 prior=AiPackedBundle.verifyPrior(pointer,changed);assertEquals(20,prior.revision);
                 plan=segmented?AiSegmentedPlanner.plan(prior,changed.inspect(),changed,target,"segmented-next",21):AiPackedPlanner.plan(prior,changed.inspect(),target,"packed-next",21);
             }
-            if(segmented)assertTrue(plan.additions.size()>AiStagePlan.NAMES.size());
-            sheet.expectCompactPublication(plan.candidate);sheet.foregroundFault("lost allocation");
-            assertThrows(IOException.class,()->AiForegroundStage.compactFixturePublish(sheet.transport(),tracker,scope,checkpoint,recovery,journal,plan));
+            if(segmented){
+                assertTrue(plan.additions.size()>AiStagePlan.NAMES.size());assertEquals(AiSegmentedBundle.LIVE_VERSION,plan.candidate.get("schema"));
+                int beforeWrites=sheet.writes();AiCompactPublication.Plan preview=transport.previewSegmented(dir,checkpoint,scope);
+                assertEquals(plan.base.pointer,preview.base.pointer);assertEquals(plan.candidate.get("tables"),preview.candidate.get("tables"));assertEquals(plan.additions.size(),preview.additions.size());assertEquals(beforeWrites,sheet.writes());
+                assertThrows(IOException.class,()->AiManifestAndroidDecoder.decode("{\"a\":1,\"a\":1}"));
+                assertThrows(IOException.class,()->AiManifestAndroidDecoder.decode("{\"a\":1.0}"));
+                plan=preview;
+            }
+            final AiCompactPublication.Plan selected=plan;sheet.expectCompactPublication(selected.candidate);sheet.foregroundFault("lost allocation");
+            assertThrows(IOException.class,()->AiForegroundStage.compactFixturePublish(sheet.transport(),tracker,scope,checkpoint,recovery,journal,selected));
             assertEquals(1,sheet.aiAllocations());assertEquals(prior.observed.pointer,sheet.foregroundPointer());assertTrue(new AiStageFileJournal(journal).load().pending);
             sheet.foregroundFault("coalesced write");AiForegroundStage.compactFixturePublish(sheet.transport(),tracker,scope,checkpoint,recovery,journal,null);
             assertEquals(1,sheet.aiAllocations());assertEquals(1,sheet.aiPointerWrites());assertFalse(new AiStageFileJournal(journal).load().pending);int writes=sheet.writes();

@@ -55,13 +55,13 @@ final class AiCompactRecovery {
         }finally{if(!installed&&tmp.exists())tmp.delete();}
     }
     static void start(File file,AiCompactPublication.Plan plan,AiCompactPublication.Backend backend,AiStagedPublisher.Journal journal)throws IOException{
-        require(journal.load()==null,"pending compact publication");save(file,plan);AiCompactPublication.publish(plan,backend,journal);
+        AiCompactPublication.requireDomain(plan,backend);require(journal.load()==null,"pending compact publication");save(file,plan);AiCompactPublication.publish(plan,backend,journal);
     }
     static void resume(File file,AiCompactPublication.Backend backend,AiStagedPublisher.Journal journal)throws IOException{
         AiCompactPublication.Plan p=load(file,journal.load());AiCompactPublication.publish(p,backend,journal);
     }
     static void startObserved(File file,AiCompactPublication.Plan plan,AiCompactPublication.Backend backend,AiStagedPublisher.Journal journal)throws IOException{
-        require(journal.load()==null,"pending compact publication");
+        AiCompactPublication.requireDomain(plan,backend);require(journal.load()==null,"pending compact publication");
         // Same-plan orphan retry only: never replace bytes or admit a different
         // plan. publishObserved independently proves the untouched base before
         // creating the first durable journal entry or sending any mutation.

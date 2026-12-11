@@ -176,11 +176,14 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         foreground.compactFixture=true;replaceFixturePointer(AiCompactBundleTest.text(book.pointer));
     }
     synchronized Map<String,Object> installPackedLegacyPrior(Map<String,List<List<String>>> tables,String source,long at)throws IOException{
+        return installPackedLegacyPrior(tables,source,at,false);
+    }
+    synchronized Map<String,Object> installPackedLegacyPrior(Map<String,List<List<String>>> tables,String source,long at,boolean schema)throws IOException{
         require(TrackerBinding.PRIVATE_ACCEPTANCE&&foreground!=null&&foreground.grids.size()==1&&foreground.pointer().isEmpty(),"packed initial fixture");
         List<Object> refs=new ArrayList<>();int id=20000;Map<String,String> meta=new HashMap<>();for(List<String> row:tables.get("Metadata"))meta.put(row.get(0),row.get(1));
         for(String name:AiStagePlan.NAMES){List<List<String>> rows=tables.get(name);AiStagePlan.Grid grid=new AiStagePlan.Grid(id++,rows.size(),rows.get(0).size(),"stage:legacy");foreground.add(grid);foreground.values.put(grid.id,new ArrayList<>(rows));
             refs.add(AiCompactBundleTest.obj("name",name,"sheetId",grid.id,"rows",grid.rows,"cols",grid.cols,"owner",grid.owner,"sha256",AiStagePlan.tableDigest(rows)));}
-        Map<String,Object> pointer=AiCompactBundleTest.obj("schema",AiPackedBundle.LEGACY,"generation","legacy","proof_scope","OFFLINE_SYNTHETIC_ONLY","source_revision",at,"source_sha256",source,"membership_sha256",meta.get("membership_sha256"),"roster_sha256",meta.get("roster_sha256"),"tables",refs);
+        Map<String,Object> pointer=AiCompactBundleTest.obj("schema",AiPackedBundle.LEGACY,"generation","legacy","proof_scope",schema?"FOREGROUND_CONFIRMED_LEDGER":"OFFLINE_SYNTHETIC_ONLY","source_revision",at,"source_sha256",source,"membership_sha256",meta.get("membership_sha256"),"roster_sha256",meta.get("roster_sha256"),"tables",refs);
         foreground.compactFixture=true;replaceFixturePointer(AiCompactBundleTest.text(pointer));return pointer;
     }
     // Production-shaped private fixture. Inactive filler is metadata-only;
@@ -702,6 +705,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                         public AiCompactBundle.Observation inspect()throws IOException{return new AiCompactBundle.Observation(pointer(),(String)compactExpected.get("source_sha256"),revision,layout);}
                         public AiCompactDetails.Rows rows(int id)throws IOException{List<List<String>> rows=values.get(id);if(rows==null)throw new IOException("fixture missing grid");return AiCompactDetailsTest.memory(rows);}
                         public AiPackedDetails.Decoder packedDecoder(){return AiPackedAndroidDecoder::group;}
+                        public boolean foregroundSchema(){return AiCompactPublication.foregroundCandidate(compactExpected);}
                     };
                     if(AiSegmentedBundle.isPacked(compactExpected.get("schema")))AiPackedBundle.verify(compactExpected,proof);else AiCompactBundle.verify(compactExpected,proof);
                 }else verifiedTables();
