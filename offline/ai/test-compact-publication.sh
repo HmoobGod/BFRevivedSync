@@ -22,3 +22,8 @@ if [[ "${R150_SCALE:-0}" == 1 ]]; then java -Xmx512m -cp "$tmp/classes" com.hmoo
 
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiPackedBatchTest
 if [[ "${R150_SCALE:-0}" == 1 ]]; then java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiPackedBatchTest scale; fi
+
+# Separate JVMs share only the persisted client journal/plan and mock-server state.
+mkdir "$tmp/packed-restart"
+java -Xmx96m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiPackedBatchTest seed-restart "$tmp/packed-restart"
+java -Xmx96m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiPackedBatchTest recover-restart "$tmp/packed-restart"

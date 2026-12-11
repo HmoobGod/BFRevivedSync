@@ -11,9 +11,23 @@ import static com.hmoobgod.bfrevivedsync.AiCompactBundleTest.*;
  * acknowledgements and unversioned source changes. No real account or I/O. */
 public final class AiPackedBatchTest {
     static final class Remote extends AiPackedPublicationTest.Remote {
-        int batches,posts,maxBatch,maxBytes;int fault;boolean sourceEdit;boolean uncommitted,partial;boolean batchEnabled=true;
+        int batches,posts,maxBatch,maxBytes,rangeReads,groupReads;int fault;boolean sourceEdit;boolean uncommitted,partial;boolean batchEnabled=true;
         Remote(Map<String,List<List<String>>> old)throws IOException{super(old,9388334L);}
         public boolean packedBatchSupported(){return batchEnabled;}
+        public AiCompactDetails.Rows rows(int sheet)throws IOException{
+            AiCompactDetails.Rows original=super.rows(sheet);
+            return (start,count,sink)->{rangeReads++;original.read(start,count,sink);};
+        }
+        public void compareBatch(List<AiStagePlan.Chunk> chunks,boolean blank)throws IOException{
+            for(int i=0;i<chunks.size();i+=2){groupReads++;for(AiStagePlan.Chunk c:chunks.subList(i,Math.min(i+2,chunks.size()))){
+                List<List<String>> grid=data.get(c.sheet);require(grid!=null,"fixture grouped grid");
+                for(int row=0;row<c.rows.size();row++){
+                    List<String> actual=grid.get(c.start+row);
+                    require(actual.size()==c.width()&&(blank?actual.stream().allMatch(String::isEmpty):actual.equals(c.rows.get(row))),"fixture grouped mismatch");
+                }
+            }}
+        }
+
         public void verifySource(long rev,String sha)throws IOException{require(!sourceEdit,"literal source edit");super.verifySource(rev,sha);}
         public void allocate(List<Grid> additions)throws IOException{posts++;super.allocate(additions);}
         public void write(AiStagePlan.Chunk c)throws IOException{posts++;super.write(c);}
@@ -45,7 +59,61 @@ public final class AiPackedBatchTest {
         // prevent pointer publication even with an unchanged Drive revision.
         try(Fixture f=new Fixture(false)){AiCompactPublication.Backend drift=new AiCompactPublication.Backend(){public Observation inspect()throws IOException{return f.r.inspect();}public AiCompactDetails.Rows rows(int id)throws IOException{return f.r.rows(id);}public AiPackedDetails.Decoder packedDecoder(){return f.r.decoder;}public boolean packedBatchSupported(){return true;}public void verifySource(long rev,String sha)throws IOException{f.r.verifySource(rev,sha);}public void allocate(List<Grid> g)throws IOException{f.r.allocate(g);}public void write(AiStagePlan.Chunk c)throws IOException{f.r.write(c);}public void writeBatch(List<AiStagePlan.Chunk> cs)throws IOException{f.r.writeBatch(cs);f.r.sourceEdit=true;}};refuse(()->AiCompactRecovery.startObserved(f.file,f.p,drift,f.j));check(f.r.pointer.equals(f.p.base.pointer)&&f.r.batches>0);}
     }
+    static void groupedReadback()throws Exception{
+        try(Fixture f=new Fixture(false)){
+            f.r.fault=1;refuse(f::start);int reads=f.r.rangeReads;
+            f.resume();f.complete();check(f.r.groupReads>0&&f.r.rangeReads>reads);
+        }
+        try(Fixture f=new Fixture(false)){
+            List<AiStagePlan.Chunk> chunks=AiPackedObservedPublication.batch(f.p,1,0);
+            f.r.allocate(f.p.additions);f.r.compareBatch(chunks,true);f.r.writeBatch(chunks);f.r.compareBatch(chunks,false);
+            AiStagePlan.Chunk c=chunks.get(0);List<String> corrupt=new ArrayList<>(f.r.data.get(c.sheet).get(c.start));corrupt.set(0,"corrupt");f.r.data.get(c.sheet).set(c.start,corrupt);
+            refuse(()->f.r.compareBatch(chunks,false));refuse(()->f.r.compareBatch(chunks,true));
+        }
+    }
+    /** Test-only snapshot of the fictional remote workbook, independent of the
+     * client journal. No credentials, real rows, or Java deserialization. */
+    static void saveRemote(Remote r,AiCompactPublication.Plan p,File file)throws IOException{
+        try(FileOutputStream raw=new FileOutputStream(file);DataOutputStream out=new DataOutputStream(new BufferedOutputStream(raw))){
+            out.writeUTF(r.pointer);out.writeUTF(r.source);out.writeLong(r.revision);out.writeInt(r.alloc);out.writeInt(r.writes);out.writeInt(r.posts);out.writeInt(r.batches);out.writeInt(r.mutations);
+            for(Grid g:p.additions){List<List<String>> rows=r.data.get(g.id);out.writeBoolean(rows!=null);if(rows!=null){require(rows.size()==g.rows,"mock grid rows");for(List<String> row:rows){require(row.size()==g.cols,"mock grid cols");for(String cell:row)out.writeUTF(cell);}}}
+            out.flush();raw.getFD().sync();
+        }
+    }
+    static void restoreRemote(Remote r,AiCompactPublication.Plan p,File file)throws IOException{
+        require(file.isFile()&&file.length()<=16*1024*1024,"mock snapshot size");
+        try(DataInputStream in=new DataInputStream(new BufferedInputStream(new FileInputStream(file)))){
+            r.pointer=in.readUTF();require(r.pointer.equals(p.base.pointer)||r.pointer.equals(p.pointer),"mock pointer");
+            r.source=in.readUTF();r.revision=in.readLong();require(r.source.equals(p.base.source)&&r.revision==p.base.revision,"mock source");
+            r.alloc=in.readInt();r.writes=in.readInt();r.posts=in.readInt();r.batches=in.readInt();r.mutations=in.readInt();require(r.alloc>=0&&r.alloc<=1&&r.writes>=0&&r.writes<p.total()&&r.posts>=0&&r.batches>=0,"mock counters");
+            for(Grid g:p.additions)if(in.readBoolean()){require(r.alloc==1&&!r.grids.containsKey(g.id),"mock allocation");List<List<String>> rows=new ArrayList<>(g.rows);for(int a=0;a<g.rows;a++){List<String> row=new ArrayList<>(g.cols);for(int c=0;c<g.cols;c++)row.add(in.readUTF());rows.add(row);}r.grids.put(g.id,g);r.data.put(g.id,rows);}else require(r.alloc==0,"mock allocation coverage");
+            require(in.read()==-1,"mock snapshot trailing data");
+        }
+    }
+    static void seedRestart(File root,java.util.function.Function<File,AiStagedPublisher.Journal> factory)throws Exception{
+        require(root.isDirectory(),"restart directory");
+        for(String fault:Arrays.asList("allocation","batch","pointer"))try(Fixture f=new Fixture(false)){
+            File dir=new File(root,fault);require(dir.mkdir(),"restart case directory");File plan=new File(dir,"plan.bin");AiStagedPublisher.Journal j=factory.apply(new File(dir,"journal"));
+            if(fault.equals("batch"))f.r.fault=1;else f.r.fail=fault.equals("allocation")?0:1;
+            refuse(()->AiCompactRecovery.startObserved(plan,f.p,f.r,j));check(j.load().pending);
+            if(fault.equals("batch"))check(j.load().pendingCount>1);
+            check(fault.equals("pointer")?f.r.pointer.equals(f.p.pointer):f.r.pointer.equals(f.p.base.pointer));
+            saveRemote(f.r,f.p,new File(dir,"mock.bin"));
+        }
+    }
+    static void recoverRestart(File root,java.util.function.Function<File,AiStagedPublisher.Journal> factory)throws Exception{
+        for(String fault:Arrays.asList("allocation","batch","pointer"))try(Fixture f=new Fixture(false)){
+            File dir=new File(root,fault);File plan=new File(dir,"plan.bin");AiStagedPublisher.Journal j=factory.apply(new File(dir,"journal"));
+            restoreRemote(f.r,f.p,new File(dir,"mock.bin"));check(j.load().pending);
+            AiCompactRecovery.resumeObserved(plan,f.r,j);check(f.r.pointer.equals(f.p.pointer)&&f.r.alloc==1&&f.r.writes==f.p.total()-1&&j.load().next==f.p.total()&&!j.load().pending);
+            int posts=f.r.posts;AiCompactRecovery.resumeObserved(plan,f.r,j);check(posts==f.r.posts);
+            System.out.println("R153 fresh process packed "+fault+" recovery PASS; no duplicate writes");
+        }
+    }
     public static void main(String[] args)throws Exception{
+        if(args.length==2&&args[0].equals("seed-restart")){seedRestart(new File(args[1]),AiCompactPublicationTest.Journal::new);return;}
+        if(args.length==2&&args[0].equals("recover-restart")){recoverRestart(new File(args[1]),AiCompactPublicationTest.Journal::new);return;}
+        groupedReadback();
         faults();int baselinePosts,baselineChecks;String baselinePointer;
         try(Fixture baseline=new Fixture(args.length>0)){baseline.r.batchEnabled=false;baseline.r.fail=1;refuse(baseline::start);baseline.resume();baseline.complete();baselinePosts=baseline.r.posts;baselineChecks=baseline.r.sourceChecks;baselinePointer=baseline.p.pointer;}
         try(Fixture f=new Fixture(args.length>0)){f.r.fault=1;refuse(f::start);check(f.j.load().pendingCount>1);f.resume();f.complete();check(f.r.maxBatch<=4&&f.r.maxBytes<=AiStagePlan.BATCH_RAW_BYTES&&f.r.batches<f.p.parts.size());check(f.r.posts<baselinePosts&&f.r.sourceChecks<baselineChecks&&f.p.pointer.equals(baselinePointer));System.out.printf(Locale.ROOT,"R151 %s data_chunks=%d data_batches=%d total_posts=%d source_checks_including_recovery_and_replay=%d baseline_posts=%d baseline_source_checks=%d max_batch=%d max_raw_bytes=%d assertions=%d PASS%n",args.length>0?"production-shape":"small",f.p.parts.size(),f.r.batches,f.r.posts,f.r.sourceChecks,baselinePosts,baselineChecks,f.r.maxBatch,f.r.maxBytes,assertions);}

@@ -57,7 +57,7 @@ def verify_packed(before,after,grids,tables,packed,*,synthetic=False):
     legacy['tables']=[dict(name=DETAIL,sheetId=virtual.id,rows=virtual.rows,cols=6,owner=virtual.owner,sha256=detail['sha256']) if t is detail else t for t in p['tables']]
     return _verify_bundle(encode(legacy).decode(),encode(legacy).decode(),tuple(m.values())+(virtual,),tables,synthetic=synthetic,detail_proof=(h.n,6,HEADER,h.size,h.finish()),detail_lookup=lookup)
 
-def plan_packed(before,after,grids,old_tables,target,*,generation,source,revision,synthetic=False,old_packed=None):
+def plan_packed(before,after,grids,old_tables,target,*,generation,source,revision,synthetic=False,old_packed=None,archives=(),observe=None,read_grid=None):
     require(synthetic and before==after,'packed synthetic planning only')
     p=pointer_json(before);m=grid_map(grids)
     require(re.fullmatch('[A-Za-z0-9_-]{1,64}',generation) and generation!=p['generation'] and hash_ok(source) and type(revision)is int and p['source_revision']<revision<2**63-10000,'packed source context')
@@ -65,14 +65,36 @@ def plan_packed(before,after,grids,old_tables,target,*,generation,source,revisio
     if p['schema']=='bf-ai-stage-v2':
         require(old_packed is None,'unexpected prior packed data');verify_bundle(before,after,grids,old_tables,synthetic=True)
     else:verify_packed(before,after,grids,old_tables,old_packed,synthetic=True)
+    # Optional synthetic reuse of historical immutable grids: independently
+    # verify the archived bundle AND current literal contents under a stable
+    # observation. The normal writer rechecks every candidate before commit.
+    candidates=[]
+    if archives:
+        from packed_retention import review
+        require(callable(observe) and callable(read_grid),'archived reuse requires exact observation')
+        def checked_observe():
+            o=observe()
+            require(o.pointer==before and o.revision==revision and grid_map(o.grids)==m,'archived reuse observation mismatch')
+            return o
+        candidates=review(checked_observe,read_grid,old_tables,packed=old_packed,archives=archives,synthetic=True)['matches']
     require(set(target)==NAMES,'target eight table coverage')
     packed,count,sha=pack(target[DETAIL]);sid=max(m)+1;fresh=[];staged=[]
     def add(rows):
         nonlocal sid
         require(sid<2**31,'sheet ID exhausted');g=Grid(sid,len(rows),len(rows[0]),'stage:'+generation);sid+=1;fresh.append(g);staged.append((g,rows));return entry(g,rows)
     prior={t['name']:t for t in p['tables']};direct={k:v for k,v in target.items() if k!=DETAIL}
-    refs=[prior[k].copy() if rows==old_tables[k] else dict(name=k,**add(rows)) for k,rows in sorted(direct.items())]
-    ref=p['packed_details'].copy() if old_packed is not None and packed==old_packed else add(packed)
+    used=set();reused_cells=0
+    def historical_or_add(name,rows):
+        nonlocal reused_cells
+        if candidates:
+            sha=physical_digest(rows) if name=='Packed Unit details' else digest(encode(rows))
+            for c in candidates:
+                if c['name']==name and c['sheetId'] not in used and c['rows']==len(rows) and c['cols']==len(rows[0]) and c['sha256']==sha:
+                    used.add(c['sheetId']);reused_cells+=c['rows']*c['cols']
+                    return {k:c[k] for k in ('sheetId','owner','rows','cols','sha256')}
+        return add(rows)
+    refs=[prior[k].copy() if rows==old_tables[k] else dict(name=k,**historical_or_add(k,rows)) for k,rows in sorted(direct.items())]
+    ref=p['packed_details'].copy() if old_packed is not None and packed==old_packed else historical_or_add('Packed Unit details',packed)
     occupied=sum(g.rows*g.cols for g in m.values());added=sum(g.rows*g.cols for g in fresh)
     require(occupied+added<=BOOK_CELLS,'packed workbook capacity')
     meta=dict(direct['Metadata'][1:]);new=dict(schema=VERSION,generation=generation,proof_scope='OFFLINE_SYNTHETIC_ONLY',source_revision=revision,source_sha256=source,membership_sha256=meta.get('membership_sha256'),roster_sha256=meta.get('roster_sha256'),tables=refs+[dict(name=DETAIL,rows=count,cols=6,sha256=sha,storage='packed')],packed_details=ref)
@@ -80,7 +102,9 @@ def plan_packed(before,after,grids,old_tables,target,*,generation,source,revisio
     verify_packed(text,text,layout,direct,packed,synthetic=True)
     chunks=tuple(c for g,rows in staged for c in split(g.id,tuple(map(tuple,rows))));pid=next(g.id for g in m.values() if g.owner=='pointer');pointer=next(split(pid,((text,),)))
     fp=digest(encode([VERSION,before,text,[[g.id,g.rows,g.cols,g.owner] for g in layout],[digest(c.body) for c in chunks],digest(pointer.body)]))
-    return Plan(generation,source,revision,layout,before,chunks,pointer,fp),dict(allocated=occupied,added=added,remaining=BOOK_CELLS-occupied-added,detail_cells=len(packed)*3,logical_detail_cells=count*6)
+    stats=dict(allocated=occupied,added=added,remaining=BOOK_CELLS-occupied-added,detail_cells=len(packed)*3,logical_detail_cells=count*6)
+    if archives:stats.update(historical_reused_grids=len(used),historical_reused_cells=reused_cells)
+    return Plan(generation,source,revision,layout,before,chunks,pointer,fp),stats
 
 def publish_packed(plan,backend,journal):
     """Use existing guarded pointer-last journal; verify actual simulated grids

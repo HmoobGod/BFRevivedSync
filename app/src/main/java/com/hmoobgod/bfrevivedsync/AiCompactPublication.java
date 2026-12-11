@@ -19,6 +19,11 @@ final class AiCompactPublication {
         default void releaseProof() throws IOException {}
         default boolean packedBatchSupported(){return false;}
         default void writeBatch(List<AiStagePlan.Chunk> chunks)throws IOException{throw new IOException("Atomic packed batch unavailable");}
+        /** Exact grouped readback; transports may coalesce bounded ranges. */
+        default void compareBatch(List<AiStagePlan.Chunk> chunks,boolean blank)throws IOException{
+            for(AiStagePlan.Chunk c:chunks)require(matches(this,c,blank),blank?"inactive packed range not blank":"packed readback mismatch");
+        }
+
     }
     static final class Part {
         final Grid grid; final int start,count; final String sha;

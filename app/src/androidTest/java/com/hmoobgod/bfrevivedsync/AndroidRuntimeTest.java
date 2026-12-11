@@ -1160,6 +1160,13 @@ public final class AndroidRuntimeTest {
         AndroidStageProtocol.recoverCompactProcessRestart(instrumentation.getTargetContext());
     }
 
+    @Test public void seedPackedProcessRestart() throws Exception {
+        AndroidStageProtocol.seedPackedProcessRestart(instrumentation.getTargetContext());
+    }
+    @Test public void recoverPackedAfterProcessRestart() throws Exception {
+        AndroidStageProtocol.recoverPackedProcessRestart(instrumentation.getTargetContext());
+    }
+
     @Test public void privatePackedProductionScale() throws Exception {
         org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
         AndroidStageProtocol.runPackedProductionScale(instrumentation.getTargetContext());

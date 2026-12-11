@@ -518,6 +518,20 @@ final class AndroidStageProtocol {
             Log.i("BF-Sync-Benchmark","compact-foreground-source-proof native_gets="+sheet.reads()+" native_posts="+sheet.writes()+" allocation="+sheet.aiAllocations());
         }finally{for(File f:dir.listFiles())assertTrue(f.delete());assertTrue(dir.delete());}
     }
+    static void seedPackedProcessRestart(Context context)throws Exception{
+        File root=new File(context.getNoBackupFilesDir(),"packed-process-restart-fixture");assertTrue(root.mkdir());
+        try(FileOutputStream out=new FileOutputStream(new File(root,"pid"))){out.write(Integer.toString(android.os.Process.myPid()).getBytes(StandardCharsets.UTF_8));out.getFD().sync();}
+        AiPackedBatchTest.seedRestart(root,AiStageFileJournal::new);
+    }
+    static void recoverPackedProcessRestart(Context context)throws Exception{
+        File root=new File(context.getNoBackupFilesDir(),"packed-process-restart-fixture");
+        assertNotEquals(Integer.toString(android.os.Process.myPid()),new String(readFile(new File(root,"pid")),StandardCharsets.UTF_8));
+        AiPackedBatchTest.recoverRestart(root,AiStageFileJournal::new);
+        for(String name:Arrays.asList("allocation","batch","pointer")){File dir=new File(root,name);for(File file:dir.listFiles())assertTrue(file.delete());assertTrue(dir.delete());}
+        assertTrue(new File(root,"pid").delete());assertTrue(root.delete());
+        Log.i("BF-Sync-Benchmark","packed forced process restart allocation, batch and pointer recovery PASS");
+    }
+
     static void seedCompactProcessRestart(Context context)throws Exception{
         File root=new File(context.getNoBackupFilesDir(),"compact-process-restart-fixture");assertTrue(root.mkdir());
         try(FileOutputStream out=new FileOutputStream(new File(root,"pid"))){out.write(Integer.toString(android.os.Process.myPid()).getBytes(StandardCharsets.UTF_8));out.getFD().sync();}

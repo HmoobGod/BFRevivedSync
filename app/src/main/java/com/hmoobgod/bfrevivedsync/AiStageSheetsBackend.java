@@ -3,6 +3,7 @@ package com.hmoobgod.bfrevivedsync;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -277,6 +278,25 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
         @Override public void releaseProof()throws IOException{releaseSpools();}
         @Override public boolean packedBatchSupported(){return true;}
         @Override public void writeBatch(List<AiStagePlan.Chunk> chunks)throws IOException{AiStageSheetsBackend.this.writeBatch(chunks);}
+        @Override public void compareBatch(List<AiStagePlan.Chunk> chunks,boolean blank)throws IOException{
+            comparePacked(chunks,blank);
+        }
+
+    }
+
+    // The established literal grouped reader verifies sheet/range identity and
+    // exact cells. Split only on bounded transport failures, never on a mismatch.
+    // Limit simultaneous response/row allocations even below the write budget.
+    private void comparePacked(List<AiStagePlan.Chunk> chunks,boolean blank)throws IOException{
+        require(!chunks.isEmpty()&&chunks.size()<=AiStagePlan.BATCH_CHUNKS,"packed readback batch size");
+        if(chunks.size()>2){int mid=chunks.size()/2;comparePacked(chunks.subList(0,mid),blank);comparePacked(chunks.subList(mid,chunks.size()),blank);return;}
+        List<List<List<String>>> expected=new ArrayList<>(chunks.size());
+        for(AiStagePlan.Chunk c:chunks)expected.add(blank?Collections.nCopies(c.rows.size(),Collections.nCopies(c.width(),"")):c.rows);
+        try{compare(chunks,expected,AiStagePlan.BATCH_CHUNKS,AiStagePlan.BATCH_CELLS);}
+        catch(SocketTimeoutException|PagedSheetRead.TooLarge bounded){
+            if(chunks.size()==1)throw bounded;
+            comparePacked(chunks.subList(0,1),blank);comparePacked(chunks.subList(1,chunks.size()),blank);
+        }
     }
 
     private String range(int id, int start, int count, int width) throws IOException {

@@ -48,6 +48,8 @@ test_methods=(
     compactWriterRecoversAllocationAndPointer
     seedCompactProcessRestart
     recoverCompactAfterProcessRestart
+    seedPackedProcessRestart
+    recoverPackedAfterProcessRestart
     syncAllPublishesAndRecoversEightForegroundAiTables
     backgroundAiWorkerRunsWithoutAuthorizationWhenOff
     offlineNavigationKeepsFailureStatus

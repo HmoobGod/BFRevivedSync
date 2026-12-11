@@ -24,11 +24,22 @@ final class AiPackedObservedPublication {
         AiStagePlan.rawBatch(chunks);return chunks;
     }
     private static void matchAll(Backend b,List<AiStagePlan.Chunk> chunks,boolean blank)throws IOException{
-        for(AiStagePlan.Chunk c:chunks)require(matches(b,c,blank),blank?"inactive packed range not blank":"packed readback mismatch");
+        b.compareBatch(chunks,blank);
     }
     private static int resolve(Backend b,List<AiStagePlan.Chunk> chunks)throws IOException{
         boolean committed=true,untouched=true;
-        for(AiStagePlan.Chunk c:chunks){boolean equal=matches(b,c,false),blank=matches(b,c,true);committed&=equal;untouched&=blank;}
+        // One exact observation per pending range, not two independent reads.
+        // A mixed response cannot be classified as an atomic batch outcome.
+        for(AiStagePlan.Chunk c:chunks){
+            int[] n={0};boolean[] equal={true},blank={true};
+            b.rows(c.sheet).read(c.start,c.rows.size(),row->{
+                require(n[0]<c.rows.size()&&row!=null&&row.size()==c.width(),"pending packed shape");
+                for(Object cell:row)require(AiStageJson.literal(cell),"pending packed literal");
+                equal[0]&=row.equals(c.rows.get(n[0]++));
+                for(String cell:row)blank[0]&=cell.isEmpty();
+            });
+            require(n[0]==c.rows.size(),"pending packed row count");committed&=equal[0];untouched&=blank[0];
+        }
         if(committed)return chunks.size();if(untouched)return 0;
         throw new IOException("Pending AI batch differs from both complete outcomes");
     }
