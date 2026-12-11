@@ -73,7 +73,17 @@ final class AiPackedDetails {
     /** Stream physical pages and retain only the current copy group. The physical
      * digest is accumulated in the same pass; no full packed or expanded table. */
     static long verify(Rows packed,int physicalRows,int count,String logicalSha,String physicalSha,Decoder decoder,Sink sink)throws IOException{
-        require(packed!=null&&physicalRows>0&&(long)physicalRows*3<=MAX_CELLS&&count>0&&(long)count*6<=MAX_CELLS&&validHash(logicalSha)&&validHash(physicalSha),"packed descriptor");
+        require(validHash(physicalSha),"packed physical digest");
+        return verifyInternal(packed,physicalRows,count,logicalSha,physicalSha,decoder,sink);
+    }
+    /** V5 uses ordered independently verified segment hashes. Only the typed
+     * exact segment stream may omit the v4 aggregate physical SHA. */
+    static long verifySegments(AiSegmentedBundle.SegmentRows packed,int count,String logicalSha,Decoder decoder)throws IOException{
+        require(packed!=null&&packed.packed&&packed.width==3,"packed segment descriptor");
+        long bytes=verifyInternal(packed,packed.total,count,logicalSha,null,decoder,null);packed.complete();return bytes;
+    }
+    private static long verifyInternal(Rows packed,int physicalRows,int count,String logicalSha,String physicalSha,Decoder decoder,Sink sink)throws IOException{
+        require(packed!=null&&physicalRows>0&&(long)physicalRows*3<=MAX_CELLS&&count>0&&(long)count*6<=MAX_CELLS&&validHash(logicalSha),"packed descriptor");
         require(decoder!=null,"packed decoder");
         final class Reader implements Sink {
             final HashRows h=new HashRows();final java.security.MessageDigest physical=sha256();final Set<String> seen=new HashSet<>();final List<String> parts=new ArrayList<>();String prev;long bytes,total=2;int n,limit;
@@ -86,7 +96,7 @@ final class AiPackedDetails {
                 if(!k.equals(prev)){decode(prev,parts,decoder,h,count,sink);require(seen.size()<MAX_GROUPS+1&&seen.add(k),"duplicate packed group");parts.clear();bytes=0;prev=k;}
                 int len=text.getBytes(StandardCharsets.UTF_8).length;bytes+=len;require(part.equals(Integer.toString(parts.size()))&&len>0&&len<=PART_BYTES&&bytes<=MAX_GROUP_BYTES,"packed part order or bound");parts.add(text);
             }
-            long finish()throws IOException{decode(prev,parts,decoder,h,count,sink);physical.update((byte)']');require(n==physicalRows&&h.rows==count&&h.finish().equals(logicalSha)&&R90Fast.hex(physical.digest()).equals(physicalSha),"packed exact digest");return h.bytes;}
+            long finish()throws IOException{decode(prev,parts,decoder,h,count,sink);physical.update((byte)']');require(n==physicalRows&&h.rows==count&&h.finish().equals(logicalSha)&&(physicalSha==null||R90Fast.hex(physical.digest()).equals(physicalSha)),"packed exact digest");return h.bytes;}
         }
         Reader r=new Reader();
         // Payload is bounded by 8KB UTF-8 per part. Keep response size bounded

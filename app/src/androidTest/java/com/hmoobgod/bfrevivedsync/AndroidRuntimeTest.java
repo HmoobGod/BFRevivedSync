@@ -1167,6 +1167,17 @@ public final class AndroidRuntimeTest {
         AndroidStageProtocol.recoverPackedProcessRestart(instrumentation.getTargetContext());
     }
 
+    @Test public void seedSegmentedProcessRestart() throws Exception {
+        AndroidStageProtocol.seedSegmentedProcessRestart(instrumentation.getTargetContext());
+    }
+    @Test public void recoverSegmentedAfterProcessRestart() throws Exception {
+        AndroidStageProtocol.recoverSegmentedProcessRestart(instrumentation.getTargetContext());
+    }
+    @Test public void privateSegmentedProductionScale() throws Exception {
+        org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
+        AndroidStageProtocol.runPackedProductionScale(instrumentation.getTargetContext(),true);
+    }
+
     @Test public void privatePackedProductionScale() throws Exception {
         org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
         AndroidStageProtocol.runPackedProductionScale(instrumentation.getTargetContext());

@@ -442,11 +442,12 @@ final class AndroidStageProtocol {
     }
     /** Full-sized native wire migration, with a real synthetic ledger/roster
      * checkpoint, metadata-only occupied capacity and durable grouped recovery. */
-    static void runPackedProductionScale(Context context)throws Exception{
+    static void runPackedProductionScale(Context context)throws Exception{runPackedProductionScale(context,false);}
+    static void runPackedProductionScale(Context context,boolean segmented)throws Exception{
         assertTrue(TrackerBinding.PRIVATE_ACCEPTANCE);String tracker=SpreadsheetFixture.TRACKER,scope=R151PackedLedgerFixture.SCOPE;
         SpreadsheetFixture sheet=new SpreadsheetFixture(true,true);byte[][] priorBytes={null};
         Map<String,Object> pointer=sheet.seedPackedScalePrior(priorBytes);
-        File dir=new File(context.getNoBackupFilesDir(),"packed-production-fixture");assertTrue(dir.mkdir()||dir.isDirectory());File recovery=new File(dir,"plan.bin"),journal=new File(dir,"journal.json");
+        File dir=new File(context.getNoBackupFilesDir(),segmented?"segmented-production-fixture":"packed-production-fixture");assertTrue(dir.mkdir()||dir.isDirectory());File recovery=new File(dir,"plan.bin"),journal=new File(dir,"journal.json");
         long start=SystemClock.elapsedRealtime();
         try{
             AiPackedBundle.Proof prior;
@@ -456,10 +457,11 @@ final class AndroidStageProtocol {
             byte[] checkpoint=sheet.advancePackedScaleSource();AiCompactPublication.Plan plan;
             try(AiStageSheetsBackend.CompactWriteSession changed=sheet.transport().compactForegroundFixture(dir,901,checkpoint,scope)){
                 changed.verifySource(R151PackedLedgerFixture.REVISION,AiStageJson.digest(checkpoint));
-                plan=AiPackedPlanner.plan(prior,changed.inspect(),AiInventorySnapshot.verifiedTables(R80BulkIndex.decodeLocalCheckpoint(checkpoint,tracker,scope)),"packed-scale-next",R151PackedLedgerFixture.REVISION);
+                Map<String,List<List<String>>> target=AiInventorySnapshot.verifiedTables(R80BulkIndex.decodeLocalCheckpoint(checkpoint,tracker,scope));
+                plan=segmented?AiSegmentedPlanner.plan(prior,changed.inspect(),changed,target,"segmented-scale-next",R151PackedLedgerFixture.REVISION):AiPackedPlanner.plan(prior,changed.inspect(),target,"packed-scale-next",R151PackedLedgerFixture.REVISION);
             }
             long added=0;for(AiCompactBundle.Grid g:plan.additions)added+=(long)g.rows*g.cols;
-            assertEquals(R151PackedLedgerFixture.CELLS,plan.base.cells);assertTrue(added<=611666);
+            assertEquals(R151PackedLedgerFixture.CELLS,plan.base.cells);assertTrue(added<=611666);if(segmented)assertTrue(plan.additions.size()>8);
             Map<?,?> candidate=plan.candidate;String expected=plan.pointer;int chunks=plan.parts.size();sheet.expectCompactPublication(candidate);
             sheet.foregroundFault("lost allocation");final AiCompactPublication.Plan initial=plan;
             assertThrows(IOException.class,()->AiForegroundStage.compactFixturePublish(sheet.transport(),tracker,scope,checkpoint,recovery,journal,initial));
@@ -472,7 +474,7 @@ final class AndroidStageProtocol {
             int writes=sheet.writes(),reads=sheet.reads(),ledgerReads=sheet.ledgerReadRequests();AiForegroundStage.compactFixturePublish(sheet.transport(),tracker,scope,checkpoint,recovery,journal,null);
             assertEquals(writes,sheet.writes());assertEquals(R151PackedLedgerFixture.ROWS,sheet.ledger().size());assertFalse(new AiStageFileJournal(journal).load().pending);
             Debug.MemoryInfo info=new Debug.MemoryInfo();Debug.getMemoryInfo(info);
-            Log.i("BF-Sync-Benchmark","packed-production-native rows="+R151PackedLedgerFixture.ROWS+" current="+R151PackedLedgerFixture.CURRENT+" historical="+(R151PackedLedgerFixture.TOTAL-R151PackedLedgerFixture.CURRENT)+" added_cells="+added+" chunks="+chunks+" gets="+sheet.reads()+" posts="+writes+" ledger_reads="+sheet.ledgerReadRequests()+" completed_replay_gets="+(sheet.reads()-reads)+" completed_replay_ledger_reads="+(sheet.ledgerReadRequests()-ledgerReads)+" max_ai_response_bytes="+sheet.measuredAiReadBytes()+" max_ai_heap_bytes="+sheet.measuredAiReadHeap()+" pss_kib="+info.getTotalPss()+" elapsed_ms="+(SystemClock.elapsedRealtime()-start)+" PASS");
+            Log.i("BF-Sync-Benchmark",(segmented?"segmented-production-native rows=":"packed-production-native rows=")+R151PackedLedgerFixture.ROWS+" current="+R151PackedLedgerFixture.CURRENT+" historical="+(R151PackedLedgerFixture.TOTAL-R151PackedLedgerFixture.CURRENT)+" added_cells="+added+" chunks="+chunks+" gets="+sheet.reads()+" posts="+writes+" ledger_reads="+sheet.ledgerReadRequests()+" completed_replay_gets="+(sheet.reads()-reads)+" completed_replay_ledger_reads="+(sheet.ledgerReadRequests()-ledgerReads)+" max_ai_response_bytes="+sheet.measuredAiReadBytes()+" max_ai_heap_bytes="+sheet.measuredAiReadHeap()+" pss_kib="+info.getTotalPss()+" elapsed_ms="+(SystemClock.elapsedRealtime()-start)+" PASS");
         }finally{for(File f:dir.listFiles())assertTrue(f.delete());assertTrue(dir.delete());}
     }
     static void runCompactForeground(Context context)throws Exception{
@@ -520,6 +522,20 @@ final class AndroidStageProtocol {
             Log.i("BF-Sync-Benchmark","compact-foreground-source-proof native_gets="+sheet.reads()+" native_posts="+sheet.writes()+" allocation="+sheet.aiAllocations());
         }finally{for(File f:dir.listFiles())assertTrue(f.delete());assertTrue(dir.delete());}
     }
+    static void seedSegmentedProcessRestart(Context context)throws Exception{
+        File root=new File(context.getNoBackupFilesDir(),"segmented-process-restart-fixture");assertTrue(root.mkdir());
+        try(FileOutputStream out=new FileOutputStream(new File(root,"pid"))){out.write(Integer.toString(android.os.Process.myPid()).getBytes(StandardCharsets.UTF_8));out.getFD().sync();}
+        AiSegmentedPublicationTest.restart(root,true,AiStageFileJournal::new);
+    }
+    static void recoverSegmentedProcessRestart(Context context)throws Exception{
+        File root=new File(context.getNoBackupFilesDir(),"segmented-process-restart-fixture");
+        assertNotEquals(Integer.toString(android.os.Process.myPid()),new String(readFile(new File(root,"pid")),StandardCharsets.UTF_8));
+        AiSegmentedPublicationTest.restart(root,false,AiStageFileJournal::new);
+        for(String name:Arrays.asList("allocation","batch","pointer")){File dir=new File(root,name);for(File file:dir.listFiles())assertTrue(file.delete());assertTrue(dir.delete());}
+        assertTrue(new File(root,"pid").delete());assertTrue(root.delete());
+        Log.i("BF-Sync-Benchmark","segmented forced process restart allocation, batch and pointer recovery PASS");
+    }
+
     static void seedPackedProcessRestart(Context context)throws Exception{
         File root=new File(context.getNoBackupFilesDir(),"packed-process-restart-fixture");assertTrue(root.mkdir());
         try(FileOutputStream out=new FileOutputStream(new File(root,"pid"))){out.write(Integer.toString(android.os.Process.myPid()).getBytes(StandardCharsets.UTF_8));out.getFD().sync();}

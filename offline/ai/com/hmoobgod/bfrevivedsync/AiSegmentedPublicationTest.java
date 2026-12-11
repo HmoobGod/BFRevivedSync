@@ -20,6 +20,28 @@ public final class AiSegmentedPublicationTest {
         r.allocate(p.additions);for(int i=1;i<p.total()-1;i++)r.write(p.chunk(i));r.write(p.pointerChunk);
         AiPackedBundle.verify(p.candidate,r);r.retained.addAll(r.grids.keySet());r.retained.remove(99);
     }
+    /** Every referenced physical row must be consumed exactly once per proof. */
+    static AiPackedBundle.Proof singlePass(Map<?,?> pointer,AiPackedBatchTest.Remote r)throws IOException{
+        Map<Integer,BitSet> seen=new HashMap<>();int[] calls={0},rows={0};
+        Backend b=new Backend(){public Observation inspect()throws IOException{return r.inspect();}
+            public AiPackedDetails.Decoder packedDecoder(){return r.decoder;}
+            public AiCompactDetails.Rows rows(int id)throws IOException{
+                AiCompactDetails.Rows source=r.rows(id);return (start,n,sink)->{
+                    calls[0]++;BitSet bits=seen.computeIfAbsent(id,x->new BitSet());
+                    for(int i=start;i<start+n;i++){require(!bits.get(i),"duplicate segment row read");bits.set(i);rows[0]++;}
+                    source.read(start,n,sink);
+                };}};
+        AiPackedBundle.Proof result=AiPackedBundle.verify(pointer,b);int expected=0;
+        for(List<Map<?,?>> refs:result.segments.values())for(Map<?,?> ref:refs){int id=integer(ref.get("sheetId")),n=integer(ref.get("rows"));check(seen.containsKey(id)&&seen.get(id).cardinality()==n&&seen.get(id).nextClearBit(0)==n);expected+=n;}
+        check(seen.size()==result.segments.values().stream().mapToInt(List::size).sum()&&rows[0]==expected);
+        System.out.printf(Locale.ROOT,"R157 single pass physical_rows=%d range_calls=%d active_segments=%d PASS%n",rows[0],calls[0],seen.size());return result;
+    }
+    static void rejectWrongDigest(AiPackedPublicationTest.Remote r,Map<?,?> pointer,String table,boolean physical)throws IOException{
+        Map<String,Object> changed=new TreeMap<>();for(Map.Entry<?,?> e:pointer.entrySet())changed.put((String)e.getKey(),e.getValue());
+        if(physical){Map<String,Object> segments=new TreeMap<>();for(Map.Entry<?,?> e:map(pointer.get("segments")).entrySet())segments.put((String)e.getKey(),e.getValue());List<Object> parts=new ArrayList<>(list(segments.get(table)));Map<String,Object> first=new TreeMap<>();for(Map.Entry<?,?> e:map(parts.get(0)).entrySet())first.put((String)e.getKey(),e.getValue());first.put("sha256",hex('0'));parts.set(0,first);segments.put(table,parts);changed.put("segments",segments);}
+        else{List<Object> tables=new ArrayList<>();for(Object value:list(pointer.get("tables"))){Map<String,Object> t=new TreeMap<>();for(Map.Entry<?,?> e:map(value).entrySet())t.put((String)e.getKey(),e.getValue());if(table.equals(t.get("name")))t.put("sha256",hex('0'));tables.add(t);}changed.put("tables",tables);}
+        String old=r.pointer;r.pointer=text(changed);try{refuse(()->AiPackedBundle.verify(changed,r));}finally{r.pointer=old;}
+    }
     static void run(boolean scale)throws Exception{
         Map<String,List<List<String>>> old=AiPackedPublicationTest.tables(scale?3345:20,scale?5867:30,294,false),target=AiPackedPublicationTest.tables(scale?2267:19,scale?6180:31,334,true);
         AiPackedBatchTest.Remote r=new AiPackedBatchTest.Remote(old);AiPackedBundle.Proof prior=AiPackedBundle.verify(r.old,r);r.revision=334;r.source=hex('e');r.decoder=AiPackedPublicationTest.decoder(target.get("Unit details"));
@@ -31,7 +53,7 @@ public final class AiSegmentedPublicationTest {
         if(scale){materialize(p,r);}else{
             File dir=Files.createTempDirectory("segmented").toFile();try{File plan=new File(dir,"plan.bin");AiCompactPublicationTest.Journal j=new AiCompactPublicationTest.Journal(new File(dir,"journal"));r.fault=1;refuse(()->AiCompactRecovery.startObserved(plan,p,r,j));check(j.load().pending&&r.pointer.equals(p.base.pointer));AiCompactRecovery.resumeObserved(plan,r,j);check(j.load().next==p.total()&&!j.load().pending&&r.alloc==1&&r.writes==p.total()-1);int posts=r.posts;AiCompactRecovery.resumeObserved(plan,r,j);check(posts==r.posts);r.retained.addAll(r.grids.keySet());r.retained.remove(99);
             }finally{for(File f:dir.listFiles())require(f.delete(),"cleanup");require(dir.delete(),"cleanup dir");}}
-        AiPackedBundle.Proof proof=AiPackedBundle.verify(p.candidate,r);check(proof.segments.size()==8&&proof.revision==334);int initial=0;for(List<Map<?,?>> a:proof.segments.values())initial+=a.size();check(initial<=96);
+        AiPackedBundle.Proof proof=singlePass(p.candidate,r);rejectWrongDigest(r,p.candidate,AiSegmentedBundle.PACKED,true);rejectWrongDigest(r,p.candidate,"Unit details",false);rejectWrongDigest(r,p.candidate,"Current roster",true);rejectWrongDigest(r,p.candidate,"Current roster",false);check(proof.segments.size()==8&&proof.revision==334);int initial=0;for(List<Map<?,?>> a:proof.segments.values())initial+=a.size();check(initial<=96);
         // Corruption, duplicate segment reference and scope mismatch are rejected.
         Map<?,?> ref=proof.segments.get(AiSegmentedBundle.PACKED).get(0);int sid=integer(ref.get("sheetId"));List<List<String>> rows=r.data.get(sid);List<String> save=rows.get(rows.size()-1);List<String> bad=new ArrayList<>(save);bad.set(2,bad.get(2)+"x");rows.set(rows.size()-1,bad);refuse(()->AiPackedBundle.verify(p.candidate,r));rows.set(rows.size()-1,save);
         Map<String,Object> altered=new TreeMap<>();for(Map.Entry<?,?> e:p.candidate.entrySet())altered.put((String)e.getKey(),e.getValue());altered.put("proof_scope","FOREGROUND_CONFIRMED_LEDGER");r.pointer=text(altered);refuse(()->AiPackedBundle.verify(altered,r));r.pointer=p.pointer;
@@ -59,13 +81,14 @@ public final class AiSegmentedPublicationTest {
             r=new AiPackedBatchTest.Remote(old);AiPackedBundle.Proof prior=AiPackedBundle.verify(r.old,r);r.revision=334;r.source=hex('e');r.decoder=AiPackedPublicationTest.decoder(target.get("Unit details"));p=AiSegmentedPlanner.plan(prior,r.inspect(),r,target,"seg-restart",334);
         }
     }
-    static void restart(File root,boolean seed)throws Exception{
+    static void restart(File root,boolean seed)throws Exception{restart(root,seed,AiCompactPublicationTest.Journal::new);}
+    static void restart(File root,boolean seed,java.util.function.Function<File,AiStagedPublisher.Journal> factory)throws Exception{
         for(String fault:Arrays.asList("allocation","batch","pointer")){
-            RestartFixture f=new RestartFixture();File dir=new File(root,fault),file=new File(dir,"plan.bin");AiCompactPublicationTest.Journal j=new AiCompactPublicationTest.Journal(new File(dir,"journal"));
+            RestartFixture f=new RestartFixture();File dir=new File(root,fault),file=new File(dir,"plan.bin");AiStagedPublisher.Journal j=factory.apply(new File(dir,"journal"));
             if(seed){require(dir.mkdir(),"v5 restart directory");if(fault.equals("batch"))f.r.fault=1;else f.r.fail=fault.equals("allocation")?0:1;
                 refuse(()->AiCompactRecovery.startObserved(file,f.p,f.r,j));check(j.load().pending);AiPackedBatchTest.saveRemote(f.r,f.p,new File(dir,"mock.bin"));
             }else{AiPackedBatchTest.restoreRemote(f.r,f.p,new File(dir,"mock.bin"));check(j.load().pending);AiCompactRecovery.resumeObserved(file,f.r,j);check(f.r.pointer.equals(f.p.pointer)&&j.load().next==f.p.total()&&!j.load().pending&&f.r.alloc==1&&f.r.writes==f.p.total()-1);int posts=f.r.posts;AiCompactRecovery.resumeObserved(file,f.r,j);check(f.r.posts==posts);System.out.println("R156 fresh JVM v5 "+fault+" recovery PASS");}
         }
     }
-    public static void main(String[] args)throws Exception{if(args.length==2){restart(new File(args[1]),args[0].equals("seed-restart"));return;}run(args.length>0);System.out.println("R156 assertions="+assertions+" PASS");}
+    public static void main(String[] args)throws Exception{if(args.length==2){restart(new File(args[1]),args[0].equals("seed-restart"));return;}run(args.length>0);System.out.println("R157 assertions="+assertions+" PASS");}
 }
