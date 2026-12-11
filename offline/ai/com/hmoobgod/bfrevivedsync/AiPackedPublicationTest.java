@@ -42,7 +42,18 @@ public final class AiPackedPublicationTest {
     static void run(boolean scale)throws Exception{
         long start=System.nanoTime();int before=scale?3345:2,oldTotal=scale?5867:3,now=scale?2267:1,total=scale?6180:4;
         Map<String,List<List<String>>> old=tables(before,oldTotal,294,false),target=tables(now,total,334,true);Remote r=new Remote(old,9_388_334L);AiPackedBundle.Proof prior=AiPackedBundle.verify(r.old,r);
-        r.source=hex('e');r.revision=334;r.decoder=decoder(target.get("Unit details"));Observation base=r.inspect();AiCompactPublication.Plan p=AiPackedPlanner.plan(prior,base,target,"packed",334);
+        r.source=hex('e');r.revision=334;r.decoder=decoder(target.get("Unit details"));Observation base=r.inspect();
+        // Restart after the ledger advanced: old pointer is still the published
+        // historical generation, not proof of the new source.
+        refuse(()->AiPackedBundle.verify(r.old,r));
+        AiPackedBundle.Proof restored=AiPackedBundle.verifyPrior(r.old,r);
+        check(restored.revision==294&&restored.observed.same(base));
+        r.revision=294;refuse(()->AiPackedBundle.verifyPrior(r.old,r));r.revision=334;
+        Map<?,?> oldDetail=map(list(r.old.get("tables")).stream().filter(v->"Unit details".equals(((Map<?,?>)v).get("name"))).findFirst().get());
+        List<List<String>> oldDetailRows=r.data.get(integer(oldDetail.get("sheetId")));List<String> oldValue=oldDetailRows.get(1);
+        List<String> corrupt=new ArrayList<>(oldValue);corrupt.set(2,"tampered");oldDetailRows.set(1,corrupt);
+        refuse(()->AiPackedBundle.verifyPrior(r.old,r));oldDetailRows.set(1,oldValue);
+        AiCompactPublication.Plan p=AiPackedPlanner.plan(restored,base,target,"packed",334);
         long cells=0;for(Grid g:p.additions)cells+=(long)g.rows*g.cols;check(cells<611666&&p.all.containsAll(base.grids.values()));Map<?,?> physical=map(p.candidate.get("packed_details"));check(integer(physical.get("rows"))==total+2);check(r.pointer.equals(base.pointer)&&r.writes==0);
         // The full physical budget is checked even when the filler grid is inactive.
         Grid filler=r.grids.get(1);r.grids.put(1,new Grid(1,filler.rows+(int)(611666-cells)+1,1,"manual"));

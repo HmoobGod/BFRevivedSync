@@ -14,3 +14,9 @@ The reader is offline-only and adds no Android dependencies or production writes
 ```sh
 python3 -m unittest discover -s offline/ai -p 'test_*.py'
 ```
+
+## R152 proposed packed reader
+
+`reader.verify_bundle` also accepts `packed=physical_rows` for a proposed `bf-ai-stage-v4-packed` pointer. Supply the seven direct tables (not a fabricated logical detail grid), the complete literal three-column packed physical grid, and independently observed grid metadata. Both pointer reads must agree exactly. The physical and expanded logical hashes, bounded canonical split/order, grid identity and ownership, seven direct table hashes, metadata and membership proof must all pass. The returned Inventory has the same lookup API as legacy v2 and retains the verified source revision and SHA. A private virtual descriptor is used only to reuse logical validation; it is never allocated. The reader accepts the offline v4 variant only with `synthetic=True` and rejects that variant as a live proof. The proposed production-schema acceptance tests use fictional data, not an actual production pointer. Existing live publisher and tracker remain unchanged; the module does not fetch the actual workbook, independently re-audit its ledger, or assert current game freshness.
+
+The private Android `AiPackedBundle.verifyPrior` path admits an older literal published bundle when its source revision precedes the current observed ledger revision, without requiring an unavailable old local checkpoint. It still verifies every referenced grid and both stable observations. It does not establish that the old source digest is the current ledger digest or authorize publishing an old snapshot. Candidate proof remains strict, and the current ledger must be independently verified at publication boundaries. This path remains private/synthetic only pending native verification and production integration.

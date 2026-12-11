@@ -418,11 +418,14 @@ final class AndroidStageProtocol {
         File dir=new File(context.getNoBackupFilesDir(),"packed-native-foreground-fixture");assertTrue(dir.mkdir()||dir.isDirectory());
         File recovery=new File(dir,"plan.bin"),journal=new File(dir,"journal.json");
         try{
-            AiPackedBundle.Proof prior;try(AiStageSheetsBackend.CompactWriteSession reader=transport.compactForegroundFixture(dir,901,oldCheckpoint,scope)){
-                reader.verifySource(20,oldSource);prior=AiPackedBundle.verify(pointer,reader);}
+            // Simulate migration after a raw sync already advanced the ledger.
+            // Do not use the old local checkpoint to admit the prior generation.
             R80BulkIndex current=sheet.seedCompactSource(R80BulkIndexTest.snapshot(1796710001000L,"151",2),21);byte[] checkpoint=current.encodeCheckpoint(tracker);
-            Map<String,List<List<String>>> target=AiInventorySnapshot.verifiedTables(current);AiCompactPublication.Plan plan;
+            Map<String,List<List<String>>> target=AiInventorySnapshot.verifiedTables(current);AiCompactPublication.Plan plan;AiPackedBundle.Proof prior;
             try(AiStageSheetsBackend.CompactWriteSession changed=transport.compactForegroundFixture(dir,901,checkpoint,scope)){
+                changed.verifySource(21,AiStageJson.digest(checkpoint));
+                assertThrows(IOException.class,()->AiPackedBundle.verify(pointer,changed));
+                prior=AiPackedBundle.verifyPrior(pointer,changed);assertEquals(20,prior.revision);
                 plan=AiPackedPlanner.plan(prior,changed.inspect(),target,"packed-next",21);
             }
             sheet.expectCompactPublication(plan.candidate);sheet.foregroundFault("lost allocation");

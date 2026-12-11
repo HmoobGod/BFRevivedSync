@@ -9,30 +9,53 @@ from reader import verify_bundle,_verify_bundle
 from packed_details import pack,unpack,physical_digest
 from stream_overlay import RowHash,HEADER
 VERSION='bf-ai-stage-v4-packed-offline'
+LIVE_VERSION='bf-ai-stage-v4-packed'
 DETAIL='Unit details'
 
 def verify_packed(before,after,grids,tables,packed,*,synthetic=False):
-    require(synthetic and before==after,'packed synthetic stable observation required')
-    p=pointer_json(before);require(encode(p).decode()==before and p.get('schema')==VERSION and p.get('proof_scope')=='OFFLINE_SYNTHETIC_ONLY','packed schema')
+    # A live-schema consumer is read-only: the writer below continues to require
+    # an explicitly synthetic scope. Neither scope establishes game freshness.
+    require(before==after,'packed stable observation required')
+    try:
+        p=pointer_json(before)
+    except (ValueError, TypeError, RecursionError) as exc:
+        from staged import Refused
+        raise Refused('malformed packed pointer') from exc
+    schema,scope=(VERSION,'OFFLINE_SYNTHETIC_ONLY') if synthetic else (LIVE_VERSION,'FOREGROUND_CONFIRMED_LEDGER')
+    require(isinstance(p,dict) and p.get('schema')==schema and p.get('proof_scope')==scope,'packed schema or proof scope')
+    try:
+        canonical=encode(p).decode()
+    except (ValueError, TypeError, RecursionError) as exc:
+        from staged import Refused
+        raise Refused('malformed packed pointer') from exc
+    require(canonical==before,'packed canonical pointer')
     require(set(p)=={'schema','generation','proof_scope','source_revision','source_sha256','membership_sha256','roster_sha256','tables','packed_details'},'packed pointer fields')
-    require(isinstance(p['tables'],list) and len(p['tables'])==8 and {t['name'] for t in p['tables']}==NAMES,'packed table coverage')
+    require(isinstance(p['generation'],str) and re.fullmatch('[A-Za-z0-9_-]{1,64}',p['generation']),'packed generation')
+    require(isinstance(p['tables'],list) and len(p['tables'])==8 and all(isinstance(t,dict) and isinstance(t.get('name'),str) for t in p['tables']) and {t['name'] for t in p['tables']}==NAMES,'packed table coverage')
     m=grid_map(grids);ref=p['packed_details'];detail=next(t for t in p['tables'] if t['name']==DETAIL)
-    require(set(detail)=={'name','rows','cols','sha256','storage'} and detail['storage']=='packed' and type(detail['rows']) is int and 0<detail['rows']<=2_000_000//6 and detail['cols']==6 and hash_ok(detail['sha256']),'packed logical descriptor')
-    require(set(ref)=={'sheetId','owner','rows','cols','sha256'} and type(ref['sheetId']) is int and type(ref['rows']) is int and ref['rows']>0 and ref['cols']==3 and hash_ok(ref['sha256']) and re.fullmatch('stage:[A-Za-z0-9_-]{1,64}',ref['owner']),'packed physical descriptor')
-    g=Grid(ref['sheetId'],ref['rows'],3,ref['owner']);require(m.get(g.id)==g and g.id not in {t.get('sheetId') for t in p['tables']},'packed grid ownership or alias')
+    require(set(detail)=={'name','rows','cols','sha256','storage'} and detail['storage']=='packed' and type(detail['rows']) is int and 0<detail['rows']<=2_000_000//6 and type(detail['cols']) is int and detail['cols']==6 and hash_ok(detail['sha256']),'packed logical descriptor')
+    direct=[t for t in p['tables'] if t is not detail]
+    require(all(set(t)=={'name','sheetId','owner','rows','cols','sha256'} and type(t['sheetId']) is int for t in direct),'packed direct descriptor')
+    require(isinstance(ref,dict) and set(ref)=={'sheetId','owner','rows','cols','sha256'} and type(ref['sheetId']) is int and 0<=ref['sheetId']<2**31 and type(ref['rows']) is int and ref['rows']>0 and type(ref['cols']) is int and ref['cols']==3 and hash_ok(ref['sha256']) and isinstance(ref['owner'],str) and re.fullmatch('stage:[A-Za-z0-9_-]{1,64}',ref['owner']),'packed physical descriptor')
+    g=Grid(ref['sheetId'],ref['rows'],3,ref['owner']);require(m.get(g.id)==g and g.id not in {t['sheetId'] for t in direct},'packed grid ownership or alias')
     require(isinstance(packed,list) and len(packed)==g.rows and physical_digest(packed)==ref['sha256'],'packed physical digest')
     h=RowHash()
     unpack(packed,detail['rows'],detail['sha256'],lambda row:h.add(encode(row)))
     groups={}
     for key,_,payload in packed[1:]:groups.setdefault(key,[]).append(payload)
+    # Freeze exact verified strings; a later caller edit to the input rows must
+    # never change an admitted inventory's detail lookup.
     groups={key:tuple(parts) for key,parts in groups.items() if key!='HEADER'}
     def lookup(key):
         parts=groups.get(key)
         return [] if parts is None else [dict(zip(HEADER,row)) for row in json.loads(''.join(parts))]
-    virtual=Grid(max(m)+1,detail['rows'],6,'stage:'+p['generation'])
+    # Private logical-only bridge; this descriptor is not a Sheets allocation.
+    # Use an unused ID even if a real grid has the maximum native ID.
+    virtual_id=next(i for i in range(len(m)+1) if i not in m)
+    virtual=Grid(virtual_id,detail['rows'],6,'stage:'+p['generation'])
     legacy={k:v for k,v in p.items() if k!='packed_details'};legacy['schema']='bf-ai-stage-v2'
     legacy['tables']=[dict(name=DETAIL,sheetId=virtual.id,rows=virtual.rows,cols=6,owner=virtual.owner,sha256=detail['sha256']) if t is detail else t for t in p['tables']]
-    return _verify_bundle(encode(legacy).decode(),encode(legacy).decode(),tuple(m.values())+(virtual,),tables,synthetic=True,detail_proof=(h.n,6,HEADER,h.size,h.finish()),detail_lookup=lookup)
+    return _verify_bundle(encode(legacy).decode(),encode(legacy).decode(),tuple(m.values())+(virtual,),tables,synthetic=synthetic,detail_proof=(h.n,6,HEADER,h.size,h.finish()),detail_lookup=lookup)
 
 def plan_packed(before,after,grids,old_tables,target,*,generation,source,revision,synthetic=False,old_packed=None):
     require(synthetic and before==after,'packed synthetic planning only')

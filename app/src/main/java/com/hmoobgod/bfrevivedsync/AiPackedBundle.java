@@ -15,13 +15,19 @@ final class AiPackedBundle {
         final Observation observed;final long revision;final String generation;final Map<String,Map<?,?>> tables;final Map<?,?> physical;
         private Proof(Observation o,long r,String g,Map<String,Map<?,?>> t,Map<?,?> p){observed=o;revision=r;generation=g;tables=Collections.unmodifiableMap(t);physical=p;}
     }
-    static Proof verify(Map<?,?> p,Backend b)throws IOException{
+    static Proof verify(Map<?,?> p,Backend b)throws IOException{return verify(p,b,false);}
+    /** Admit the prior published bundle as historical readback only. Its own
+     * source digest is not the current ledger proof; the writer must still
+     * independently prove the new source at all publication boundaries. */
+    static Proof verifyPrior(Map<?,?> p,Backend b)throws IOException{return verify(p,b,true);}
+    private static Proof verify(Map<?,?> p,Backend b,boolean historical)throws IOException{
         Observation o=b.inspect();require(new String(encode(p),StandardCharsets.UTF_8).equals(o.pointer),"pointer bytes");
         boolean packed=VERSION.equals(p.get("schema"));require(packed||LEGACY.equals(p.get("schema")),"packed or legacy schema");
         if(packed)keys(p,"schema","generation","proof_scope","source_revision","source_sha256","membership_sha256","roster_sha256","tables","packed_details");
         else keys(p,"schema","generation","proof_scope","source_revision","source_sha256","membership_sha256","roster_sha256","tables");
         String generation=str(p.get("generation"));require("OFFLINE_SYNTHETIC_ONLY".equals(p.get("proof_scope"))&&generation.matches("[A-Za-z0-9_-]{1,64}"),"packed synthetic scope");
-        long rev=num(p.get("source_revision"));require(rev>0&&rev<=o.revision&&hash(p.get("source_sha256")).equals(o.source),"packed source context");
+        long rev=num(p.get("source_revision"));String source=hash(p.get("source_sha256"));
+        require(rev>0&&rev<=o.revision&&(source.equals(o.source)||(historical&&rev<o.revision)),"packed source context");
         String membership=hash(p.get("membership_sha256")),roster=hash(p.get("roster_sha256"));
         Map<String,Map<?,?>> refs=new TreeMap<>();List<?> manifest=list(p.get("tables"));require(manifest.size()==8,"table coverage");
         for(Object v:manifest){Map<?,?> t=map(v);String name=str(t.get("name"));require(NAMES.contains(name)&&refs.put(name,Collections.unmodifiableMap(new HashMap<>(t)))==null,"table name");}

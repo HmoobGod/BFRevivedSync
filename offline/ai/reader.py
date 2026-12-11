@@ -20,12 +20,17 @@ def _index(rows, keys):
     return [dict(zip(rows[0], row)) for row in rows[1:]]
 
 
-def verify_bundle(before, after, grids, tables, *, synthetic=False):
+def verify_bundle(before, after, grids, tables, *, synthetic=False, packed=None):
     """Verify pointer stability, per-grid ownership, and all eight content hashes.
     Tables must be complete padded literal rows keyed by the manifest table name.
     `grids` are exact observed Grid objects, including pointer and retained tables.
     No result asserts freshness of the game account or rechecks the source ledger.
     """
+    if packed is not None:
+        # Deferred import avoids a cycle: packed verification reuses the same
+        # eight-table logical proof and Inventory API.
+        from packed_publication import verify_packed
+        return verify_packed(before, after, grids, tables, packed, synthetic=synthetic)
     return _verify_bundle(before, after, grids, tables, synthetic=synthetic)
 
 
@@ -88,6 +93,8 @@ class Inventory:
     """A verified published snapshot, not a live game query."""
     def __init__(self, pointer, metadata, tables, *, detail_lookup=None):
         self.generation = pointer['generation']
+        self.source_revision = pointer['source_revision']
+        self.source_sha256 = pointer['source_sha256']
         self.proof_scope = pointer['proof_scope']
         self.membership_at = metadata.get('membership_at', '')
         self._builds = _index(tables['Unit builds'], ('copy_id', 'name'))
