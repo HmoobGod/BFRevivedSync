@@ -38,6 +38,18 @@ java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R151PackedLedgerFixt
 javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R160WorkbookBudgetTest.java
 java -Xmx128m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R160WorkbookBudgetTest
 
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R161LedgerArchiveTest.java
+java -Xmx64m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R161LedgerArchiveTest "$tmp/r161-archives"
+PYTHONPATH=offline/ai python3 - "$tmp/r161-archives" <<'PY161'
+import json,sys,zipfile
+from pathlib import Path
+from ledger_archive import verify
+from grid_recovery import file_digest
+for path in Path(sys.argv[1]).glob('*.zip'):
+    with zipfile.ZipFile(path) as z: source=json.loads(z.read('manifest.json'))['source']
+    print('R161 Python independent ZIP verification:',path.name,verify(path,file_digest(path),source)['verified_rows'])
+PY161
+
 bash offline/ai/test-compact-publication.sh
 
 javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai" -cp "$tmp/classes" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiPackedDetailsTest.java

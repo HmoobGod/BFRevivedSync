@@ -1173,6 +1173,24 @@ public final class AndroidRuntimeTest {
     @Test public void recoverSegmentedAfterProcessRestart() throws Exception {
         AndroidStageProtocol.recoverSegmentedProcessRestart(instrumentation.getTargetContext());
     }
+    @Test public void privateLiteralLedgerArchiveReadOnly() throws Exception {
+        org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
+        SpreadsheetFixture sheets=new SpreadsheetFixture(true,true);
+        R80BulkIndex index=sheets.seedCompactSource(R86MembershipTest.snapshot(100,1,3),20);
+        File dir=new File(instrumentation.getTargetContext().getNoBackupFilesDir(),"r161-archive-fixture-"+System.nanoTime());
+        assertTrue(dir.mkdir());File archive=new File(dir,"literal.zip");File bad=new File(dir,"interrupted.zip");
+        try{
+            GoogleSheetsTransport transport=sheets.transport();
+            int writes=sheets.writes();List<List<String>> before=sheets.ledger();
+            R161LedgerArchive.Receipt receipt=transport.archiveLiteralLedger(archive);
+            assertEquals(index.lastRow(),receipt.source.get("rows"));
+            assertEquals(index.historyDigestHex(),receipt.source.get("history_sha256"));
+            assertTrue(archive.isFile()&&receipt.bytes>0);assertEquals(writes,sheets.writes());assertEquals(before,sheets.ledger());
+            sheets.advanceDuringNextLedgerRead();
+            org.junit.Assert.assertThrows(IOException.class,()->sheets.transport().archiveLiteralLedger(bad));
+            assertTrue(!bad.exists());assertEquals(writes,sheets.writes());assertEquals(before,sheets.ledger());
+        }finally{archive.delete();bad.delete();dir.delete();}
+    }
     @Test public void privateCapacityPreflightRefusesBeforeLedgerAppend() throws Exception {
         org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
         SpreadsheetFixture sheets=new SpreadsheetFixture(true,true);

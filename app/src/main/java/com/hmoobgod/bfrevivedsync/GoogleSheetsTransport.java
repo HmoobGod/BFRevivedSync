@@ -545,6 +545,29 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         }
         catch(JSONException e){throw new IOException("Invalid raw grouped response",e);}
     }
+    /** Explicit read-only acquisition; never called by Sync All or retry. The
+     * caller must supply a private app-owned destination and authorized transport. */
+    R161LedgerArchive.Receipt archiveLiteralLedger(java.io.File target)throws IOException{
+        AiStageJson.require(foregroundAi&&observedRevisions&&TrackerBinding.APPROVED.equals(trackerId)&&TrackerBinding.permits(trackerId),"archive tracker binding");
+        return R161LedgerArchive.acquire(target,new R161LedgerArchive.Source(){
+            public R161LedgerArchive.Observation inspect()throws IOException{
+                long before=revision();
+                try{
+                    JSONObject meta=stageRequest("GET","?fields="+encode("spreadsheetId,sheets(properties(sheetId,title,sheetType,gridProperties(rowCount,columnCount)))"),null,"archive source metadata");
+                    AiStageJson.require(trackerId.equals(meta.getString("spreadsheetId")),"archive tracker identity");
+                    JSONArray tabs=meta.getJSONArray("sheets");R161LedgerArchive.Observation found=null;
+                    for(int i=0;i<tabs.length();i++){
+                        JSONObject p=tabs.getJSONObject(i).getJSONObject("properties");if(!SheetsSnapshot.TAB.equals(p.getString("title")))continue;
+                        AiStageJson.require(found==null&&"GRID".equals(p.getString("sheetType")),"archive grid identity");JSONObject g=p.getJSONObject("gridProperties");
+                        found=new R161LedgerArchive.Observation(trackerId,p.getInt("sheetId"),g.getInt("rowCount"),g.getInt("columnCount"),before);
+                    }
+                    AiStageJson.require(found!=null&&revision()==before,"archive source observation moved");return found;
+                }catch(JSONException e){throw new IOException("archive source metadata",e);}
+            }
+            public void scan(PagedSheetRead.Visitor visitor)throws IOException{visitLiteralHistory(visitor);}
+        });
+    }
+
     private boolean exactLedger(R80BulkIndex index)throws IOException{
         R80BulkIndex.HistoryProof proof=new R80BulkIndex.HistoryProof();
         if(observedRevisions)visitLiteralHistory(proof::observe);

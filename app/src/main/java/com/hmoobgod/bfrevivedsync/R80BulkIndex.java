@@ -63,6 +63,8 @@ final class R80BulkIndex {
             validateRow(row,last);
             digest=hashRow(hasher,digest,row);last++;
         }
+        int rows(){return last;}
+        String digestHex(){return R90Fast.hex(digest);}
         boolean matches(R80BulkIndex expected){
             return expected!=null&&last==expected.last&&MessageDigest.isEqual(digest,expected.historyDigest);
         }
