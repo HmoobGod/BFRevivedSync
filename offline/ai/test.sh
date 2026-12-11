@@ -33,3 +33,6 @@ javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tes
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R148CapacityWindowTest
 
 bash offline/ai/test-compact-publication.sh
+
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai" -cp "$tmp/classes" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiPackedDetailsTest.java
+java -Xmx96m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiPackedDetailsTest

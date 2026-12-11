@@ -233,6 +233,20 @@ public final class AndroidRuntimeTest {
         return R115LiteralStream.parse(new java.io.ByteArrayInputStream(json.getBytes(java.nio.charset.StandardCharsets.UTF_8)),"fixture",ranges);
     }
 
+    @Test public void packedDetailsUsesStrictAndroidDecoder() throws Exception {
+        java.util.List<java.util.List<String>> rows=java.util.Arrays.asList(AiCompactDetails.HEADER,
+            java.util.Arrays.asList("9007199254740993","level",String.join("",Collections.nCopies(5000,"🦋"))+"\n=1","LAST_RECORDED","10","fixture"),
+            java.util.Arrays.asList("9007199254740993","name","quote\"\\","UNKNOWN","",""),
+            java.util.Arrays.asList("3","level","149","HISTORICAL_LAST_RECORDED","8","fixture"));
+        AiPackedDetails.Packed p=AiPackedDetails.pack(rows);
+        assertEquals("f552d3fd940b009c9a1f7f7b21717501189c79219c8b90769c7d2df51e039fa9",p.logicalSha);
+        assertEquals("4a2985d8d0303f109ddd677131902cf8bb46087ce9c636b66aac477ce3d63d71",p.physicalSha);
+        java.util.List<java.util.List<String>> observed=new java.util.ArrayList<>();
+        AiPackedDetails.verify(p.rows,p.logicalRows,p.logicalSha,p.physicalSha,AiPackedAndroidDecoder::group,observed::add);
+        assertEquals(rows,observed);
+        org.junit.Assert.assertThrows(IOException.class,()->AiPackedAndroidDecoder.group("[[1,\"a\",\"b\",\"c\",\"d\",\"e\"]]"));
+    }
+
     @Test public void capacityFailureIsSafeAndActionable() throws Exception {
         IOException blocked=org.junit.Assert.assertThrows(AiWorkbookCapacity.Exceeded.class,
             ()->AiWorkbookCapacity.require(9_400_000L,1_040_000L));

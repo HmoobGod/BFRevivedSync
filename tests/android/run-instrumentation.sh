@@ -38,6 +38,8 @@ test_methods=(
     rateLimitedGameSessionSuppressesRetry
     unsignedInPageRefusesSync
     sheetsPublicationUsesIndexedReadbackAndStopsOnErrors
+    capacityFailureIsSafeAndActionable
+    packedDetailsUsesStrictAndroidDecoder
     productionSizedLiteralLedgerBenchmark
     syncAllExercisesSheetsWireAndRecovers
     stagedPublicationMatchesPythonAndReplaysFaults
