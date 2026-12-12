@@ -1180,14 +1180,21 @@ public final class AndroidRuntimeTest {
         File dir=new File(instrumentation.getTargetContext().getNoBackupFilesDir(),"r161-archive-fixture-"+System.nanoTime());
         assertTrue(dir.mkdir());File archive=new File(dir,"literal.zip");File bad=new File(dir,"interrupted.zip");
         try{
-            GoogleSheetsTransport transport=sheets.transport();
+            GoogleSheetsTransport transport=sheets.transport(true);
             int writes=sheets.writes();List<List<String>> before=sheets.ledger();
             R161LedgerArchive.Receipt receipt=transport.archiveLiteralLedger(archive);
             assertEquals(index.lastRow(),receipt.source.get("rows"));
             assertEquals(index.historyDigestHex(),receipt.source.get("history_sha256"));
             assertTrue(archive.isFile()&&receipt.bytes>0);assertEquals(writes,sheets.writes());assertEquals(before,sheets.ledger());
+            org.junit.Assert.assertThrows(IOException.class,()->transport.appendRaw(before.subList(1,2)));
+            assertEquals(writes,sheets.writes());assertTrue(!transport.attemptedWrite());
+            File copy=new File(dir,"verified-copy.zip");
+            try{R163ArchiveExport.save(archive,receipt,new R163ArchiveExport.Destination(){
+                public java.io.OutputStream openWrite()throws IOException{return new java.io.FileOutputStream(copy); }
+                public java.io.InputStream openRead()throws IOException{return new java.io.FileInputStream(copy); }
+            });assertEquals(receipt.bytes,copy.length());}finally{copy.delete();}
             sheets.advanceDuringNextLedgerRead();
-            org.junit.Assert.assertThrows(IOException.class,()->sheets.transport().archiveLiteralLedger(bad));
+            org.junit.Assert.assertThrows(IOException.class,()->sheets.transport(true).archiveLiteralLedger(bad));
             assertTrue(!bad.exists());assertEquals(writes,sheets.writes());assertEquals(before,sheets.ledger());
         }finally{archive.delete();bad.delete();dir.delete();}
     }

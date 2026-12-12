@@ -311,12 +311,13 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         }, true, true);
     }
 
-    GoogleSheetsTransport transport() {
+    GoogleSheetsTransport transport() { return transport(false); }
+    GoogleSheetsTransport transport(boolean readOnly) {
         // Advance the synthetic pacing clock without sleeping. The release constructor uses real pacing.
         long[] ticks = {0L};
         GoogleSheetsTransport result=new GoogleSheetsTransport(stage == null ? TRACKER : GoogleSheetsTransport.STAGED_TEST_WORKBOOK,
             () -> "synthetic-token", this,
-            new R79BulkUpload.Pacer(() -> ticks[0], delay -> ticks[0] += delay), foreground != null, observedRevisions);
+            new R79BulkUpload.Pacer(() -> ticks[0], delay -> ticks[0] += delay), foreground != null, observedRevisions,readOnly);
         // Existing deterministic wire tests exercise the grouping path; the
         // production benchmark also explicitly tests low and actual headroom.
         if(!productionHeapPolicy)result.fixtureLedgerGrouping(()->true);

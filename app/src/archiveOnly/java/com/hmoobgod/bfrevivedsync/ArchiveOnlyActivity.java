@@ -1,0 +1,74 @@
+package com.hmoobgod.bfrevivedsync;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.widget.*;
+import com.google.android.gms.auth.api.identity.*;
+import com.google.android.gms.common.api.Scope;
+import java.io.*;
+import java.util.Collections;
+
+/** Explicit one-time diagnostic. No game login, sync, retry worker or upload entry point. */
+public final class ArchiveOnlyActivity extends Activity {
+    private static final int AUTH=761,SAVE=762;
+    private TextView status; private Button acquire,save;
+    private volatile boolean destroyed; private boolean busy;
+    private File verified; private R161LedgerArchive.Receipt receipt;
+    @Override public void onCreate(Bundle state){
+        super.onCreate(state);
+        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(24,24,24,24);
+        status=new TextView(this);status.setText("Read-only tracker archive. No game access or spreadsheet changes. Two complete scans may take several minutes. Keep this screen open.");root.addView(status);
+        acquire=new Button(this);acquire.setText("Authorize and verify archive");acquire.setOnClickListener(v->authorize());root.addView(acquire);
+        save=new Button(this);save.setText("Save verified ZIP");save.setEnabled(false);save.setOnClickListener(v->choose());root.addView(save);
+        setContentView(root);
+    }
+    private void working(boolean value){busy=value;acquire.setEnabled(!value);save.setEnabled(!value&&receipt!=null);}
+    private void authorize(){
+        if(busy||destroyed)return;working(true);status.setText("Select only your designated tracker in Google authorization.");
+        AuthorizationRequest req=AuthorizationRequest.builder()
+            .setRequestedScopes(Collections.singletonList(new Scope(TrackerGrant.SCOPE)))
+            .setOptOutIncludingGrantedScopes(true)
+            .setPrompt(AuthorizationRequest.Prompt.CONSENT)
+            .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_OAUTH_TRIGGER,"true")
+            .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_MIMETYPES,"application/vnd.google-apps.spreadsheet")
+            .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_FILE_IDS,TrackerBinding.APPROVED)
+            .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_ALLOW_MULTIPLE,"false").build();
+        Identity.getAuthorizationClient(this).authorize(req).addOnSuccessListener(this,r->{
+            if(destroyed)return;
+            if(r.hasResolution())try{startIntentSenderForResult(r.getPendingIntent().getIntentSender(),AUTH,null,0,0,0);}catch(Exception e){failed("Google authorization could not open.");}
+            else start(r);
+        }).addOnFailureListener(this,e->failed("Google authorization unavailable. No tracker changes."));
+    }
+    private void failed(String message){if(!destroyed){working(false);status.setText(message);}}
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request==AUTH){if(result!=RESULT_OK||data==null){failed("Authorization canceled.");return;}try{start(Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data));}catch(Exception e){failed("Authorization failed.");}}
+        else if(request==SAVE){if(result==RESULT_OK&&data!=null&&data.getData()!=null)export(data.getData());else failed("Save canceled. Verified archive retained for this session.");}
+    }
+    private void start(AuthorizationResult result){
+        if(!busy||destroyed)return;Bundle p=result.getTokenResponseParams();String picked=p==null?null:p.getString("picked_file_ids");
+        final GoogleSheetsTransport transport;
+        try{transport=GoogleSheetsTransport.approvedArchive(TrackerBinding.APPROVED,result.getAccessToken(),result.getGrantedScopes(),picked);}catch(IOException e){failed("Exact designated tracker grant not confirmed.");return;}
+        transport.guardRequests(()->{if(destroyed)throw new IOException("Archive screen closed");});
+        status.setText("Reading and independently verifying literal history. No tracker writes.");
+        new Thread(()->{
+            File file=new File(getNoBackupFilesDir(),"ledger-"+java.util.UUID.randomUUID()+".zip");
+            try{R161LedgerArchive.Receipt r=transport.archiveLiteralLedger(file);if(destroyed){file.delete();return;}
+                runOnUiThread(()->{if(destroyed){file.delete();return;}if(verified!=null)verified.delete();verified=file;receipt=r;working(false);status.setText("Verified rows: "+r.source.get("rows")+"\nRevision: "+r.source.get("revision")+"\nSHA-256: "+r.sha256+"\nSave to a private destination. This receipt authorizes no deletion.");});
+            }catch(IOException|RuntimeException e){file.delete();runOnUiThread(()->failed("Archive verification stopped. No new verified archive or tracker changes."));}
+        },"read-only-ledger-archive").start();
+    }
+    private void choose(){if(busy||receipt==null||destroyed)return;working(true);try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").putExtra(Intent.EXTRA_TITLE,"BF-ledger-rev-"+receipt.source.get("revision")+".zip"),SAVE);}catch(Exception e){failed("Document picker unavailable.");}}
+    private void export(Uri target){
+        final File f=verified;final R161LedgerArchive.Receipt r=receipt;if(f==null||r==null){failed("No verified archive available.");return;}
+        new Thread(()->{try{R163ArchiveExport.save(f,r,new R163ArchiveExport.Destination(){
+            public OutputStream openWrite()throws IOException{return getContentResolver().openOutputStream(target,"wt");}
+            public InputStream openRead()throws IOException{return getContentResolver().openInputStream(target);}
+        });runOnUiThread(()->failed("ZIP saved and exact SHA-256 readback verified. No tracker changes.\n"+r.sha256));}
+        catch(IOException|RuntimeException e){runOnUiThread(()->failed("Save/readback failed. Selected file may be incomplete; do not use it as a backup. Retry Save."));}finally{if(destroyed)f.delete();}
+        },"verify-archive-export").start();
+    }
+    @Override protected void onDestroy(){destroyed=true;if(verified!=null)verified.delete();super.onDestroy();}
+}

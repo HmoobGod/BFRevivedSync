@@ -24,11 +24,19 @@ android {
         versionName '0.95-stream-recovery'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         buildConfigField 'String', 'ACCEPTANCE_WORKBOOK', '""'
+        buildConfigField 'boolean', 'ARCHIVE_ONLY', 'false'
         manifestPlaceholders = [appLabel: 'BF Sync Diagnostic']
     }
     buildFeatures { buildConfig true }
     buildTypes {
         debug { applicationIdSuffix '.diagnostic' }
+        // Separate app: never replaces the owner's installed production package.
+        archiveOnly {
+            initWith release
+            applicationIdSuffix '.archive'
+            buildConfigField 'boolean', 'ARCHIVE_ONLY', 'true'
+            manifestPlaceholders = [appLabel: 'BF Sync Read-only Archive']
+        }
         if (!acceptanceWorkbook.isEmpty()) {
             privateAcceptance {
                 initWith debug

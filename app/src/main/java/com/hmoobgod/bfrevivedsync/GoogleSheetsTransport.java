@@ -121,6 +121,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     private final R79BulkUpload.Pacer pacer;
     private final boolean foregroundAi;
     private final boolean observedRevisions;
+    private final boolean readOnly;
     public GoogleSheetsTransport(String approvedTrackerId, AuthorizedToken auth){
         this(approvedTrackerId,auth,LIVE_CONNECTION,PACER,false);
     }
@@ -135,6 +136,10 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
 
     GoogleSheetsTransport(String approvedTrackerId, AuthorizedToken auth, ConnectionFactory connections,
             R79BulkUpload.Pacer pacer, boolean foregroundAi, boolean observedRevisions) {
+        this(approvedTrackerId,auth,connections,pacer,foregroundAi,observedRevisions,false);
+    }
+    GoogleSheetsTransport(String approvedTrackerId, AuthorizedToken auth, ConnectionFactory connections,
+            R79BulkUpload.Pacer pacer, boolean foregroundAi, boolean observedRevisions, boolean readOnly) {
         if (!TrackerTarget.isId(approvedTrackerId) || !TrackerBinding.permits(approvedTrackerId)) {
             throw new IllegalArgumentException("Invalid approved tracker ID");
         }
@@ -143,6 +148,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         this.pacer=Objects.requireNonNull(pacer);
         this.foregroundAi=foregroundAi;
         this.observedRevisions=observedRevisions;
+        this.readOnly=readOnly;
         trackerId=approvedTrackerId;
         spreadsheet="https://sheets.googleapis.com/v4/spreadsheets/"+approvedTrackerId;
         driveFile="https://www.googleapis.com/drive/v3/files/"+approvedTrackerId+"?fields=id%2Cversion%2Ctrashed";
@@ -155,6 +161,13 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             throw new IOException("AI publication requires the designated tracker grant");
         }
         return new GoogleSheetsTransport(tracker, () -> token, LIVE_CONNECTION, PACER, true);
+    }
+
+    /** Archive-only grant: same exact per-file authorization, GET-only transport. */
+    static GoogleSheetsTransport approvedArchive(String tracker,String token,Collection<String> scopes,String picked)throws IOException {
+        if (!TrackerBinding.APPROVED.equals(tracker)||!TrackerBinding.permits(tracker)||token==null||token.isEmpty()
+            ||!TrackerGrant.allowed(tracker,scopes,picked,true))throw new IOException("Archive requires designated tracker grant");
+        return new GoogleSheetsTransport(tracker,()->token,LIVE_CONNECTION,PACER,true,true,true);
     }
 
     private boolean segmentedFixture;
@@ -925,6 +938,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         }
     }
     private <T> T requestOnce(String method,String url,byte[] body,String stage,int timeout,ResponseReader<T> decoder)throws IOException,JSONException {
+        R163ArchiveExport.requireReadOnly(readOnly||BuildConfig.ARCHIVE_ONLY,method,body);
         final long started=System.nanoTime();
         final boolean writing="POST".equals(method);
         boolean success=false;
