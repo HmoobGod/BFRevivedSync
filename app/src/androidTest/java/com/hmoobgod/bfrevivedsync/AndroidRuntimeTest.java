@@ -1178,11 +1178,22 @@ public final class AndroidRuntimeTest {
         android.content.pm.ActivityInfo info=instrumentation.getTargetContext().getPackageManager().getActivityInfo(
             new android.content.ComponentName(PACKAGE,ArchiveOnlyActivity.class.getName()),0);
         assertEquals(PACKAGE,info.packageName);assertTrue(!info.exported);
-        click("Settings");click("Recovery");click("Archive tracker (read-only)");
-        visible("Read-only tracker archive");visible("Authorize and verify archive");
-        assertTrue(!visible("Save verified ZIP").isEnabled());
-        // No Google authorization or network action requested.
-        device.pressBack();visible("Sync All");
+        Instrumentation.ActivityMonitor monitor=instrumentation.addMonitor(ArchiveOnlyActivity.class.getName(),null,false);
+        try {
+            click("Settings");click("Recovery");click("Archive tracker (read-only)");
+            android.app.Activity archive=instrumentation.waitForMonitorWithTimeout(monitor,UI_TIMEOUT);
+            assertNotNull("Recovery must launch the internal archive activity",archive);
+            assertTrue(archive instanceof ArchiveOnlyActivity);
+            visible("Read-only tracker archive");
+            UiObject2 authorize=device.wait(Until.findObject(By.pkg(PACKAGE).text(Pattern.compile("Authorize and verify archive",Pattern.CASE_INSENSITIVE))),UI_TIMEOUT);
+            assertNotNull("Archive authorization button must be visible",authorize);
+            assertTrue(authorize.isEnabled());
+            UiObject2 save=device.wait(Until.findObject(By.pkg(PACKAGE).text(Pattern.compile("Save verified ZIP",Pattern.CASE_INSENSITIVE))),UI_TIMEOUT);
+            assertNotNull("Archive save button must be visible",save);
+            assertTrue(!save.isEnabled());
+            // No Google authorization or network action requested.
+            device.pressBack();visible("Sync All");
+        } finally { instrumentation.removeMonitor(monitor); }
     }
     @Test public void privateLiteralLedgerArchiveReadOnly() throws Exception {
         org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);

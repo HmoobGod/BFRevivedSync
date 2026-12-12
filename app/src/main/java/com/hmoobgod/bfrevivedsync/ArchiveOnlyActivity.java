@@ -22,8 +22,8 @@ public final class ArchiveOnlyActivity extends Activity {
         super.onCreate(state);
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(24,24,24,24);
         status=new TextView(this);status.setText("Read-only tracker archive. No game access or spreadsheet changes. Two complete scans may take several minutes. Keep this screen open.");root.addView(status);
-        acquire=new Button(this);acquire.setText("Authorize and verify archive");acquire.setOnClickListener(v->authorize());root.addView(acquire);
-        save=new Button(this);save.setText("Save verified ZIP");save.setEnabled(false);save.setOnClickListener(v->choose());root.addView(save);
+        acquire=new Button(this);acquire.setAllCaps(false);acquire.setText("Authorize and verify archive");acquire.setOnClickListener(v->authorize());root.addView(acquire);
+        save=new Button(this);save.setAllCaps(false);save.setText("Save verified ZIP");save.setEnabled(false);save.setOnClickListener(v->choose());root.addView(save);
         setContentView(root);
     }
     private void working(boolean value){busy=value;acquire.setEnabled(!value);save.setEnabled(!value&&receipt!=null);}
