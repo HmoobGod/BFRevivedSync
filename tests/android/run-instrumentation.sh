@@ -33,6 +33,7 @@ adb install "app/build/outputs/apk/$variant/app-$variant.apk"
 adb install -t "app/build/outputs/apk/androidTest/$variant/app-$variant-androidTest.apk"
 
 test_methods=(
+    internalArchiveScreenUsesExistingPackage
     bulkReviewUsesRealWebViewAndRejectsIncompleteProfile
     expiredGameSessionStopsCapture
     rateLimitedGameSessionSuppressesRetry

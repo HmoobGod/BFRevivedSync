@@ -10,11 +10,13 @@ import com.google.android.gms.common.api.Scope;
 import java.io.*;
 import java.util.Collections;
 
-/** Explicit one-time diagnostic. No game login, sync, retry worker or upload entry point. */
+/** Explicit read-only archive screen, shared by the normal package and isolated diagnostic. */
 public final class ArchiveOnlyActivity extends Activity {
     private static final int AUTH=761,SAVE=762;
     private TextView status; private Button acquire,save;
     private volatile boolean destroyed; private boolean busy;
+    // While a local export is running, its worker owns the source file cleanup.
+    private boolean exporting;
     private File verified; private R161LedgerArchive.Receipt receipt;
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
@@ -55,20 +57,24 @@ public final class ArchiveOnlyActivity extends Activity {
         status.setText("Reading and independently verifying literal history. No tracker writes.");
         new Thread(()->{
             File file=new File(getNoBackupFilesDir(),"ledger-"+java.util.UUID.randomUUID()+".zip");
-            try{R161LedgerArchive.Receipt r=transport.archiveLiteralLedger(file);if(destroyed){file.delete();return;}
+            try{R161LedgerArchive.Receipt r=acquireWithStorageLock(transport,file);if(destroyed){file.delete();return;}
                 runOnUiThread(()->{if(destroyed){file.delete();return;}if(verified!=null)verified.delete();verified=file;receipt=r;working(false);status.setText("Verified rows: "+r.source.get("rows")+"\nRevision: "+r.source.get("revision")+"\nSHA-256: "+r.sha256+"\nSave to a private destination. This receipt authorizes no deletion.");});
             }catch(IOException|RuntimeException e){file.delete();runOnUiThread(()->failed("Archive verification stopped. No new verified archive or tracker changes."));}
         },"read-only-ledger-archive").start();
     }
+    static R161LedgerArchive.Receipt acquireWithStorageLock(GoogleSheetsTransport transport,File file)throws IOException{
+        return MainActivity.withArchiveStorageLock(()->transport.archiveLiteralLedger(file));
+    }
     private void choose(){if(busy||receipt==null||destroyed)return;working(true);try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").putExtra(Intent.EXTRA_TITLE,"BF-ledger-rev-"+receipt.source.get("revision")+".zip"),SAVE);}catch(Exception e){failed("Document picker unavailable.");}}
     private void export(Uri target){
         final File f=verified;final R161LedgerArchive.Receipt r=receipt;if(f==null||r==null){failed("No verified archive available.");return;}
+        exporting=true;
         new Thread(()->{try{R163ArchiveExport.save(f,r,new R163ArchiveExport.Destination(){
             public OutputStream openWrite()throws IOException{return getContentResolver().openOutputStream(target,"wt");}
             public InputStream openRead()throws IOException{return getContentResolver().openInputStream(target);}
         });runOnUiThread(()->failed("ZIP saved and exact SHA-256 readback verified. No tracker changes.\n"+r.sha256));}
-        catch(IOException|RuntimeException e){runOnUiThread(()->failed("Save/readback failed. Selected file may be incomplete; do not use it as a backup. Retry Save."));}finally{if(destroyed)f.delete();}
+        catch(IOException|RuntimeException e){runOnUiThread(()->failed("Save/readback failed. Selected file may be incomplete; do not use it as a backup. Retry Save."));}finally{runOnUiThread(()->{exporting=false;if(destroyed)f.delete();});}
         },"verify-archive-export").start();
     }
-    @Override protected void onDestroy(){destroyed=true;if(verified!=null)verified.delete();super.onDestroy();}
+    @Override protected void onDestroy(){destroyed=true;if(!exporting&&verified!=null)verified.delete();super.onDestroy();}
 }

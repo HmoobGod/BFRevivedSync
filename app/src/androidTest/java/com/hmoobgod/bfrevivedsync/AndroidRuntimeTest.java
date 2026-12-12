@@ -1173,6 +1173,17 @@ public final class AndroidRuntimeTest {
     @Test public void recoverSegmentedAfterProcessRestart() throws Exception {
         AndroidStageProtocol.recoverSegmentedProcessRestart(instrumentation.getTargetContext());
     }
+    @Test public void internalArchiveScreenUsesExistingPackage() throws Exception {
+        launchFixture(200,2,true);
+        android.content.pm.ActivityInfo info=instrumentation.getTargetContext().getPackageManager().getActivityInfo(
+            new android.content.ComponentName(PACKAGE,ArchiveOnlyActivity.class.getName()),0);
+        assertEquals(PACKAGE,info.packageName);assertTrue(!info.exported);
+        click("Settings");click("Recovery");click("Archive tracker (read-only)");
+        visible("Read-only tracker archive");visible("Authorize and verify archive");
+        assertTrue(!visible("Save verified ZIP").isEnabled());
+        // No Google authorization or network action requested.
+        device.pressBack();visible("Sync All");
+    }
     @Test public void privateLiteralLedgerArchiveReadOnly() throws Exception {
         org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
         SpreadsheetFixture sheets=new SpreadsheetFixture(true,true);
@@ -1182,7 +1193,16 @@ public final class AndroidRuntimeTest {
         try{
             GoogleSheetsTransport transport=sheets.transport(true);
             int writes=sheets.writes();List<List<String>> before=sheets.ledger();
-            R161LedgerArchive.Receipt receipt=transport.archiveLiteralLedger(archive);
+            int reads=sheets.reads();
+            // A normal write-capable transport must not acquire an archive.
+            org.junit.Assert.assertThrows(IOException.class,()->sheets.transport().archiveLiteralLedger(bad));
+            assertEquals(reads,sheets.reads());assertTrue(!bad.exists());
+            assertTrue(MainActivity.tryAcquireBackgroundStorage());
+            try{org.junit.Assert.assertThrows(IOException.class,()->ArchiveOnlyActivity.acquireWithStorageLock(transport,bad));
+                assertEquals(reads,sheets.reads());assertTrue(!bad.exists());assertTrue(!MainActivity.tryAcquireBackgroundStorage());}
+            finally{MainActivity.releaseBackgroundStorage();}
+            R161LedgerArchive.Receipt receipt=ArchiveOnlyActivity.acquireWithStorageLock(transport,archive);
+            assertTrue(MainActivity.tryAcquireBackgroundStorage());MainActivity.releaseBackgroundStorage();
             assertEquals(index.lastRow(),receipt.source.get("rows"));
             assertEquals(index.historyDigestHex(),receipt.source.get("history_sha256"));
             assertTrue(archive.isFile()&&receipt.bytes>0);assertEquals(writes,sheets.writes());assertEquals(before,sheets.ledger());
@@ -1194,7 +1214,7 @@ public final class AndroidRuntimeTest {
                 public java.io.InputStream openRead()throws IOException{return new java.io.FileInputStream(copy); }
             });assertEquals(receipt.bytes,copy.length());}finally{copy.delete();}
             sheets.advanceDuringNextLedgerRead();
-            org.junit.Assert.assertThrows(IOException.class,()->sheets.transport(true).archiveLiteralLedger(bad));
+            org.junit.Assert.assertThrows(IOException.class,()->ArchiveOnlyActivity.acquireWithStorageLock(sheets.transport(true),bad));
             assertTrue(!bad.exists());assertEquals(writes,sheets.writes());assertEquals(before,sheets.ledger());
         }finally{archive.delete();bad.delete();dir.delete();}
     }

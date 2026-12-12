@@ -56,6 +56,9 @@ java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R162StableReceiptTes
 javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R163ArchiveExportTest.java
 java -Xmx64m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R163ArchiveExportTest
 
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R164ArchiveLeaseTest.java
+java -Xmx64m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R164ArchiveLeaseTest
+
 bash offline/ai/test-compact-publication.sh
 
 javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai" -cp "$tmp/classes" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiPackedDetailsTest.java

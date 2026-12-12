@@ -569,7 +569,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     /** Explicit read-only acquisition; never called by Sync All or retry. The
      * caller must supply a private app-owned destination and authorized transport. */
     R161LedgerArchive.Receipt archiveLiteralLedger(java.io.File target)throws IOException{
-        AiStageJson.require(foregroundAi&&observedRevisions&&TrackerBinding.APPROVED.equals(trackerId)&&TrackerBinding.permits(trackerId),"archive tracker binding");
+        AiStageJson.require(readOnly&&foregroundAi&&observedRevisions&&TrackerBinding.APPROVED.equals(trackerId)&&TrackerBinding.permits(trackerId),"archive read-only tracker binding");
         return R161LedgerArchive.acquire(target,new R161LedgerArchive.Source(){
             public R161LedgerArchive.Observation inspect()throws IOException{
                 long before=revision();

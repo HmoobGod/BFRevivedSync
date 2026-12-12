@@ -91,6 +91,9 @@ public final class MainActivity extends Activity {
     private static final java.util.concurrent.atomic.AtomicBoolean STORE_WORK=new java.util.concurrent.atomic.AtomicBoolean();
     static boolean tryAcquireBackgroundStorage(){return STORE_WORK.compareAndSet(false,true);}
     static void releaseBackgroundStorage(){STORE_WORK.set(false);}
+    static <T> T withArchiveStorageLock(R164ArchiveLease.Work<T> work)throws java.io.IOException{
+        return R164ArchiveLease.run(STORE_WORK,work);
+    }
     private static final int AUTH_REQUEST=604, COMPANION_REQUEST=605, AI_EXPORT_REQUEST=606;
     private java.io.File pendingAiExport;
     private String pendingAiMarker;
@@ -495,8 +498,14 @@ public final class MainActivity extends Activity {
             this::inspectPage,this::bulkProbe,this::showBulkCoverage,this::showLastUpload);
     }
     private void dashboardRecovery(){
-        dashboardMenu("Recovery",new String[]{"Upload saved","Upload batch","Saved categories"},
-            this::chooseSavedAccount,this::syncCategories,this::categoryMenu);
+        dashboardMenu("Recovery",new String[]{"Upload saved","Upload batch","Saved categories","Archive tracker (read-only)"},
+            this::chooseSavedAccount,this::syncCategories,this::categoryMenu,this::openArchiveScreen);
+    }
+    private void openArchiveScreen(){
+        if(checkingSheets||STORE_WORK.get()){status.setText("Finish the current operation before opening the read-only archive.");return;}
+        // The explicit internal screen performs its own exact designated-file grant.
+        // No stored access token or game session is passed between activities.
+        startActivity(new Intent(this,ArchiveOnlyActivity.class));
     }
     private void refreshDashboard(){
         android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);
