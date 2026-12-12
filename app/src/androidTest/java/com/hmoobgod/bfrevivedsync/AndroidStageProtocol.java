@@ -131,8 +131,14 @@ final class AndroidStageProtocol {
         Log.i("BF-Sync-Benchmark", "observed-publication-4079 copies=" + copies + " data_chunks=" + plan.chunks.size()
             + " reads_before_first_new_post=" + sheets.aiLiteralReadsAtNextBatch()
             + " literal_gets=" + reads + " new_posts=" + writes + " wall_ms=" + (SystemClock.elapsedRealtime() - start));
+        int beforeCompletedReplay = sheets.aiLiteralReads();
         AiStagedPublisher.publishObserved(plan, backend, new AiStageFileJournal(receipt));
+        int completedReplayReads = sheets.aiLiteralReads() - beforeCompletedReplay;
+        assertTrue("Completed replay uses bounded read-only groups", completedReplayReads <= 22);
         assertEquals("Completed replay writes nothing", writes, sheets.writes());
+        sheets.foregroundFault("wide literal response timeout");
+        AiStagedPublisher.publishObserved(plan, backend, new AiStageFileJournal(receipt));
+        assertEquals("Completed replay splits oversized reads without writes", writes, sheets.writes());
         AiStagePlan same = AiStagePlan.foreground(tables, layout, Collections.emptyMap(), 901,
             sheets.foregroundPointer(), "live-scale-verify", hex('a'), 18, 24);
         int beforeUnchanged = sheets.aiLiteralReads();

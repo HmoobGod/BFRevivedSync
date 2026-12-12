@@ -284,7 +284,7 @@ final class AiStagedPublisher {
     static long verifyUnchangedObserved(AiStagePlan plan, Backend backend) throws IOException {
         require(plan.chunks.isEmpty(), "AI unchanged verification has new tables");
         AiStagedPublisher publisher = new AiStagedPublisher(plan, backend, null);
-        List<List<AiStagePlan.Chunk>> groups = unchangedReadGroups(plan.retained);
+        List<List<AiStagePlan.Chunk>> groups = verifiedReadGroups(plan.retained);
         return publisher.observe(plan.revision, revision -> {
             backend.verifySource(revision);
             for (List<AiStagePlan.Chunk> group : groups) backend.comparePublished(group);
@@ -292,24 +292,9 @@ final class AiStagedPublisher {
         });
     }
 
-    private static List<List<AiStagePlan.Chunk>> unchangedReadGroups(List<AiStagePlan.Chunk> chunks) {
-        List<List<AiStagePlan.Chunk>> groups = new ArrayList<>();
-        List<Integer> usedCells = new ArrayList<>();
-        // A later range can fill space left in an earlier request. Each range
-        // is still checked independently and the final pointer read stays last.
-        for (AiStagePlan.Chunk chunk : chunks) {
-            int cells = chunk.rows.size() * chunk.width();
-            int group = 0;
-            while (group < groups.size() && (groups.get(group).size() >= AiStagePlan.VERIFY_CHUNKS
-                    || usedCells.get(group) + cells > AiStagePlan.VERIFY_CELLS)) group++;
-            if (group == groups.size()) {
-                groups.add(new ArrayList<>());
-                usedCells.add(0);
-            }
-            groups.get(group).add(chunk);
-            usedCells.set(group, usedCells.get(group) + cells);
-        }
-        return groups;
+    private static List<List<AiStagePlan.Chunk>> verifiedReadGroups(List<AiStagePlan.Chunk> chunks) {
+        return R89ReadBatch.packReadGroups(chunks,chunk -> chunk.rows.size()*chunk.width(),
+            AiStagePlan.VERIFY_CHUNKS,AiStagePlan.VERIFY_CELLS);
     }
 
     private Receipt publishObserved() throws IOException {
@@ -434,14 +419,11 @@ final class AiStagedPublisher {
     }
 
     private void compareConfirmed(List<AiStagePlan.Chunk> chunks) throws IOException {
-        for (int start = 0; start < chunks.size();) {
-            int end = AiStagePlan.batchEnd(chunks, start);
-            List<AiStagePlan.Chunk> batch = chunks.subList(start, end);
-            List<List<List<String>>> expected = new ArrayList<>(batch.size());
-            for (AiStagePlan.Chunk chunk : batch) expected.add(chunk.rows);
-            backend.compare(batch, expected);
-            start = end;
-        }
+        // These are already-confirmed literal rows, not a write batch. Reuse
+        // the existing bounded read-only verifier and its timeout/size split.
+        // The caller still brackets all comparisons and the pointer by revision.
+        for (List<AiStagePlan.Chunk> group : verifiedReadGroups(chunks))
+            backend.comparePublished(group);
     }
 
     private void compareWithPointer(List<AiStagePlan.Chunk> batch, boolean empty) throws IOException {

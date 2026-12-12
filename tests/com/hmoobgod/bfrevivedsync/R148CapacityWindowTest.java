@@ -48,6 +48,18 @@ public final class R148CapacityWindowTest {
         String write=sheet+":batchUpdate";
         check(R89ReadBatch.compactSheetGet("POST",sheet,write).equals(write),"write URL unchanged");
         check(R89ReadBatch.compactSheetGet("GET",sheet,sheet+"2?fields=sheets").equals(sheet+"2?fields=sheets"),"unrelated spreadsheet URL unchanged");
+        List<Integer> rangeIds=new ArrayList<>();for(int i=0;i<122;i++)rangeIds.add(i);
+        java.util.function.ToIntFunction<Integer> cells=id->id%3==0?20000:7200;
+        List<List<Integer>> packed=R89ReadBatch.packReadGroups(rangeIds,cells,8,90000);
+        List<Integer> all=new ArrayList<>();for(List<Integer> group:packed){
+            check(group.size()<=8&&group.stream().mapToInt(cells).sum()<=90000,"read-only group bounds");all.addAll(group);
+        }
+        Collections.sort(all);check(all.equals(rangeIds),"every range exactly once");
+        int oldGroups=0,used=0,chunkCount=0;for(int id:rangeIds){int size=cells.applyAsInt(id);if(chunkCount==4||used+size>45000){oldGroups++;used=0;chunkCount=0;}used+=size;chunkCount++;}if(chunkCount>0)oldGroups++;
+        check(packed.size()<oldGroups,"read-only groups beat write batches");
+        check(R89ReadBatch.packReadGroups(Collections.<Integer>emptyList(),cells,8,90000).isEmpty(),"empty proof stays empty");
+        try{R89ReadBatch.packReadGroups(Arrays.asList(90001),id->id,8,90000);throw new AssertionError("oversized range accepted");}catch(IllegalArgumentException expected){check(true,"oversized range rejected");}
+        System.out.println("R189 read-only group fixture: "+packed.size()+" vs "+oldGroups+" write-limited groups, 122 exact ranges.");
         List<List<String>> rows=ledger();
         PagedSheetRead.Reader reader=(a,b)->a>rows.size()?Collections.emptyList():rows.subList(a-1,Math.min(b,rows.size()));
         R80BulkIndex expected=new R80BulkIndex(SCOPE);

@@ -12,6 +12,23 @@ final class R89ReadBatch {
                 ||url.startsWith(spreadsheet+"/")))return url;
         return url+(url.indexOf('?')<0?"?":"&")+"prettyPrint=false";
     }
+    /** First-fit read-only packing: preserve every range exactly once, without
+     * changing write batches or admitting an over-budget range. */
+    static <T> List<List<T>> packReadGroups(List<T> ranges, java.util.function.ToIntFunction<T> cells,
+            int maxRanges, int maxCells) {
+        if(maxRanges<1||maxCells<1)throw new IllegalArgumentException("read group budget");
+        List<List<T>> groups=new ArrayList<>();
+        List<Integer> used=new ArrayList<>();
+        for(T range:ranges){
+            int size=cells.applyAsInt(range);
+            if(size<1||size>maxCells)throw new IllegalArgumentException("read range budget");
+            int group=0;
+            while(group<groups.size()&&(groups.get(group).size()>=maxRanges||size>maxCells-used.get(group)))group++;
+            if(group==groups.size()){groups.add(new ArrayList<>());used.add(0);}
+            groups.get(group).add(range);used.set(group,used.get(group)+size);
+        }
+        return groups;
+    }
     static final long MIN_GROUP_HEAP = 192L * 1024 * 1024;
     static boolean canGroupHistory(long max, long used){
         if (max < MIN_GROUP_HEAP || used < 0 || used > max) return false;
