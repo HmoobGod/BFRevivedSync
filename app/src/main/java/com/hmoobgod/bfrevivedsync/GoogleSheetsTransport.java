@@ -981,7 +981,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         checkQuota();
         if(body!=null&&body.length>EvidenceStore.LIMIT)throw new IOException("Sheets payload too large");
         String token=auth.accessToken();if(token==null||token.isEmpty()||token.indexOf('\r')>=0||token.indexOf('\n')>=0)throw new IOException("Google authorization required");
-        HttpsURLConnection c=connections.open(new URL(url));
+        HttpsURLConnection c=connections.open(new URL(R89ReadBatch.compactSheetGet(method,spreadsheet,url)));
         try{
             c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(timeout);c.setRequestMethod(method);
             c.setRequestProperty("Authorization","Bearer "+token);c.setRequestProperty("Accept","application/json");

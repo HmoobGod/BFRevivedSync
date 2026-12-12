@@ -5,6 +5,13 @@ import java.util.*;
 final class R89ReadBatch {
     static final int HISTORY_GROUP=2, PROJECTION_GROUP=5, HISTORY_TIMEOUT=20000;
     static final int HISTORY_GROUP_BYTES = 8 * 1024 * 1024;
+    // Gzip reduces network bytes, not the decoded JSON byte ceiling. Ask Google
+    // for compact formatting on Sheets GETs without changing fields or proofs.
+    static String compactSheetGet(String method,String spreadsheet,String url){
+        if(!"GET".equals(method)||!(url.equals(spreadsheet)||url.startsWith(spreadsheet+"?")
+                ||url.startsWith(spreadsheet+"/")))return url;
+        return url+(url.indexOf('?')<0?"?":"&")+"prettyPrint=false";
+    }
     static final long MIN_GROUP_HEAP = 192L * 1024 * 1024;
     static boolean canGroupHistory(long max, long used){
         if (max < MIN_GROUP_HEAP || used < 0 || used > max) return false;

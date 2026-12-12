@@ -37,6 +37,17 @@ public final class R148CapacityWindowTest {
         rows.addAll(tail);check(rows.size()==ROWS,"production row count");return rows;
     }
     public static void main(String[] args)throws Exception{
+        String sheet="https://sheets.googleapis.com/v4/spreadsheets/fixture";
+        String fields=sheet+"?fields=spreadsheetId%2Csheets&ranges=A1%3AL5000";
+        check(R89ReadBatch.compactSheetGet("GET",sheet,fields).equals(fields+"&prettyPrint=false"),"compact literal read preserves field mask and range");
+        check(R89ReadBatch.compactSheetGet("GET",sheet,sheet).equals(sheet+"?prettyPrint=false"),"compact bare spreadsheet read");
+        String values=sheet+"/values/A1%3AL5000?valueRenderOption=FORMULA";
+        check(R89ReadBatch.compactSheetGet("GET",sheet,values).equals(values+"&prettyPrint=false"),"compact values read preserves render option");
+        String drive="https://www.googleapis.com/drive/v3/files/fixture?fields=version";
+        check(R89ReadBatch.compactSheetGet("GET",sheet,drive).equals(drive),"Drive revision URL unchanged");
+        String write=sheet+":batchUpdate";
+        check(R89ReadBatch.compactSheetGet("POST",sheet,write).equals(write),"write URL unchanged");
+        check(R89ReadBatch.compactSheetGet("GET",sheet,sheet+"2?fields=sheets").equals(sheet+"2?fields=sheets"),"unrelated spreadsheet URL unchanged");
         List<List<String>> rows=ledger();
         PagedSheetRead.Reader reader=(a,b)->a>rows.size()?Collections.emptyList():rows.subList(a-1,Math.min(b,rows.size()));
         R80BulkIndex expected=new R80BulkIndex(SCOPE);
