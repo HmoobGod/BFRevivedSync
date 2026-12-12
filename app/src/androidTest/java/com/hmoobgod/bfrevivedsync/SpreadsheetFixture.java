@@ -398,7 +398,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                 }
                 if (path.equals(SHEETS)) {
                     List<String> ranges = uri.getQueryParameters("ranges");
-                    if (foreground != null && AiStageSheetsBackend.FOREGROUND_FIELDS.equals(uri.getQueryParameter("fields"))) {
+                    if (foreground != null && (AiStageSheetsBackend.FOREGROUND_FIELDS.equals(uri.getQueryParameter("fields")) || "false".equals(uri.getQueryParameter("includeGridData")))) {
                         return ok(foreground.metadata());
                     }
                     if (foreground != null && !ranges.isEmpty() && foreground.range(ranges.get(0)).matches()) {

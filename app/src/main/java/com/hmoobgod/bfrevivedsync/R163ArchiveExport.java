@@ -19,11 +19,14 @@ final class R163ArchiveExport {
         AiStageJson.require(total==bytes&&hash.equals(R90Fast.hex(digest.digest())),"archive export digest mismatch");
     }
     static void save(File source,R161LedgerArchive.Receipt receipt,Destination dest)throws IOException {
+        save(source,receipt.bytes,receipt.sha256,dest);
+    }
+    static void save(File source,long bytes,String sha256,Destination dest)throws IOException {
         // Validate before creating/writing the selected destination.
-        try(InputStream in=new BufferedInputStream(new FileInputStream(source))){verify(in,receipt.bytes,receipt.sha256,null);}
+        try(InputStream in=new BufferedInputStream(new FileInputStream(source))){verify(in,bytes,sha256,null);}
         try(InputStream in=new BufferedInputStream(new FileInputStream(source));OutputStream out=dest.openWrite()){
-            AiStageJson.require(out!=null,"archive export destination unavailable");verify(in,receipt.bytes,receipt.sha256,out);out.flush();
+            AiStageJson.require(out!=null,"archive export destination unavailable");verify(in,bytes,sha256,out);out.flush();
         }
-        try(InputStream in=dest.openRead()){verify(in,receipt.bytes,receipt.sha256,null);}
+        try(InputStream in=dest.openRead()){verify(in,bytes,sha256,null);}
     }
 }

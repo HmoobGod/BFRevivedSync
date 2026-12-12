@@ -41,6 +41,18 @@ public final class AiBackgroundPublication extends Worker {
             && tracker.equals(preferences(context).getString(APPROVED, ""));
     }
 
+    static boolean unfinished(Context context) throws IOException {
+        try {
+            for (androidx.work.WorkInfo work : WorkManager.getInstance(context).getWorkInfosForUniqueWork(NAME).get(10, TimeUnit.SECONDS))
+                if (!work.getState().isFinished()) return true;
+            return false;
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();throw new IOException("cleanup background state interrupted", stopped);
+        } catch (ExecutionException | TimeoutException | RuntimeException failed) {
+            throw new IOException("cleanup background state unavailable", failed);
+        }
+    }
+
     static void enable(Context context, String tracker) {
         if (TrackerBinding.APPROVED.equals(tracker) && TrackerBinding.permits(tracker)) {
             preferences(context).edit().putString(APPROVED, tracker).apply();

@@ -1188,6 +1188,8 @@ public final class AndroidRuntimeTest {
             UiObject2 authorize=device.wait(Until.findObject(By.pkg(PACKAGE).text(Pattern.compile("Authorize and verify archive",Pattern.CASE_INSENSITIVE))),UI_TIMEOUT);
             assertNotNull("Archive authorization button must be visible",authorize);
             assertTrue(authorize.isEnabled());
+            UiObject2 readiness=device.wait(Until.findObject(By.pkg(PACKAGE).text("Check cleanup readiness")),UI_TIMEOUT);
+            assertNotNull("Cleanup readiness action must be visible",readiness);assertTrue(readiness.isEnabled());
             UiObject2 save=device.wait(Until.findObject(By.pkg(PACKAGE).text(Pattern.compile("Save verified ZIP",Pattern.CASE_INSENSITIVE))),UI_TIMEOUT);
             assertNotNull("Archive save button must be visible",save);
             assertTrue(!save.isEnabled());
@@ -1228,6 +1230,36 @@ public final class AndroidRuntimeTest {
             org.junit.Assert.assertThrows(IOException.class,()->ArchiveOnlyActivity.acquireWithStorageLock(sheets.transport(true),bad));
             assertTrue(!bad.exists());assertEquals(writes,sheets.writes());assertEquals(before,sheets.ledger());
         }finally{archive.delete();bad.delete();dir.delete();}
+    }
+    @Test public void privateCleanupReadinessUsesGetOnlyNativeEvidence() throws Exception {
+        org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
+        SpreadsheetFixture sheets=new SpreadsheetFixture(true,true);
+        R80BulkIndex index=sheets.seedCompactSource(R86MembershipTest.snapshot(100,1,3),20);
+        sheets.installPackedLegacyPrior(AiInventorySnapshot.verifiedTables(index),AiStageJson.digest(index.encodeCheckpoint(TrackerBinding.APPROVED)),20,true);
+        sheets.unexpectedFixtureGrid(true);
+        int reads=sheets.reads(),writes=sheets.writes();String pointer=sheets.foregroundPointer();
+        org.junit.Assert.assertThrows(IOException.class,()->sheets.transport().cleanupObservation());
+        assertEquals(reads,sheets.reads());
+        Context context=instrumentation.getTargetContext();
+        GoogleSheetsTransport transport=sheets.transport(true);
+        byte[] report=MainActivity.withArchiveStorageLock(()->{
+            Map<String,Boolean> before=R173LocalEvidence.inspect(context,TrackerBinding.APPROVED);
+            R173CleanupEvidence.Observation a=transport.cleanupObservation(),b=transport.cleanupObservation();
+            Map<String,Boolean> after=R173LocalEvidence.inspect(context,TrackerBinding.APPROVED);
+            return R173CleanupEvidence.report(TrackerBinding.APPROVED,context.getPackageName(),BuildConfig.VERSION_CODE,a,b,before,after);
+        });
+        JSONObject proof=new JSONObject(new String(report,StandardCharsets.UTF_8));
+        assertEquals(20L,proof.getLong("observed_revision"));assertEquals(pointer,proof.getString("pointer"));
+        assertEquals(8,proof.getJSONArray("active_ids").length());assertEquals(1,proof.getJSONArray("candidate_ids").length());
+        assertEquals(29000,proof.getJSONArray("candidate_ids").getInt(0));assertEquals(4L,proof.getLong("candidate_cells"));
+        assertTrue(proof.getBoolean("native_ownership_verified"));assertTrue(!proof.getBoolean("pending_state_verified"));
+        assertTrue(!proof.getBoolean("delete_authorized"));assertTrue(!proof.getBoolean("write_authorized"));
+        assertEquals(writes,sheets.writes());assertEquals(pointer,sheets.foregroundPointer());assertTrue(!transport.attemptedWrite());
+        android.content.SharedPreferences p=context.getSharedPreferences("bulk_append_receipts",Context.MODE_PRIVATE);
+        String key="r173-fixture-"+System.nanoTime();assertTrue(p.edit().putString(key,"fixture").commit());
+        try{assertTrue(R173LocalEvidence.inspect(context,TrackerBinding.APPROVED).get("append_receipt"));}finally{p.edit().remove(key).commit();}
+        sheets.foregroundFault("no workbook approval");
+        org.junit.Assert.assertThrows(IOException.class,()->transport.cleanupObservation());assertEquals(writes,sheets.writes());
     }
     @Test public void privateCapacityPreflightRefusesBeforeLedgerAppend() throws Exception {
         org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);

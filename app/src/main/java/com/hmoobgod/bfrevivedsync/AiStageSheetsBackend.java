@@ -104,9 +104,15 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
         return new AiStagedPublisher.Inspection(revision, source, grids);
     }
 
-    private void loadMetadata() throws IOException {
+    private void loadMetadata() throws IOException { loadMetadata(sheets.metadata()); }
+
+    void verifyCleanupMetadata(JSONObject document,List<AiStagePlan.Grid> expected)throws IOException {
+        loadMetadata(document);
+        require(grids.equals(expected),"cleanup native metadata ownership or layout moved");
+    }
+
+    private void loadMetadata(JSONObject document) throws IOException {
         try {
-            JSONObject document = sheets.metadata();
             JSONArray tabs = sheets(document);
             if (foreground) require(workbookApproved(document), "Workbook is not configured for AI publication");
             List<AiStagePlan.Grid> observed = new ArrayList<>();

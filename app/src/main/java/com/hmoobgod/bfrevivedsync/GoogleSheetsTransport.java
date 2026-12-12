@@ -589,6 +589,32 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         });
     }
 
+    /** Read-only native metadata and pointer proof; no raw cell contents except the pointer. */
+    R173CleanupEvidence.Observation cleanupObservation()throws IOException{
+        AiStageJson.require(readOnly&&foregroundAi&&observedRevisions&&TrackerBinding.APPROVED.equals(trackerId)&&TrackerBinding.permits(trackerId),"cleanup read-only binding");
+        AiStageSheetsBackend backend=stageBackend("",true);
+        AiStagedPublisher.Inspection observed=backend.inspectFresh();
+        int pointer=AiForegroundStage.pointerId(observed.grids);
+        String value=backend.pointer(pointer);
+        Set<Integer> active=new TreeSet<>();
+        for(AiStagePlan.ActiveTable table:AiStagePlan.active(value,observed.grids).values())active.add(table.grid.id);
+        JSONObject nativeMeta=stageRequest("GET","?includeGridData=false",null,"cleanup native dependency metadata");
+        try{
+            AiStageJson.require(trackerId.equals(nativeMeta.getString("spreadsheetId")),"cleanup native tracker identity");
+            // Reject an unexpected grid payload rather than exporting account cells.
+            JSONArray tabs=nativeMeta.getJSONArray("sheets");
+            for(int i=0;i<tabs.length();i++){
+                JSONObject tab=tabs.getJSONObject(i);
+                AiStageJson.require(!tab.has("data")||(tab.optJSONArray("data")!=null&&tab.getJSONArray("data").length()==0),"cleanup native grid data unexpected");
+            }
+            backend.verifyCleanupMetadata(nativeMeta,observed.grids);
+        }catch(JSONException e){throw new IOException("cleanup native metadata",e);}
+        AiStageJson.require(revision()==observed.revision,"cleanup native observation moved");
+        List<R173CleanupEvidence.Grid> grids=new ArrayList<>();
+        for(AiStagePlan.Grid grid:observed.grids)grids.add(new R173CleanupEvidence.Grid(grid.id,grid.rows,grid.cols,grid.owner));
+        return new R173CleanupEvidence.Observation(observed.revision,pointer,value,nativeMeta.toString(),grids,active);
+    }
+
     private boolean exactLedger(R80BulkIndex index)throws IOException{
         R80BulkIndex.HistoryProof proof=new R80BulkIndex.HistoryProof();
         if(observedRevisions)visitLiteralHistory(proof::observe);
