@@ -12,6 +12,7 @@ final class ProvisionalCheckpointFile {
     ProvisionalCheckpointFile(Context context){this(context,false);}
     ProvisionalCheckpointFile(Context context,boolean categories){file=new AtomicFile(new File(context.getNoBackupFilesDir(),categories?"categories-provisional-v1.bin":"guided-provisional-v1.bin"));limit=categories?CategoryDraftArchive.LIMIT:GuidedUnitCollection.MAX_CHECKPOINT;}
     static ProvisionalCheckpointFile projectionReceipt(Context context){return new ProvisionalCheckpointFile(context,"projection-receipt-r91.bin",R91ProjectionReceipt.LIMIT);}
+    static ProvisionalCheckpointFile changeJournal(Context context){return new ProvisionalCheckpointFile(context,"change-journal-r191.bin",R191ChangeJournal.LIMIT);}
     static ProvisionalCheckpointFile bulkIndex(Context context){return new ProvisionalCheckpointFile(context,"bulk-index-r89.bin",R80BulkIndex.CHECKPOINT_LIMIT);}
     static ProvisionalCheckpointFile verifiedRoster(Context context){return new ProvisionalCheckpointFile(context,"verified-roster-v1.bin",R87RosterCache.LIMIT);}
     static ProvisionalCheckpointFile aiStageIntent(Context context,int limit){return new ProvisionalCheckpointFile(context,"ai-stage-foreground-intent-v1.txt",limit);}

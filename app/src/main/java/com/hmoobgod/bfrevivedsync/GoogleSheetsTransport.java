@@ -41,6 +41,20 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     private String revisionAccounting="not checked";
     private long pacingNanos,projectionBuildNanos,checkpointNanos;
     private ProvisionalCheckpointFile indexFile;
+    private R191ChangeJournal.Store changeJournal;
+    private String changeStatus="not used";
+    void changeJournal(R191ChangeJournal.Store store){changeJournal=store;}
+    @Override public void prepareChangeIndex(R80BulkIndex index){
+        if(changeJournal==null||!foregroundAi||!observedRevisions)return;
+        try{index.changeCapture=new R190ChangeIndex.Capture(index);changeStatus="awaiting exact ledger proof";}
+        catch(IOException unavailable){changeStatus="baseline unavailable; no report";}
+    }
+    private void saveChanges(R80BulkIndex index){
+        R190ChangeIndex.Capture changes=index.changeCapture;index.changeCapture=null;
+        if(changes==null||changeJournal==null)return;
+        try{changeStatus=R191ChangeJournal.save(changeJournal,trackerId,changes,index);}
+        catch(IOException|RuntimeException unavailable){changeStatus="UNVERIFIED: report not advanced; prior reports historical only";}
+    }
     private R91ProjectionReceipt.Journal projectionJournal;
     private String projectionReceiptState="none",projectionPlan="not used",projectionCache="not used",preAppendProjection="not used";
     void projectionJournal(R91ProjectionReceipt.Journal journal){projectionJournal=journal;}
@@ -111,6 +125,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             .append(literalWindow.singles()?"single pages":literalWindow.page()+" rows per range")
             .append("; reductions ").append(literalWindow.reductions()).append(".");
         for(Map.Entry<String,long[]> entry:stages.entrySet()){long[] s=entry.getValue();summary.append("\n").append(entry.getKey()).append(": ").append(s[0]).append(" requests, ").append(s[1]/1000000).append(" ms, ").append(s[2]).append(" failed.");}
+        summary.append("\nChange index: ").append(changeStatus);
         return summary.toString();
     }
     interface ConnectionFactory { HttpsURLConnection open(URL url) throws IOException; }
@@ -641,20 +656,21 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     @Override public void finishBulkIndex(R80BulkIndex index)throws IOException{
         projectionReady=false;
         final long before=index.version();final int writes=index.writes();
-        if(before<=0){cacheAdmission="revision unavailable";return;}
+        if(before<=0){cacheAdmission="revision unavailable";index.changeCapture=null;return;}
         try{
             R94Reconcile.Result result=observedRevisions
                 ?R94Reconcile.proveObserved(before,this::revision,()->exactLedger(index))
                 :R94Reconcile.prove(before,writes,this::revision,()->verifyBoundedTail(index),()->exactLedger(index));
             revisionAccounting="before "+before+", after "+result.revision+", confirmed appends "+writes;
             cacheAdmission=result.reason;
-            if(!result.publication){clearBulkIndex();deleteIndexFile();return;}
+            if(!result.publication){index.changeCapture=null;changeStatus="UNVERIFIED: ledger proof failed";clearBulkIndex();deleteIndexFile();return;}
             // A new revision must not inherit an old projection proof.
             if(result.revision!=before||!result.cache)index.projectionProof("");
             index.version(result.revision);index.resetWrites();projectionReady=true;
+            if(observedRevisions)saveChanges(index);
             if(result.cache&&!observedRevisions){rememberIndex(index);saveIndexFile(index);}
             else{clearBulkIndex();deleteIndexFile();}
-        }catch(IOException|RuntimeException ignored){clearBulkIndex();deleteIndexFile();cacheAdmission="ledger proof failed";}
+        }catch(IOException|RuntimeException ignored){index.changeCapture=null;changeStatus="UNVERIFIED: ledger proof failed";clearBulkIndex();deleteIndexFile();cacheAdmission="ledger proof failed";}
     }
     @Override public void recoverPendingProjection(R80BulkIndex index)throws IOException{
         if(!TrackerBinding.APPROVED.equals(trackerId)||projectionJournal==null)return;

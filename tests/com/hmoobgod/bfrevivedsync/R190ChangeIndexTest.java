@@ -33,7 +33,7 @@ public final class R190ChangeIndexTest {
         check(delta.contains("\"bulk-1\",\"level\",\"151\",\"152\""),"intermediate change retained");
         check(delta.contains("\"bulk-3\",\"membership\",\"ABSENT\",\"PRESENT\""),"new copy");
         check(delta.contains("\"bulk-3\",\"membership\",\"PRESENT\",\"ABSENT\""),"complete absence retained");
-        check(delta.contains("\"membership_unchanged_at_end\",\"2\""),"unchanged membership counted");
+        check(delta.contains("\"membership_endpoint_overlap\",\"2\""),"unchanged membership counted");
         check(delta.contains("\"from_revision\",\"10\"")&&delta.contains("\"to_revision\",\"12\""),"revision window");
         check(delta.equals(report(saved,suffix,end)),"deterministic replay");
         List<List<String>> damaged=new ArrayList<>(suffix);List<String> row=new ArrayList<>(damaged.get(2));row.set(8,"999");damaged.set(2,row);

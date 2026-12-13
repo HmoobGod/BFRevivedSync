@@ -18,6 +18,7 @@ final class R80BulkIndex {
         default void preflightIndexedCapacity(R80BulkIndex index,List<List<List<String>>> plan,R86Membership manifest)throws IOException{}
         void appendIndexed(R80BulkIndex index,List<List<String>> rows)throws IOException;
         void finishBulkIndex(R80BulkIndex index)throws IOException;
+        default void prepareChangeIndex(R80BulkIndex index){}
         default boolean membershipEnabled(){return false;}
         default void recoverPendingProjection(R80BulkIndex index)throws IOException{}
         default R80BulkIndex repairBeforeAccountAppend(R80BulkIndex index)throws IOException{return index;}
@@ -37,6 +38,7 @@ final class R80BulkIndex {
     private final Set<String> ids=new HashSet<>();
     private List<String> record,tail=SheetsSnapshot.HEADER;
     private int last=1, writes;
+    R190ChangeIndex.Capture changeCapture;
     private long version=-1;
     private byte[] historyDigest=new byte[32];
     private final MessageDigest historyHasher=newHistoryHasher();
@@ -164,6 +166,7 @@ final class R80BulkIndex {
         }
         units=unitIds.size();
         if(units!=snapshot.details)throw new IOException("Captured field audit mismatch");
+        if(changeCapture!=null)changeCapture.audited(fieldsChecked);
         return "Ledger audit: "+fieldsChecked+" captured fields matched; "+units+" unique owned copies; "+boosts+" Omni boost values.";
     }
     String unchangedAudit(ProvisionalUnitSnapshot snapshot) throws IOException {
@@ -314,7 +317,7 @@ final class R80BulkIndex {
     void committed(List<List<String>> rows)throws IOException{
         projectionProof="";
         if(rows.isEmpty()||ids.contains(rows.get(0).get(0)))throw new IOException("bulk snapshot ID conflict");
-        for(List<String> row:rows)observe(row);
+        for(List<String> row:rows){if(changeCapture==null)observe(row);else changeCapture.observe(this,row);}
         writes++;
     }
     /** Version is monotonically increasing for all server changes. Cache only when
@@ -347,6 +350,7 @@ final class R80BulkIndex {
             backend.beginIndexedWrites(index);
             backend.preflightIndexedCapacity(index,plan,manifest);
         }
+        backend.prepareChangeIndex(index);
         for(List<List<String>> part:fields){
             backend.appendIndexed(index,part);
             index.committed(part);

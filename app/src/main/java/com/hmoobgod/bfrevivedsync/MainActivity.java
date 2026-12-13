@@ -576,6 +576,7 @@ public final class MainActivity extends Activity {
         Context context=getApplicationContext();
         getPreferences(MODE_PRIVATE).edit().remove("foreground_ai_publication").apply();
         AiBackgroundPublication.disable(context);
+        try{ProvisionalCheckpointFile.changeJournal(context).delete();}catch(java.io.IOException ignored){}
         try{AiForegroundStage.clearPrivateState(context);}catch(java.io.IOException ignored){}
     }
     private boolean summonerPage() {
@@ -1717,6 +1718,7 @@ public final class MainActivity extends Activity {
         String cachedMarker=getPreferences(MODE_PRIVATE).getString("r87_roster_marker","");
         if(!cachedMarker.isEmpty()&&!cachedMarker.startsWith(target+":"+scope+":")){
             revokeSavedRoster();
+            try{ProvisionalCheckpointFile.changeJournal(getApplicationContext()).delete();}catch(java.io.IOException ignored){}
             getPreferences(MODE_PRIVATE).edit().remove("r84_confirmed_counts").remove("r84_confirmed_at").apply();
         }
         currentProfileObserved=R74BulkDelta.validScope(scope);
@@ -2469,6 +2471,13 @@ public final class MainActivity extends Activity {
             }));
             try{
                 if(bulkOperation){
+                    if(ai!=null){
+                        final ProvisionalCheckpointFile changes=ProvisionalCheckpointFile.changeJournal(getApplicationContext());
+                        transport.changeJournal(new R191ChangeJournal.Store(){
+                            public byte[] read()throws java.io.IOException{return changes.read();}
+                            public void write(byte[] bytes)throws java.io.IOException{changes.write(bytes);}
+                        });
+                    }
                     transport.indexCheckpoint(ProvisionalCheckpointFile.bulkIndex(getApplicationContext()));
                     final ProvisionalCheckpointFile receipt=ProvisionalCheckpointFile.projectionReceipt(getApplicationContext());
                     transport.projectionJournal(new R91ProjectionReceipt.Journal(){
