@@ -100,6 +100,14 @@ final class R80BulkIndex {
         }
     }
     boolean completeMembershipAvailable(){return membership.latest!=null&&membership.cacheable();}
+    // Immutable point lookups for an incremental ledger reader; no second field map.
+    List<String> changeField(String key){
+        Prior p=fields.get(key);
+        if(p==null)return null;
+        return Arrays.asList(p.value==null?"":p.value,Long.toString(p.at),
+            p.invalid||p.conflict||p.value==null||!R73BulkData.validField(key.split(":",3)[0],key.split(":",3)[2],p.value)?"UNVERIFIED":"LAST_RECORDED");
+    }
+    R86Membership changeMembership(){return completeMembershipAvailable()?membership.latest:null;}
     private static String key(List<String> row){return row.get(2)+":"+row.get(5)+":"+row.get(7);}
     private static void validateRow(List<String> row,int last)throws IOException{
         if(row==null||row.size()!=SheetsSnapshot.HEADER.size()||row.get(0)==null||row.get(0).isEmpty())throw new IOException("Unexpected managed row shape or gap");
