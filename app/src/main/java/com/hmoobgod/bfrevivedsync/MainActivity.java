@@ -337,7 +337,9 @@ public final class MainActivity extends Activity {
         dashboardMenu("Collection",new String[]{"Current verified roster","Export AI inventory","Current and historical spreadsheet roster","Historical synced roster","Open synced equipment","Last bulk coverage","Guided collection","Unit ability reference","Public item catalog"},
             this::showCurrentRoster,this::prepareAiExport,this::openMaterializedRoster,this::openManagedRoster,this::openManagedEquipment,this::showBulkCoverage,this::collectionMenu,this::openAbilityReference,this::openPublicCatalog);
     }
-    private void prepareAiExport(){
+    private void prepareAiExport(){prepareAiExport(false);}
+    private void prepareChangeExport(){prepareAiExport(true);}
+    private void prepareAiExport(boolean changeReport){
         final String target=getPreferences(MODE_PRIVATE).getString("approved_tracker","");
         final String marker=getPreferences(MODE_PRIVATE).getString("r87_roster_marker","");
         if(!BULK_TRACKER.equals(target)||marker.isEmpty()){
@@ -345,14 +347,19 @@ public final class MainActivity extends Activity {
             return;
         }
         if(pendingAiExport!=null||!STORE_WORK.compareAndSet(false,true))return;
-        status.setText("Preparing an AI inventory from saved observations...");
+        status.setText(changeReport?"Preparing a historical verified change report...":"Preparing an AI inventory from saved observations...");
         new Thread(()->{
             java.io.File staged=null;
             boolean ready=false;
             try{
                 staged=java.io.File.createTempFile("bf-ai-export-", ".json", getCacheDir());
                 try(java.io.OutputStream out=new java.io.FileOutputStream(staged)){
-                    AiInventorySnapshot.write(ProvisionalCheckpointFile.bulkIndex(getApplicationContext()).read(),
+                    if(changeReport){
+                        R87RosterCache roster=R87RosterCache.decode(ProvisionalCheckpointFile.verifiedRoster(getApplicationContext()).read());
+                        if(!roster.approved(target,marker))throw new java.io.IOException("change export scope");
+                        R192ChangeReceipt.export(ProvisionalCheckpointFile.changeReceipt(getApplicationContext()).read(),
+                            ProvisionalCheckpointFile.changeJournal(getApplicationContext()).read(),target,roster.scope,out);
+                    }else AiInventorySnapshot.write(ProvisionalCheckpointFile.bulkIndex(getApplicationContext()).read(),
                         ProvisionalCheckpointFile.verifiedRoster(getApplicationContext()).read(),target,marker,out);
                 }
                 ready=true;
@@ -363,13 +370,13 @@ public final class MainActivity extends Activity {
                 STORE_WORK.set(false);
                 if(!complete||destroyed||!foreground||!marker.equals(getPreferences(MODE_PRIVATE).getString("r87_roster_marker",""))){
                     if(file!=null)file.delete();
-                    if(!destroyed)status.setText("The verified local inventory is unavailable. Run Sync All and retry.");
+                    if(!destroyed)status.setText(changeReport?"No bound change report for this account. Sync All may establish a new verified report.":"The verified local inventory is unavailable. Run Sync All and retry.");
                     return;
                 }
                 pendingAiExport=file;
                 pendingAiMarker=marker;
                 Intent destination=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("application/json").putExtra(Intent.EXTRA_TITLE,"BF Revived inventory.json");
+                    .setType("application/json").putExtra(Intent.EXTRA_TITLE,changeReport?"BF Revived verified changes.json":"BF Revived inventory.json");
                 status.setText("Choose where to save your private inventory JSON.");
                 try{startActivityForResult(destination,AI_EXPORT_REQUEST);}
                 catch(android.content.ActivityNotFoundException unavailable){
@@ -457,8 +464,8 @@ public final class MainActivity extends Activity {
         showDashboardText("Last upload result",lastUploadDetails.isEmpty()?getPreferences(MODE_PRIVATE).getString("bulk_last_progress","No upload result in this session."):lastUploadDetails);
     }
     private void dashboardHistory(){
-        dashboardMenu("History",new String[]{"Last upload result","Last bulk coverage","Open synced roster","Open synced equipment","Saved categories"},
-            this::showLastUpload,this::showBulkCoverage,this::openManagedRoster,this::openManagedEquipment,this::categoryMenu);
+        dashboardMenu("History",new String[]{"Last upload result","Export verified changes","Last bulk coverage","Open synced roster","Open synced equipment","Saved categories"},
+            this::showLastUpload,this::prepareChangeExport,this::showBulkCoverage,this::openManagedRoster,this::openManagedEquipment,this::categoryMenu);
     }
     private void dashboardSettings(){
         dashboardMenu("Settings",new String[]{"Check Sheets","AI spreadsheet publication","Disable one-click Sync All","Clear session","Advanced","Diagnostics","Recovery","Updates"},
@@ -577,6 +584,7 @@ public final class MainActivity extends Activity {
         getPreferences(MODE_PRIVATE).edit().remove("foreground_ai_publication").apply();
         AiBackgroundPublication.disable(context);
         try{ProvisionalCheckpointFile.changeJournal(context).delete();}catch(java.io.IOException ignored){}
+        try{ProvisionalCheckpointFile.changeReceipt(context).delete();}catch(java.io.IOException ignored){}
         try{AiForegroundStage.clearPrivateState(context);}catch(java.io.IOException ignored){}
     }
     private boolean summonerPage() {
@@ -1719,6 +1727,7 @@ public final class MainActivity extends Activity {
         if(!cachedMarker.isEmpty()&&!cachedMarker.startsWith(target+":"+scope+":")){
             revokeSavedRoster();
             try{ProvisionalCheckpointFile.changeJournal(getApplicationContext()).delete();}catch(java.io.IOException ignored){}
+            try{ProvisionalCheckpointFile.changeReceipt(getApplicationContext()).delete();}catch(java.io.IOException ignored){}
             getPreferences(MODE_PRIVATE).edit().remove("r84_confirmed_counts").remove("r84_confirmed_at").apply();
         }
         currentProfileObserved=R74BulkDelta.validScope(scope);
@@ -2476,6 +2485,11 @@ public final class MainActivity extends Activity {
                         transport.changeJournal(new R191ChangeJournal.Store(){
                             public byte[] read()throws java.io.IOException{return changes.read();}
                             public void write(byte[] bytes)throws java.io.IOException{changes.write(bytes);}
+                        });
+                        final ProvisionalCheckpointFile changeProof=ProvisionalCheckpointFile.changeReceipt(getApplicationContext());
+                        transport.changeReceipt(new R191ChangeJournal.Store(){
+                            public byte[] read()throws java.io.IOException{return changeProof.read();}
+                            public void write(byte[] bytes)throws java.io.IOException{changeProof.write(bytes);}
                         });
                     }
                     transport.indexCheckpoint(ProvisionalCheckpointFile.bulkIndex(getApplicationContext()));

@@ -42,7 +42,21 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     private long pacingNanos,projectionBuildNanos,checkpointNanos;
     private ProvisionalCheckpointFile indexFile;
     private R191ChangeJournal.Store changeJournal;
-    private String changeStatus="not used";
+    private String changeStatus="not used",changePublication="not used";
+    private R191ChangeJournal.Store changeReceipt;
+    void changeReceipt(R191ChangeJournal.Store store){changeReceipt=store;}
+    void bindChanges(R80BulkIndex index,String pointer,long verifiedRevision){
+        if(changeJournal==null||changeReceipt==null||!foregroundAi||!observedRevisions||readOnly)return;
+        try{
+            Map<?,?> manifest=AiManifestAndroidDecoder.decode(pointer);
+            if(!"FOREGROUND_CONFIRMED_LEDGER".equals(manifest.get("proof_scope"))||
+               !"bf-ai-stage-v2".equals(manifest.get("schema"))||!index.completeMembershipAvailable()||
+               !index.changeMembership().hash.equals(manifest.get("membership_sha256")))throw new IOException("delta manifest binding");
+            byte[] receipt=R192ChangeReceipt.bind(changeJournal.read(),trackerId,index.scope,index,pointer,verifiedRevision);
+            changeReceipt.write(receipt);changePublication="bound to verified AI generation; historical export available";
+        }catch(IOException|RuntimeException unavailable){changePublication="UNVERIFIED: current delta publication binding unavailable";}
+    }
+    void unchangedChangeAudit(){changeStatus="UNCHANGED: exact capture and publication audit passed; prior reports retained";}
     void changeJournal(R191ChangeJournal.Store store){changeJournal=store;}
     @Override public void prepareChangeIndex(R80BulkIndex index){
         if(changeJournal==null||!foregroundAi||!observedRevisions)return;
@@ -125,7 +139,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             .append(literalWindow.singles()?"single pages":literalWindow.page()+" rows per range")
             .append("; reductions ").append(literalWindow.reductions()).append(".");
         for(Map.Entry<String,long[]> entry:stages.entrySet()){long[] s=entry.getValue();summary.append("\n").append(entry.getKey()).append(": ").append(s[0]).append(" requests, ").append(s[1]/1000000).append(" ms, ").append(s[2]).append(" failed.");}
-        summary.append("\nChange index: ").append(changeStatus);
+        summary.append("\nChange index: ").append(changeStatus).append(". Publication: ").append(changePublication);
         return summary.toString();
     }
     interface ConnectionFactory { HttpsURLConnection open(URL url) throws IOException; }

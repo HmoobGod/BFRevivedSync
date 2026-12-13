@@ -176,6 +176,7 @@ final class AiForegroundStage {
                 transport.observedCacheStatus("table manifest changed");
                 return false;
             }
+            transport.unchangedChangeAudit();
             progress.unchanged();
             progress.audit(audit + "\nSpreadsheet roster: unchanged; exact readback verified.");
             transport.observedCacheStatus("hit disk after complete literal verification");
@@ -279,6 +280,7 @@ final class AiForegroundStage {
             String retained = transport.retainAfterAi(index, verified);
             if (!retained.isEmpty()) saveReceipt(oldPointer, verified, retained);
         }
+        transport.bindChanges(index,oldPointer,verified);
         return true;
     }
 
@@ -330,6 +332,7 @@ final class AiForegroundStage {
             ? AiStagedPublisher.publishObserved(plan, backend, journal) : AiStagedPublisher.publish(plan, backend, journal);
         String checkpoint = transport.retainAfterAi(index, receipt.revision);
         if (!checkpoint.isEmpty()) saveReceipt(plan.pointer.rows.get(0).get(0), receipt.revision, checkpoint);
+        transport.bindChanges(index,plan.pointer.rows.get(0).get(0),receipt.revision);
         intentFile.delete();
         try { sourceFile.delete(); } catch (IOException ignored) { /* pending intent is already retired */ }
     }

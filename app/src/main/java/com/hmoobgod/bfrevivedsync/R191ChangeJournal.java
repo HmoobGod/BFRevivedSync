@@ -12,6 +12,34 @@ final class R191ChangeJournal {
     interface Store {byte[] read()throws IOException;void write(byte[] bytes)throws IOException;}
     private static final String MAGIC="BF-R191-DELTA-1";
     private R191ChangeJournal(){}
+    static final class Snapshot {
+        final int origin,last;final String originHash,hash;final long revision;final List<byte[]> reports;
+        Snapshot(int origin,String originHash,int last,String hash,long revision,List<byte[]> reports){
+            this.origin=origin;this.originHash=originHash;this.last=last;this.hash=hash;this.revision=revision;this.reports=reports;
+        }
+    }
+    static Snapshot inspect(byte[] previous,String tracker,String scope)throws IOException{
+        return inspect(previous,tracker,scope,true);
+    }
+    static Snapshot inspect(byte[] previous,String tracker,String scope,boolean loadReports)throws IOException{
+        if(previous==null||previous.length>LIMIT||previous.length<32)throw new IOException("delta journal size");
+        int bodyLength=previous.length-32;
+        MessageDigest checksum=AiStageJson.sha256();checksum.update(previous,0,bodyLength);
+        if(!MessageDigest.isEqual(checksum.digest(),Arrays.copyOfRange(previous,bodyLength,previous.length)))throw new IOException("delta journal checksum");
+        try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(previous,0,bodyLength))){
+            if(!MAGIC.equals(in.readUTF())||!tracker.equals(in.readUTF())||!scope.equals(in.readUTF()))throw new IOException("delta journal scope");
+            int origin=in.readInt();String originHash=in.readUTF();int last=in.readInt();String hash=in.readUTF();long revision=in.readLong();int n=in.readInt();
+            if(origin<1||origin>=last||revision<=0||!AiStageJson.validHash(originHash)||!AiStageJson.validHash(hash)||n<1||n>10000)throw new IOException("delta journal shape");
+            List<byte[]> reports=new ArrayList<>();
+            for(int i=0;i<n;i++){
+                int size=in.readInt();if(size<1||size>REPORT_LIMIT||size>in.available())throw new IOException("delta report size");
+                if(loadReports){byte[] report=new byte[size];in.readFully(report);reports.add(report);}
+                else if(in.skipBytes(size)!=size)throw new IOException("delta report truncated");
+            }
+            if(in.available()!=0)throw new IOException("delta journal trailing bytes");
+            return new Snapshot(origin,originHash,last,hash,revision,reports);
+        }
+    }
     static String save(Store store,String tracker,R190ChangeIndex.Capture change,R80BulkIndex end)throws IOException {
         if(change==null||end==null||!change.scope.equals(end.scope)||end.version()<change.startRevision||end.writes()!=0||
             end.lastRow()<change.first||!end.completeMembershipAvailable())throw new IOException("delta endpoint not proven");
@@ -21,21 +49,11 @@ final class R191ChangeJournal {
         List<byte[]> reports=new ArrayList<>();
         int origin=change.first;String originHash=change.startHash;
         if(previous!=null){
-            if(previous.length>LIMIT||previous.length<32)throw new IOException("delta journal size");
-            byte[] body=Arrays.copyOf(previous,previous.length-32);
-            if(!MessageDigest.isEqual(EvidenceStore.hash(body),Arrays.copyOfRange(previous,previous.length-32,previous.length)))throw new IOException("delta journal checksum");
-            try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(body))){
-                if(!MAGIC.equals(in.readUTF())||!tracker.equals(in.readUTF())||!end.scope.equals(in.readUTF()))throw new IOException("delta journal scope");
-                origin=in.readInt();originHash=in.readUTF();
-                int last=in.readInt();String hash=in.readUTF();long revision=in.readLong();int n=in.readInt();
-                if(last!=change.first||!hash.equals(change.startHash)||revision>change.startRevision||origin<1||origin>last||n<1||n>10000)
-                    throw new IOException("delta journal gap; reconciliation required");
-                for(int i=0;i<n;i++){
-                    int size=in.readInt();if(size<1||size>REPORT_LIMIT||size>in.available())throw new IOException("delta report size");
-                    byte[] report=new byte[size];in.readFully(report);reports.add(report);
-                }
-                if(in.available()!=0)throw new IOException("delta journal trailing bytes");
-            }
+            Snapshot saved=inspect(previous,tracker,end.scope);
+            origin=saved.origin;originHash=saved.originHash;
+            if(saved.last!=change.first||!saved.hash.equals(change.startHash)||saved.revision>change.startRevision)
+                throw new IOException("delta journal gap; reconciliation required");
+            reports.addAll(saved.reports);
         }
         if(end.lastRow()==change.first){
             if(!change.startHash.equals(end.historyDigestHex())||change.eventCount()!=0)throw new IOException("delta unchanged mismatch");
