@@ -79,6 +79,13 @@ final class AiSegmentedForeground {
         require(!planFile.exists()||planFile.delete(),"segmented completed plan cleanup");source.delete();return true;
     }
     String publishLatest()throws IOException{
+        String unchanged=prepareLatest();
+        if(unchanged!=null)return unchanged;
+        // Drop the preview plan and checkpoint stack frame before resume
+        // loads its durable copy. No proof or remote operation is skipped.
+        require(resume(),"segmented intent disappeared");return "All eight AI tables verified.";
+    }
+    private String prepareLatest()throws IOException{
         require(intent.read()==null,"segmented pending publication must reconcile first");cleanRetired();
         byte[] checkpoint=index.read();require(checkpoint!=null,"verified segmented checkpoint unavailable");
         long sourceRevision=R80BulkIndex.decodeLocalCheckpoint(checkpoint,tracker,scope).version();
@@ -90,6 +97,6 @@ final class AiSegmentedForeground {
         // Persist exact source and immutable plan before installing intent.
         // The shared observed publisher fsyncs its journal before any POST.
         source.write(checkpoint);AiCompactRecovery.save(planFile,plan);intent.write(binding.encode());
-        require(resume(),"segmented intent disappeared");return "All eight AI tables verified.";
+        return null;
     }
 }
