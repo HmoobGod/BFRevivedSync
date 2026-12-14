@@ -84,7 +84,15 @@ public final class R196SegmentedAnchorTest {
         refuse(()->R192ChangeReceipt.bindSegmented(corrupt,tracker,scope,current,p.pointer,p.candidate,r.revision));
         System.out.println("R199 segmented receipt: "+receipt.length+" bytes; export "+exported.length+" bytes; zero additional simulated remote writes; exact historical binding PASS");
         Map<String,Object> end=observation(r,target.get("Metadata"),11);
-        if(args.length>0)try(OutputStream out=new FileOutputStream(args[0])){out.write(encode(AiSegmentedBundle.obj("tracker",R193LedgerAnchorTest.TRACKER,"prior",before,"end",end,"suffix",suffix)));}
+        if(args.length>0){
+            // R204: the reader must independently reconstruct previous fields and
+            // membership, then match the established Java change-event semantics.
+            ByteArrayOutputStream delta=new ByteArrayOutputStream();
+            R190ChangeIndex.write(prior.encodeCheckpoint(tracker),tracker,scope,suffix,current,delta);
+            try(OutputStream out=new FileOutputStream(args[0])){out.write(encode(AiSegmentedBundle.obj(
+                "tracker",R193LedgerAnchorTest.TRACKER,"prior",before,"end",end,"prefix",base,"suffix",suffix,
+                "java_delta",new String(delta.toByteArray(),java.nio.charset.StandardCharsets.UTF_8))));}
+        }
         System.out.println("R196 Java segmented ledger anchor: "+assertions+" assertions PASS; exact legacy and anchored source selection, migration and logical proof.");
     }
 }

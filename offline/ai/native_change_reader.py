@@ -104,3 +104,8 @@ class NativeChangeReader:
         return list(enumerate(rows,first))
     def read(self,reviewed):
         return read_interval(reviewed,self.observe,self.read_page)
+
+    def read_classified(self, reviewed):
+        """Use a verified private replay checkpoint; never advance it implicitly."""
+        from classified_changes import classify_interval
+        return classify_interval(reviewed,self.observe,self.read_page)

@@ -133,7 +133,7 @@ def verify_suffix(reviewed, before, after, rows):
     return _verify_suffix(reviewed,before,lambda: after,rows)
 
 
-def _verify_suffix(reviewed,before,observe_after,rows):
+def _verify_suffix(reviewed,before,observe_after,rows,*,_consume=None,_collect=True):
     require(_valid(reviewed) and _valid(before),'invalid anchor')
     require((reviewed.tracker,reviewed.proof_scope,reviewed.scope,reviewed.ledger_id)==(before.tracker,before.proof_scope,before.scope,before.ledger_id),'reviewed scope or tracker mismatch')
     require(reviewed.source_revision<=before.source_revision and reviewed.observed_revision<=before.observed_revision and 0<=before.rows-reviewed.rows<=MAX_SUFFIX,'reviewed interval unavailable')
@@ -146,7 +146,10 @@ def _verify_suffix(reviewed,before,observe_after,rows):
         size+=sum(len(v.encode('utf-8'))+4 for v in row)
         require(size<=MAX_BYTES,'suffix byte cap')
         h.observe(row)
-        if row[1]==before.scope:
+        # Private replay must see every row, including interruption boundaries.
+        # The consumer is isolated local state; no report escapes a failed proof.
+        if _consume is not None: _consume(physical,row)
+        if _collect and row[1]==before.scope:
             observations.append(dict(ledger_row=physical,observation=dict(zip(HEADER,row))))
     require(h.count==before.rows and h.chain.hex()==before.history_sha256,'suffix chain mismatch')
     after=observe_after()
@@ -164,6 +167,9 @@ def read_interval(reviewed, observe, read_page):
     Neither callback can write or acknowledge review. A failed proof returns no
     observations; caller reconciles or reports unavailable instead.
     """
+    return _read_interval(reviewed,observe,read_page)
+
+def _read_interval(reviewed,observe,read_page,*,_consume=None,_collect=True):
     before=observe()
     def pages():
         for first in range(reviewed.rows+1,before.rows+1,PAGE_ROWS):
@@ -171,7 +177,7 @@ def read_interval(reviewed, observe, read_page):
             block=read_page(first,count)
             require(isinstance(block,(list,tuple)) and len(block)==count,'suffix page length')
             yield from block
-    return _verify_suffix(reviewed,before,observe,pages())
+    return _verify_suffix(reviewed,before,observe,pages(),_consume=_consume,_collect=_collect)
 
 
 class ReviewCursor:
