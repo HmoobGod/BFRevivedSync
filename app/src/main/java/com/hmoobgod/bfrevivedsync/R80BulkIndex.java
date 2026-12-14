@@ -250,12 +250,19 @@ final class R80BulkIndex {
         final R80BulkIndex index;
         private final byte[] original;
         private final long originalRevision;
-        private final int originalRows;
+        private final int originalRows,revisionOffset;
         private final byte[] originalChecksum,originalHistory;
-        private final String tracker,originalProjection;
+        private final String originalProjection;
         LocalCheckpoint(byte[] bytes,String tracker,String scope)throws IOException{
             this.index=decodeLocalCheckpoint(bytes,tracker,scope);this.original=bytes;
-            this.originalRevision=index.version();this.originalRows=index.lastRow();this.tracker=tracker;
+            this.originalRevision=index.version();this.originalRows=index.lastRow();
+            // Locate the version in the already validated binary header. UTF
+            // lengths are modified-UTF byte lengths, not Java char counts.
+            ByteArrayInputStream raw=new ByteArrayInputStream(bytes,0,bytes.length-32);
+            DataInputStream header=new DataInputStream(raw);
+            header.readInt();header.readUTF();header.readUTF();
+            this.revisionOffset=bytes.length-32-raw.available();
+            if(header.readLong()!=originalRevision)throw new IOException("checkpoint receipt revision offset");
             this.originalChecksum=Arrays.copyOfRange(bytes,bytes.length-32,bytes.length);
             this.originalHistory=index.historyDigest.clone();this.originalProjection=index.projectionProof();
         }
@@ -271,7 +278,14 @@ final class R80BulkIndex {
             // An observed revision may remain stable after acknowledged writes.
             // Keep the exact source SHA in that case, not a reserialized map.
             if(verifiedRevision==originalRevision)return original;
-            index.version(verifiedRevision);return index.encodeCheckpoint(tracker);
+            // Only the verified revision changes. Preserve the entire original
+            // payload (including noncanonical map ordering), without rebuilding
+            // a multi-megabyte ByteArrayOutputStream or serializing each field.
+            byte[] advanced=original.clone();
+            java.nio.ByteBuffer.wrap(advanced).putLong(revisionOffset,verifiedRevision);
+            proof.update(advanced,0,advanced.length-32);
+            System.arraycopy(proof.digest(),0,advanced,advanced.length-32,32);
+            index.version(verifiedRevision);return advanced;
         }
     }
     private static R80BulkIndex readCheckpoint(byte[] bytes,String tracker,String scope,long expectedVersion)throws IOException{

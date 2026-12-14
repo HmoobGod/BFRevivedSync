@@ -88,10 +88,13 @@ final class AiSegmentedForeground {
     private String prepareLatest()throws IOException{
         require(intent.read()==null,"segmented pending publication must reconcile first");cleanRetired();
         byte[] checkpoint=index.read();require(checkpoint!=null,"verified segmented checkpoint unavailable");
-        long sourceRevision=R80BulkIndex.decodeLocalCheckpoint(checkpoint,tracker,scope).version();
         GoogleSheetsTransport.SegmentedReceipt unchanged=transport.verifySegmentedUnchanged(planFile.getParentFile(),checkpoint,scope);
         if(unchanged!=null){saveReceipt(unchanged.pointer,unchanged.revision,unchanged.checkpoint);return "AI tables unchanged and verified.";}
         AiCompactPublication.Plan plan=transport.previewSegmented(planFile.getParentFile(),checkpoint,scope);
+        // previewSegmented already decoded the source checkpoint, verified
+        // its projection and bound the candidate revision to that exact source.
+        // Avoid decoding the entire index once more just to obtain its version.
+        long sourceRevision=AiCompactBundle.num(plan.candidate.get("source_revision"));
         AiSegmentedIntent binding=new AiSegmentedIntent(tracker,scope,digest(checkpoint),plan.fingerprint,sourceRevision,plan.base.revision);
         binding.bindPlan(plan);
         // Persist exact source and immutable plan before installing intent.
