@@ -1,0 +1,47 @@
+package com.hmoobgod.bfrevivedsync;
+
+import java.io.*;
+import java.util.*;
+import static com.hmoobgod.bfrevivedsync.AiCompactBundle.*;
+import static com.hmoobgod.bfrevivedsync.AiStageJson.*;
+import static com.hmoobgod.bfrevivedsync.AiCompactBundleTest.*;
+
+/** Exact source selection, genuine Java segmented planning and logical proof.
+ * Fictional ledger and simulator only, not Android/native acceptance. */
+public final class R196SegmentedAnchorTest {
+    static Map<String,Object> descriptor(int n){
+        return AiSegmentedBundle.obj("schema",AiSegmentedBundle.LIVE_VERSION,"tables",Collections.singletonList(AiSegmentedBundle.obj("name","Metadata","rows",n,"cols",2)));
+    }
+    static Map<String,Object> observation(AiPackedBatchTest.Remote r,List<List<String>> metadata,long version)throws IOException{
+        List<Object> grids=new ArrayList<>();for(Grid g:r.inspect().grids.values())grids.add(Arrays.asList(g.id,g.rows,g.cols,g.owner));
+        return AiSegmentedBundle.obj("pointer",r.pointer,"metadata",metadata,"grids",grids,"revision",version);
+    }
+    public static void main(String[] args)throws Exception{
+        List<List<String>> base=R190ChangeIndexTest.capture(100,"150",2),suffix=R190ChangeIndexTest.capture(101,"151",3),all=new ArrayList<>(base);all.addAll(suffix);
+        R80BulkIndex prior=R190ChangeIndexTest.index(base,10),current=R190ChangeIndexTest.index(all,11);
+        for(R80BulkIndex i:Arrays.asList(prior,current))i.projectionProof(R88Projection.digest(i.projection()));
+        Map<String,List<List<String>>> old=AiInventorySnapshot.foregroundTables(prior),target=AiInventorySnapshot.foregroundTables(current),legacy=AiInventorySnapshot.verifiedTables(current);
+        int n=legacy.get("Metadata").size();
+        check(AiInventorySnapshot.compactSourceTables(current,descriptor(n)).equals(legacy));
+        check(AiInventorySnapshot.compactSourceTables(current,descriptor(n+3)).equals(target));
+        refuse(()->AiInventorySnapshot.compactSourceTables(current,descriptor(n+1)));
+        Map<String,Object> bad=descriptor(n);bad.put("tables",Arrays.asList(AiSegmentedBundle.obj("name","Metadata","rows",n,"cols",2),AiSegmentedBundle.obj("name","Metadata","rows",n+3,"cols",2)));
+        refuse(()->AiInventorySnapshot.compactSourceTables(current,bad));
+        for(String name:NAMES)if(!"Metadata".equals(name))check(legacy.get(name).equals(target.get(name)));
+        check(target.get("Metadata").contains(Arrays.asList("ledger_history_sha256",current.historyDigestHex())));
+        AiPackedBatchTest.Remote r=new AiPackedBatchTest.Remote(old);r.revision=10;r.old.put("source_revision",10);r.old.put("proof_scope","FOREGROUND_CONFIRMED_LEDGER");r.foregroundSchema=true;for(List<String> row:old.get("Metadata"))if(Arrays.asList("membership_sha256","roster_sha256").contains(row.get(0)))r.old.put(row.get(0),row.get(1));r.pointer=text(r.old);
+        // Remote grid 1 is fictional filler: use an independently identified
+        // ledger-shaped grid for the cross-language anchor-only fixture.
+        r.grids.put(1,new Grid(1,200000,12,"manual"));
+        AiPackedBundle.Proof proof=AiPackedBundle.verify(r.old,r);
+        Map<String,Object> before=observation(r,old.get("Metadata"),10);
+        r.source=hex('e');r.revision=11;r.decoder=AiPackedPublicationTest.decoder(target.get("Unit details"));
+        AiCompactPublication.Plan p=AiSegmentedPlanner.plan(proof,r.inspect(),r,target,"r196-anchor",11);
+        check(r.writes==0&&r.alloc==0);
+        AiSegmentedPublicationTest.materialize(p,r);check(AiPackedBundle.verify(p.candidate,r).foreground);
+        check(AiInventorySnapshot.compactSourceTables(current,p.candidate).equals(target));
+        Map<String,Object> end=observation(r,target.get("Metadata"),11);
+        if(args.length>0)try(OutputStream out=new FileOutputStream(args[0])){out.write(encode(AiSegmentedBundle.obj("tracker",R193LedgerAnchorTest.TRACKER,"prior",before,"end",end,"suffix",suffix)));}
+        System.out.println("R196 Java segmented ledger anchor: "+assertions+" assertions PASS; exact legacy and anchored source selection, migration and logical proof.");
+    }
+}

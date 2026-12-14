@@ -6,7 +6,7 @@ manufacture ownership from titles or a pointer. No write callback is accepted.
 """
 import json
 import re
-from change_reader import observe_anchor, read_interval, PAGE_ROWS
+from change_reader import observe_anchor, read_interval, PAGE_ROWS, metadata_descriptors
 from ledger_archive import HEADER
 from reader import _unique
 from staged import Grid, require, string_ok, Refused
@@ -90,11 +90,10 @@ class NativeChangeReader:
         raw=self._read(pointer,titles[pointer],1,1,1)[0][0]
         try: p=json.loads(raw,object_pairs_hook=_unique)
         except (ValueError,TypeError,RecursionError) as e: raise Refused('invalid pointer') from e
-        require(isinstance(p,dict) and isinstance(p.get('tables'),list),'pointer shape')
-        refs=[r for r in p['tables'] if isinstance(r,dict) and r.get('name')=='Metadata'];require(len(refs)==1,'pointer Metadata identity')
-        ref=refs[0];sid=ref.get('sheetId');count=ref.get('rows');require(type(sid) is int and type(count) is int and 1<=count<=128 and ref.get('cols')==2,'Metadata bounds')
-        require(any(g.id==sid and g.rows==count and g.cols==2 and g.owner==ref.get('owner') and g.owner.startswith('stage:') for g in grids),'Metadata native identity')
-        meta=self._read(sid,titles[sid],1,count,2)
+        _,refs=metadata_descriptors(p,grids,synthetic=self.synthetic)
+        meta=[]
+        for ref in refs:
+            sid=ref['sheetId'];meta.extend(self._read(sid,titles[sid],1,ref['rows'],2))
         require(self._version()==before,'native anchor moved')
         anchor=observe_anchor(self.tracker,self.tracker,ledger,before,raw,grids,meta,synthetic=self.synthetic)
         self._ledger=ledger;self._titles=titles

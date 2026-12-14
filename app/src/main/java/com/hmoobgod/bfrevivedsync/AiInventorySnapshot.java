@@ -44,6 +44,24 @@ final class AiInventorySnapshot {
         return Collections.unmodifiableMap(result);
     }
 
+    /** A persisted segmented intent may predate the anchor. Select the exact
+     * format by its immutable Metadata descriptor, never by digest fallback.
+     * The caller must still compare every logical digest to the candidate. */
+    static Map<String,List<List<String>>> compactSourceTables(R80BulkIndex index,Map<?,?> candidate)throws IOException {
+        Map<String,List<List<String>>> legacy=verifiedTables(index);
+        if(!AiSegmentedBundle.isSegmented(candidate.get("schema")))return legacy;
+        int n=legacy.get("Metadata").size();
+        Map<?,?> meta=null;
+        for(Object value:AiCompactBundle.list(candidate.get("tables"))){
+            Map<?,?> ref=AiCompactBundle.map(value);
+            if("Metadata".equals(ref.get("name"))){AiStageJson.require(meta==null,"duplicate compact Metadata");meta=ref;}
+        }
+        AiStageJson.require(meta!=null&&AiCompactBundle.integer(meta.get("cols"))==2,"compact Metadata descriptor");
+        int rows=AiCompactBundle.integer(meta.get("rows"));
+        AiStageJson.require(rows==n||rows==n+3,"compact Metadata format");
+        return rows==n?legacy:withLedgerAnchor(index,legacy);
+    }
+
     static Map<String, List<List<String>>> verifiedTables(R80BulkIndex index) throws IOException {
         List<List<String>> roster = index.projection();
         if (!index.canReuseProjection(R88Projection.digest(roster), index.version())) {

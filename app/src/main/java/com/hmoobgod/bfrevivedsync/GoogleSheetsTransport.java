@@ -290,7 +290,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             Map<?,?> old=AiManifestAndroidDecoder.decode(before.pointer);
             AiPackedBundle.Proof prior=AiPackedBundle.verifyPrior(old,reader);
             AiStageJson.require(prior.foreground&&before.same(prior.observed),"segmented preview prior changed");
-            Map<String,List<List<String>>> tables=AiInventorySnapshot.verifiedTables(index);
+            Map<String,List<List<String>>> tables=AiInventorySnapshot.foregroundTables(index);
             AiCompactPublication.Plan plan=AiSegmentedPlanner.plan(prior,before,reader,tables,"fg-"+index.version()+"-"+source.substring(0,12),index.version());
             reader.verifyBoundSource(before);
             return plan;
@@ -313,7 +313,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             if(!AiSegmentedBundle.LIVE_VERSION.equals(manifest.get("schema")))return null;
             reader.verifyBoundSource(before);AiPackedBundle.Proof prior=AiPackedBundle.verifyPrior(manifest,reader);
             AiStageJson.require(before.same(prior.observed),"segmented unchanged observation moved");
-            Map<String,List<List<String>>> tables=AiForegroundStage.metadataAt(AiInventorySnapshot.verifiedTables(index),prior.revision);
+            Map<String,List<List<String>>> tables=AiForegroundStage.metadataAt(AiInventorySnapshot.foregroundTables(index),prior.revision);
             if(!tables.keySet().equals(prior.tables.keySet()))return null;
             for(Map.Entry<String,List<List<String>>> entry:tables.entrySet()){
                 Map<?,?> ref=prior.tables.get(entry.getKey());List<List<String>> rows=entry.getValue();

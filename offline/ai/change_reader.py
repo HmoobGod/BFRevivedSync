@@ -15,6 +15,48 @@ from ledger_archive import History, MAX_ROWS, HEADER
 from reader import _unique
 from staged import NAMES, Grid, require, Refused, encode, digest, hash_ok, string_ok
 
+def metadata_descriptors(p, grids, *, synthetic=False):
+    """Validate all physical references, return only the ordered Metadata refs.
+
+    This is a partial publication proof: only Metadata contents are read.
+    The remaining physical and logical digests are descriptors, not readback.
+    """
+    from segmented_packed import SCHEMA, LIVE_SCHEMA, PHYSICAL, PACKED, MAX_SEGMENTS, MAX_SEGMENT_ROWS
+    from staged import EXPORT_CELLS, BOOK_CELLS
+    require(isinstance(p,dict) and p.get('proof_scope')==('OFFLINE_SYNTHETIC_ONLY' if synthetic else 'FOREGROUND_CONFIRMED_LEDGER'),'pointer scope/schema')
+    require(all(hash_ok(p.get(k)) for k in ('source_sha256','membership_sha256','roster_sha256')),'pointer proof')
+    refs=p.get('tables');require(isinstance(refs,list) and len(refs)==8 and all(isinstance(r,dict) for r in refs),'manifest shape')
+    by_id={g.id:g for g in grids};require(len(by_id)==len(grids) and sum(g.owner=='pointer' and g.rows==g.cols==1 for g in grids)==1,'grid identity')
+    require(all(type(g.id) is int and 0<=g.id<2**31 and type(g.rows) is int and g.rows>0 and type(g.cols) is int and g.cols>0 for g in grids) and sum(g.rows*g.cols for g in grids)<=BOOK_CELLS,'grid capacity')
+    logical={};used=set()
+    def dimensions(r):
+        n,w=r.get('rows'),r.get('cols');require(type(n) is int and n>0 and type(w) is int and 0<w<=128 and hash_ok(r.get('sha256')),'manifest dimensions');return n,w
+    def physical(r):
+        n,w=dimensions(r);sid,owner=r.get('sheetId'),r.get('owner')
+        require(type(sid) is int and sid>=0 and sid not in used and isinstance(owner,str) and re.fullmatch(r'stage:[A-Za-z0-9_-]{1,64}',owner) and by_id.get(sid)==Grid(sid,n,w,owner),'manifest grid proof')
+        used.add(sid);return n,w
+    segmented=p.get('schema')==(SCHEMA if synthetic else LIVE_SCHEMA)
+    require(segmented or p.get('schema')=='bf-ai-stage-v2','pointer scope/schema')
+    for r in refs:
+        name=r.get('name');require(isinstance(name,str) and name in NAMES and name not in logical,'manifest identity');dimensions(r);logical[name]=r
+        if segmented:require(set(r)=={'name','rows','cols','sha256'},'logical descriptor')
+        else:physical(r)
+    meta=logical['Metadata'];require(meta['rows']<=128 and meta['cols']==2,'Metadata bounds')
+    if not segmented:return meta,[meta]
+    require(set(p)=={'schema','generation','proof_scope','source_revision','source_sha256','membership_sha256','roster_sha256','tables','segments'},'segmented pointer fields')
+    parts=p.get('segments');require(isinstance(parts,dict) and set(parts)==PHYSICAL,'segment coverage')
+    cells=0
+    for name in sorted(PHYSICAL):
+        entries=parts[name];require(isinstance(entries,list) and 0<len(entries)<=MAX_SEGMENTS,'segment list');total=0;width=None
+        for r in entries:
+            require(isinstance(r,dict) and set(r)=={'sheetId','owner','rows','cols','sha256'},'segment descriptor')
+            n,w=physical(r);require(n<=MAX_SEGMENT_ROWS and len(used)<=MAX_SEGMENTS and (width is None or w==width),'segment bounds')
+            total+=n;width=w;cells+=n*w;require(cells<=EXPORT_CELLS,'segment cell budget')
+        if name==PACKED:require(width==3 and logical['Unit details']['cols']==6,'packed dimensions')
+        else:require((total,width)==(logical[name]['rows'],logical[name]['cols']),'segment aggregate shape')
+    return meta,parts['Metadata']
+
+
 MAX_SUFFIX = 100_000
 MAX_BYTES = 16 * 1024 * 1024
 PAGE_ROWS = 500
@@ -59,22 +101,20 @@ def observe_anchor(approved_tracker, observed_tracker, ledger_id, revision, poin
     require(approved_tracker == observed_tracker and string_ok(pointer) and pointer,'tracker or pointer identity')
     try: p=json.loads(pointer,object_pairs_hook=_unique)
     except (ValueError,TypeError,RecursionError) as e: raise Refused('malformed pointer') from e
-    require(isinstance(p,dict) and p.get('schema')=='bf-ai-stage-v2' and p.get('proof_scope')==('OFFLINE_SYNTHETIC_ONLY' if synthetic else 'FOREGROUND_CONFIRMED_LEDGER'),'pointer scope/schema')
-    require(all(hash_ok(p.get(k)) for k in ('source_sha256','membership_sha256','roster_sha256')),'pointer proof')
-    refs=p.get('tables'); require(isinstance(refs,list) and len(refs)==8 and all(isinstance(r,dict) for r in refs),'manifest shape')
-    grids=tuple(grids); require(all(isinstance(g,Grid) for g in grids),'grid metadata')
-    by_id={g.id:g for g in grids}; require(len(by_id)==len(grids) and sum(g.owner=='pointer' and g.rows==g.cols==1 for g in grids)==1,'grid identity')
-    ledger=by_id.get(ledger_id); require(ledger is not None and ledger.owner=='manual' and ledger.cols>=12,'ledger grid identity')
-    names=set(); ids=set(); meta_ref=None
-    for r in refs:
-        name,sid,rows,cols,owner=(r.get(k) for k in ('name','sheetId','rows','cols','owner'))
-        require(isinstance(name,str) and name in NAMES and name not in names and type(sid) is int and sid>=0 and sid not in ids,'manifest identity')
-        require(type(rows) is int and rows>0 and type(cols) is int and 0<cols<=128 and isinstance(owner,str) and re.fullmatch(r'stage:[A-Za-z0-9_-]{1,64}',owner) and by_id.get(sid)==Grid(sid,rows,cols,owner) and hash_ok(r.get('sha256')),'manifest grid proof')
-        names.add(name);ids.add(sid)
-        if name=='Metadata': meta_ref=r
-    require(names==NAMES and meta_ref is not None,'manifest coverage')
+    grids=tuple(grids);require(all(isinstance(g,Grid) for g in grids),'grid metadata')
+    meta_ref,meta_parts=metadata_descriptors(p,grids,synthetic=synthetic)
+    by_id={g.id:g for g in grids};ledger=by_id.get(ledger_id)
+    require(ledger is not None and ledger.owner=='manual' and ledger.cols>=12,'ledger grid identity')
+    segmented=p.get('schema')!='bf-ai-stage-v2'
+    if segmented:require(encode(p).decode()==pointer,'segmented pointer canonical encoding')
     require(isinstance(metadata,list) and len(metadata)==meta_ref['rows']<=128 and meta_ref['cols']==2 and all(isinstance(r,list) and len(r)==2 and all(string_ok(v) for v in r) for r in metadata),'literal metadata shape')
     require(metadata[0]==['key','value'] and len({r[0] for r in metadata[1:]})==len(metadata)-1 and digest(encode(metadata))==meta_ref['sha256'],'metadata digest')
+    if segmented:
+        from segmented_packed import segments
+        require([len(part) for part in segments(metadata)]==[r['rows'] for r in meta_parts],'Metadata segment boundaries')
+        offset=0
+        for r in meta_parts:
+            require(digest(encode(metadata[offset:offset+r['rows']]))==r['sha256'],'Metadata segment digest');offset+=r['rows']
     m=dict(metadata[1:]); sr=p.get('source_revision')
     require(type(sr) is int and m.get('ledger_revision')==m.get('final_revision')==str(sr) and m.get('comparison_status')=='OFFLINE_FINAL_COMPARISON_MATCH' and all(m.get(k)==p[k] for k in ('membership_sha256','roster_sha256')),'metadata proof')
     n=m.get('ledger_row_count',''); require(m.get('ledger_anchor_schema')=='bf-ordered-history-v1' and re.fullmatch(r'[1-9][0-9]{0,6}',n),'ledger anchor missing')

@@ -465,6 +465,9 @@ final class AndroidStageProtocol {
             R80BulkIndex current=sheet.seedCompactSource(R80BulkIndexTest.snapshot(1796710001000L,"151",3),21);
             byte[] checkpoint=current.encodeCheckpoint(tracker);ProvisionalCheckpointFile.bulkIndex(context).write(checkpoint);
             transport.verifyAiDestination();AiCompactPublication.Plan preview=transport.previewSegmented(context.getNoBackupFilesDir(),checkpoint,scope);
+            Map<String,List<List<String>>> anchored=AiInventorySnapshot.foregroundTables(current);
+            assertEquals(anchored,AiInventorySnapshot.compactSourceTables(current,preview.candidate));
+            assertTrue(anchored.get("Metadata").contains(Arrays.asList("ledger_history_sha256",current.historyDigestHex())));
             sheet.expectCompactPublication(preview.candidate);sheet.foregroundFault("lost allocation");
             AiForegroundStage stage=new AiForegroundStage(context,transport,tracker,scope);
             assertThrows(IOException.class,stage::publishLatest);assertEquals(scope,AiForegroundStage.pendingScope(context,tracker));

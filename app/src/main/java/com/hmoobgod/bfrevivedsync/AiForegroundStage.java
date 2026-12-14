@@ -77,7 +77,7 @@ final class AiForegroundStage {
     // is shared with the guarded fixture transport rather than rebuilt.
     static void verifyCompactLogicalSource(R80BulkIndex index,Map<?,?> candidate)throws IOException{
         require(index.version()==((Number)candidate.get("source_revision")).longValue(),"compact source revision");
-        Map<String,List<List<String>>> tables=AiInventorySnapshot.verifiedTables(index);
+        Map<String,List<List<String>>> tables=AiInventorySnapshot.compactSourceTables(index,candidate);
         Map<String,String> meta=new HashMap<>();for(List<String> row:tables.get("Metadata"))meta.put(row.get(0),row.get(1));
         require(meta.get("membership_sha256").equals(candidate.get("membership_sha256"))&&meta.get("roster_sha256").equals(candidate.get("roster_sha256")),"compact membership source");
         Set<String> seen=new HashSet<>();for(Object value:(List<?>)candidate.get("tables")){
