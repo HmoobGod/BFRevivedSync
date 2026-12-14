@@ -991,7 +991,7 @@ public final class AndroidRuntimeTest {
         assertEquals(sheets.ledger().size(),index.lastRow());
         assertEquals(R103LedgerFixture.FIELDS,index.fieldCount());
         assertEquals(sheets.roster(),index.projection());
-        Map<String,List<List<String>>> expected=AiInventorySnapshot.verifiedTables(index);
+        Map<String,List<List<String>>> expected=AiInventorySnapshot.foregroundTables(index);
         long published=new JSONObject(sheets.foregroundPointer()).getLong("source_revision");
         Map<String,List<List<String>>> actual=sheets.verifiedAiTables();
         for(String name:AiStagePlan.NAMES){

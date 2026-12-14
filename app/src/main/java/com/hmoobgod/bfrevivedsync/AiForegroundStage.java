@@ -109,7 +109,7 @@ final class AiForegroundStage {
         require(snapshot != null && AiStageJson.digest(snapshot).equals(intent.source), "Pending AI snapshot differs");
         R80BulkIndex index = R80BulkIndex.decodeLocalCheckpoint(snapshot, tracker, scope);
         require(index.version() == intent.revision, "AI source revision differs");
-        publish(intent, AiInventorySnapshot.verifiedTables(index), index);
+        publish(intent, intent.ledgerAnchor?AiInventorySnapshot.foregroundTables(index):AiInventorySnapshot.verifiedTables(index), index);
         return true;
     }
 
@@ -202,7 +202,7 @@ final class AiForegroundStage {
         int pointer = planning.pointer;
         String oldPointer = planning.oldPointer;
         if (!observedRevisions && matchesReceipt(oldPointer, revision, source)) return "AI tables unchanged and verified.";
-        Map<String, List<List<String>>> tables = AiInventorySnapshot.verifiedTables(index);
+        Map<String, List<List<String>>> tables = AiInventorySnapshot.foregroundTables(index);
         Map<String, AiStagePlan.ActiveTable> prior = AiStagePlan.active(oldPointer, observed.grids);
         if (verifyUnchanged(index, tables, prior, revision, source, backend, observed, pointer, oldPointer))
             return "AI tables unchanged and verified.";
@@ -236,7 +236,7 @@ final class AiForegroundStage {
             added=AiWorkbookCapacity.addGrid(added,grid.rows,grid.cols);
         AiWorkbookCapacity.require(allocated,added);
         Intent intent = new Intent(tracker, scope, source, revision, generation, pointer, oldPointer,
-            AiStagePlan.sortedGrids(layout), targets);
+            AiStagePlan.sortedGrids(layout), targets, true);
         // Validate the full allocation and publication before sending any new sheet request.
         AiStagePlan plan = intent.plan(tables);
         journal.clear();
@@ -255,7 +255,7 @@ final class AiForegroundStage {
 
     private boolean verifyUnchanged(R80BulkIndex index, String source, AiStageSheetsBackend backend,
             AiStagedPublisher.Inspection observed, int pointer, String oldPointer) throws IOException {
-        return verifyUnchanged(index, AiInventorySnapshot.verifiedTables(index), AiStagePlan.active(oldPointer, observed.grids),
+        return verifyUnchanged(index, AiInventorySnapshot.foregroundTables(index), AiStagePlan.active(oldPointer, observed.grids),
             index.version(), source, backend, observed, pointer, oldPointer);
     }
 
@@ -426,9 +426,10 @@ final class AiForegroundStage {
         final int pointer;
         final List<AiStagePlan.Grid> layout;
         final Map<String, Integer> targets;
+        final boolean ledgerAnchor;
 
         Intent(String tracker, String scope, String source, long revision, String generation, int pointer,
-                String oldPointer, List<AiStagePlan.Grid> layout, Map<String, Integer> targets) {
+                String oldPointer, List<AiStagePlan.Grid> layout, Map<String, Integer> targets, boolean ledgerAnchor) {
             this.tracker = tracker;
             this.scope = scope;
             this.source = source;
@@ -438,6 +439,7 @@ final class AiForegroundStage {
             this.oldPointer = oldPointer;
             this.layout = layout;
             this.targets = targets;
+            this.ledgerAnchor = ledgerAnchor;
         }
 
         AiStagePlan plan(Map<String, List<List<String>>> tables) throws IOException {
@@ -453,7 +455,7 @@ final class AiForegroundStage {
                 }
                 JSONObject value = new JSONObject().put("tracker", tracker).put("scope", scope).put("source", source)
                     .put("revision", revision).put("generation", generation).put("pointer", pointer)
-                    .put("old_pointer", oldPointer).put("layout", grids).put("targets", new JSONObject(targets));
+                    .put("old_pointer", oldPointer).put("ledger_anchor",ledgerAnchor).put("layout", grids).put("targets", new JSONObject(targets));
                 String body = value.toString();
                 return (AiStageJson.digest(body.getBytes(StandardCharsets.UTF_8)) + "\n" + body).getBytes(StandardCharsets.UTF_8);
             } catch (JSONException e) {
@@ -483,7 +485,7 @@ final class AiForegroundStage {
                 }
                 return new Intent(value.getString("tracker"), value.getString("scope"), value.getString("source"),
                     value.getLong("revision"), value.getString("generation"), value.getInt("pointer"),
-                    value.getString("old_pointer"), AiStagePlan.sortedGrids(layout), targets);
+                    value.getString("old_pointer"), AiStagePlan.sortedGrids(layout), targets, value.optBoolean("ledger_anchor",false));
             } catch (JSONException e) {
                 throw new IOException("Invalid AI publication intent", e);
             }

@@ -35,3 +35,7 @@ if [[ "${R150_SCALE:-0}" == 1 ]]; then java -Xmx512m -cp "$tmp/classes" com.hmoo
 mkdir "$tmp/segmented-restart"
 java -Xmx96m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiSegmentedPublicationTest seed-restart "$tmp/segmented-restart"
 java -Xmx96m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiSegmentedPublicationTest recover-restart "$tmp/segmented-restart"
+
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R193LedgerAnchorTest.java
+java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R193LedgerAnchorTest "$tmp/r193-anchor.json"
+PYTHONPATH=offline/ai python3 offline/ai/verify_change_anchor.py "$tmp/r193-anchor.json"
