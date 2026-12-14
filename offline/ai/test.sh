@@ -85,3 +85,7 @@ java -Xmx64m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R194ResponseMeterTest
 # R198 shared exact read subdivision; Android wire fixture is a separate gate.
 javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R198ReadFallbackTest.java
 java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R198ReadFallbackTest
+
+# R208 private wide ledger planning; native wire remains a separate gate.
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R208WideLedgerTest.java
+java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R208WideLedgerTest

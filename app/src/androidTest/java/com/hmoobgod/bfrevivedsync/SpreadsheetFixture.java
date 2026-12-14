@@ -159,6 +159,11 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
             && SheetsSnapshot.HEADER.equals(rows.get(0)), "Invalid benchmark seed");
         ledger.clear(); ledger.addAll(rows); allocatedLedgerRows=gridRows; revision=234;
     }
+    synchronized void seedWideLedgerFixture(List<List<String>> rows){
+        require(TrackerBinding.PRIVATE_ACCEPTANCE&&foreground!=null&&observedRevisions&&ledger.size()==1&&rows.size()==25000
+            &&SheetsSnapshot.HEADER.equals(rows.get(0)),"wide ledger fixture binding");
+        ledger.clear();ledger.addAll(rows);allocatedLedgerRows=rows.size();revision=234;
+    }
     synchronized R80BulkIndex seedCompactSource(ProvisionalUnitSnapshot snapshot,long at)throws IOException{
         require(TrackerBinding.PRIVATE_ACCEPTANCE&&foreground!=null&&observedRevisions&&at>revision,"compact source fixture");
         ledger.addAll(snapshot.rows());ledger.addAll(R86Membership.from(snapshot).rows());revision=at;

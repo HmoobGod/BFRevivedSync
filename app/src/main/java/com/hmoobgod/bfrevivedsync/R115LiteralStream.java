@@ -29,13 +29,17 @@ final class R115LiteralStream {
         List<List<String>> rows=Collections.emptyList();
     }
     static List<List<List<String>>> parse(InputStream source,String tracker,List<R89ReadBatch.Range> ranges)throws IOException{
-        return parse(source,tracker,ranges,false);
+        return parse(source,tracker,ranges,false,R89ReadBatch.HISTORY_GROUP);
     }
     static List<List<List<String>>> parseRoster(InputStream source,String tracker,List<R89ReadBatch.Range> ranges)throws IOException{
-        return parse(source,tracker,ranges,true);
+        return parse(source,tracker,ranges,true,R89ReadBatch.PROJECTION_GROUP);
     }
-    private static List<List<List<String>>> parse(InputStream source,String tracker,List<R89ReadBatch.Range> ranges,boolean roster)throws IOException{
-        require(!ranges.isEmpty()&&ranges.size()<=(roster?R89ReadBatch.PROJECTION_GROUP:R89ReadBatch.HISTORY_GROUP));
+    /** The private decoder enforces the same hard decoded-byte and per-page caps. */
+    static List<List<List<String>>> parseWideHistory(InputStream source,String tracker,List<R89ReadBatch.Range> ranges)throws IOException{
+        return parse(bounded(source,R89ReadBatch.HISTORY_GROUP_BYTES),tracker,ranges,false,R89ReadBatch.WIDE_HISTORY_GROUP);
+    }
+    private static List<List<List<String>>> parse(InputStream source,String tracker,List<R89ReadBatch.Range> ranges,boolean roster,int maxRanges)throws IOException{
+        require(!ranges.isEmpty()&&ranges.size()<=maxRanges);
         int maxRows=0;
         for(R89ReadBatch.Range range:ranges){
             if(roster)require(range.last<=R88Projection.MAX_ROWS&&range.size()<=R88Projection.PAGE);

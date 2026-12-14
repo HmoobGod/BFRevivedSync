@@ -5,6 +5,9 @@ import java.util.*;
 final class R89ReadBatch {
     static final int HISTORY_GROUP=2, PROJECTION_GROUP=5, HISTORY_TIMEOUT=20000;
     static final int HISTORY_GROUP_BYTES = 8 * 1024 * 1024;
+    // Private segmented experiment only. A successful pair at <= 5 MiB
+    // predicts <= 7.5 MiB for three similar ranges; the hard cap stays 8 MiB.
+    static final int WIDE_HISTORY_GROUP=3, WIDE_PAIR_BYTES=5*1024*1024;
     // Gzip reduces network bytes, not the decoded JSON byte ceiling. Ask Google
     // for compact formatting on Sheets GETs without changing fields or proofs.
     static String compactSheetGet(String method,String spreadsheet,String url){

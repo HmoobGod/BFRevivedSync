@@ -39,6 +39,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.lang.reflect.Field;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -56,6 +57,7 @@ import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertThrows;
 
 @RunWith(AndroidJUnit4.class)
 public final class AndroidRuntimeTest {
@@ -150,8 +152,26 @@ public final class AndroidRuntimeTest {
         formula.getJSONArray("rowData").getJSONObject(0).getJSONArray("values").getJSONObject(0)
             .put("userEnteredValue",new JSONObject().put("formulaValue","=1"));
         rejectsLiteralGroup(literalGroup(first,formula),ranges);
+        verifyWideLedgerStreaming();
         verifyRosterStreaming();
         verifyAiStreaming();
+    }
+    private static void verifyWideLedgerStreaming()throws Exception{
+        List<R89ReadBatch.Range> ranges=Arrays.asList(new R89ReadBatch.Range(1,1),new R89ReadBatch.Range(2,2),new R89ReadBatch.Range(3,3));
+        JSONObject first=literalPage(0,"first"),second=literalPage(1,"second"),third=literalPage(2,"third");
+        JSONObject book=literalGroup(third,first);
+        book.getJSONArray("sheets").getJSONObject(0).getJSONArray("data").put(second);
+        List<List<List<String>>> pages=streamWideLedger(book,ranges);
+        assertEquals(3,pages.size());assertEquals("first",pages.get(0).get(0).get(0));
+        assertEquals("second",pages.get(1).get(0).get(0));assertEquals("third",pages.get(2).get(0).get(0));
+        assertEquals(12,pages.get(2).get(0).size());
+        assertThrows(IOException.class,()->streamLiteral(book.toString(),ranges)); // legacy cap unchanged
+        third.put("startRow",1);assertThrows(IOException.class,()->streamWideLedger(book,ranges));third.put("startRow",2);
+        third.put("startColumn",1);assertThrows(IOException.class,()->streamWideLedger(book,ranges));third.put("startColumn",0);
+        book.put("spreadsheetId","wrong");assertThrows(IOException.class,()->streamWideLedger(book,ranges));
+    }
+    private static List<List<List<String>>> streamWideLedger(JSONObject book,List<R89ReadBatch.Range> ranges)throws IOException{
+        return R115LiteralStream.parseWideHistory(new ByteArrayInputStream(book.toString().getBytes(StandardCharsets.UTF_8)),"fixture",ranges);
     }
     private static void verifyAiStreaming()throws Exception{
         List<R115LiteralStream.AiRange> ranges=java.util.Arrays.asList(new R115LiteralStream.AiRange(20000,0,2,2),

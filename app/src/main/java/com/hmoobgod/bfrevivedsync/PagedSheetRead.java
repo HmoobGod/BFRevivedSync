@@ -67,6 +67,8 @@ public final class PagedSheetRead {
         private final int initial;
         private int page;
         private boolean singles;
+        private boolean wideEnabled,wideRejected;
+        private int group=R89ReadBatch.HISTORY_GROUP;
         private int reductions;
         AdaptiveWindow(int initial){
             if(initial<4||initial>20000)throw new IllegalArgumentException("group window");
@@ -75,8 +77,21 @@ public final class PagedSheetRead {
         int page(){return page;}
         boolean singles(){return singles;}
         int reductions(){return reductions;}
+        int group(){return group;}
+        void enableWideGroups(){wideEnabled=true;}
+        /** Learn only from a complete, successful pair of full-sized pages.
+         * The estimate changes request planning, never the proof or byte cap. */
+        void observeGroup(List<R89ReadBatch.Range> ranges,List<List<List<String>>> pages,long decodedBytes){
+            if(!wideEnabled||wideRejected||singles||group!=R89ReadBatch.HISTORY_GROUP||
+                ranges.size()!=2||pages.size()!=2||decodedBytes<=0||decodedBytes>R89ReadBatch.WIDE_PAIR_BYTES)return;
+            for(int i=0;i<2;i++)if(ranges.get(i).size()!=page||pages.get(i).size()!=page)return;
+            group=R89ReadBatch.WIDE_HISTORY_GROUP;
+        }
         void reduce(){
             reductions++;
+            // Reject a wide attempt without shrinking the known pair window.
+            // Do not try wide again on this transport, including later scans.
+            if(group==R89ReadBatch.WIDE_HISTORY_GROUP){group=R89ReadBatch.HISTORY_GROUP;wideRejected=true;return;}
             int smaller=page*3/4;
             // Below half the original page, two ranges offer no request-count gain.
             if(smaller<=initial/2){singles=true;return;}
@@ -93,7 +108,7 @@ public final class PagedSheetRead {
                 int last=Math.min(gridRows,start+page-1);
                 scan.range(start,last);start=last+1;continue;
             }
-            List<R89ReadBatch.Range> ranges=R89ReadBatch.ranges(start,gridRows,window.page(),R89ReadBatch.HISTORY_GROUP);
+            List<R89ReadBatch.Range> ranges=R89ReadBatch.ranges(start,gridRows,window.page(),window.group());
             List<List<List<String>>> pages;
             try{pages=grouped.read(ranges);}
             catch(TooLarge|java.net.SocketTimeoutException bounded){window.reduce();continue;}

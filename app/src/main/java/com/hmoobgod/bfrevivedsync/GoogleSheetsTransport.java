@@ -150,6 +150,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         summary.append("\nProjection plan: ").append(projectionPlan).append("; receipt: ").append(projectionReceiptState).append("; post-publication cache: ").append(projectionCache).append("; pre-append roster: ").append(preAppendProjection).append(".");
         summary.append("\nGrouped ledger fallback: ").append(literalGroupFallback).append("; window ")
             .append(literalWindow.singles()?"single pages":literalWindow.page()+" rows per range")
+            .append(segmentedFixture?"; ranges per group "+literalWindow.group():"")
             .append("; reductions ").append(literalWindow.reductions()).append(".");
         for(Map.Entry<String,long[]> entry:stages.entrySet()){long[] s=entry.getValue();summary.append("\n").append(entry.getKey()).append(": ").append(s[0]).append(" requests, ").append(s[1]/1000000).append(" ms, ").append(s[2]).append(" failed; decoded consumed ").append(s[3]).append(" bytes; max ").append(s[4]).append(" bytes.");}
         summary.append("\nChange index: ").append(changeStatus).append(". Publication: ").append(changePublication);
@@ -221,7 +222,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     private boolean segmentedFixture;
     void enableSegmentedLifecycleFixture() throws IOException {
         AiStageJson.require(connections!=LIVE_CONNECTION&&foregroundAi&&observedRevisions&&TrackerBinding.PRIVATE_ACCEPTANCE&&"BFRevivedAcceptanceFixture".equals(trackerId),"segmented lifecycle fixture is not authorized");
-        segmentedFixture=true;
+        segmentedFixture=true;literalWindow.enableWideGroups();
     }
     boolean segmentedLifecycleFixture(){return segmentedFixture;}
 
@@ -605,7 +606,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             (a,b)->readRawRange("A"+a+":L"+b,false,true),this::readLiteralHistoryPages,ledgerGrouping,literalWindow,visitor);
     }
     private List<List<List<String>>> readLiteralHistoryPages(List<R89ReadBatch.Range> ranges)throws IOException{
-        if(ranges.isEmpty()||ranges.size()>R89ReadBatch.HISTORY_GROUP)throw new IOException("Invalid raw grouped range");
+        if(ranges.isEmpty()||ranges.size()>(segmentedFixture?R89ReadBatch.WIDE_HISTORY_GROUP:R89ReadBatch.HISTORY_GROUP))throw new IOException("Invalid raw grouped range");
         if(ranges.size()==1){
             R89ReadBatch.Range r=ranges.get(0);
             return Collections.singletonList(readRawRange("A"+r.first+":L"+r.last,false,true));
@@ -613,8 +614,18 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         String fields="spreadsheetId,sheets(properties(title),data(startRow,startColumn,rowData(values(userEnteredValue))))";
         StringBuilder url=new StringBuilder(spreadsheet+"?fields="+encode(fields));
         for(R89ReadBatch.Range r:ranges)url.append("&ranges=").append(encode(r.a1(SheetsSnapshot.TAB,"L")));
-        try{return request("GET",url.toString(),null,"raw history grouped",R89ReadBatch.HISTORY_TIMEOUT,
-            in->R115LiteralStream.parse(R115LiteralStream.bounded(in,R89ReadBatch.HISTORY_GROUP_BYTES),trackerId,ranges));}
+        try{
+            if(!segmentedFixture)return request("GET",url.toString(),null,"raw history grouped",R89ReadBatch.HISTORY_TIMEOUT,
+                in->R115LiteralStream.parse(R115LiteralStream.bounded(in,R89ReadBatch.HISTORY_GROUP_BYTES),trackerId,ranges));
+            long[] decoded={0};
+            List<List<List<String>>> pages=request("GET",url.toString(),null,"raw history grouped",R89ReadBatch.HISTORY_TIMEOUT,in->{
+                R194ResponseMeter sample=new R194ResponseMeter(in);
+                List<List<List<String>>> result=R115LiteralStream.parseWideHistory(sample,trackerId,ranges);
+                decoded[0]=sample.bytes();return result;
+            });
+            literalWindow.observeGroup(ranges,pages,decoded[0]);
+            return pages;
+        }
         catch(PagedSheetRead.TooLarge|SocketTimeoutException bounded){
             literalGroupFallback=bounded instanceof PagedSheetRead.TooLarge?"response size limit":"request timeout";
             throw bounded;

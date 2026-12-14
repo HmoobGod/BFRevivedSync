@@ -524,7 +524,8 @@ final class AndroidStageProtocol {
     /** Exercise the coordinator and authorized retry entry point against an
      * injected foreground-format workbook, not an independent writer. */
     static void runSegmentedLifecycle(Context context)throws Exception{
-        assertTrue(TrackerBinding.PRIVATE_ACCEPTANCE);String tracker=SpreadsheetFixture.TRACKER,scope=R80BulkIndexTest.scope();
+        assertTrue(TrackerBinding.PRIVATE_ACCEPTANCE);runWideLedgerWire();
+        String tracker=SpreadsheetFixture.TRACKER,scope=R80BulkIndexTest.scope();
         AiForegroundStage.clearPrivateState(context);GoogleSheetsTransport.clearBulkIndex();
         SpreadsheetFixture sheet=new SpreadsheetFixture(true,true);GoogleSheetsTransport transport=sheet.transport();transport.enableSegmentedLifecycleFixture();
         ProvisionalCheckpointFile changesFile=ProvisionalCheckpointFile.changeJournal(context),deltaReceipt=ProvisionalCheckpointFile.changeReceipt(context);
@@ -586,6 +587,27 @@ final class AndroidStageProtocol {
             assertArrayEquals(lastReceipt,deltaReceipt.read());assertEquals(after,sheet.writes());
             Log.i("BF-Sync-Benchmark","R199 segmented-lifecycle unchanged_gets="+unchangedGets+" unchanged_ledger_gets="+unchangedLedger+" unchanged_ai_bytes="+unchangedBytes+" changed_prefilter_gets="+rejectedGets+" changed_prefilter_ai_bytes="+rejectedBytes+" writes=0 PASS");
         }finally{changesFile.delete();deltaReceipt.delete();AiForegroundStage.clearPrivateState(context);ProvisionalCheckpointFile.bulkIndex(context).delete();GoogleSheetsTransport.clearBulkIndex();}
+    }
+    /** Real injected Android wire: complete sparse pages, widened request,
+     * then a timeout at the exact same position with a pair fallback. */
+    private static void runWideLedgerWire()throws Exception{
+        String scope=R80BulkIndexTest.scope();
+        List<List<String>> rows=new ArrayList<>(25000);rows.add(SheetsSnapshot.HEADER);
+        List<String> sparse=new ArrayList<>(Collections.nCopies(12,""));sparse.set(0,"wide-fixture");sparse.set(1,"legacy-scope");
+        while(rows.size()<25000)rows.add(sparse);
+        R80BulkIndex expected=new R80BulkIndex(scope);
+        for(int i=1;i<rows.size();i++)expected.observe(rows.get(i));
+        SpreadsheetFixture sheet=new SpreadsheetFixture(true,true);sheet.seedWideLedgerFixture(rows);
+        GoogleSheetsTransport transport=sheet.transport();transport.enableSegmentedLifecycleFixture();
+        R80BulkIndex first=transport.readBulkIndex(scope);
+        assertTrue(first.sameHistory(expected));assertEquals(234L,first.version());
+        assertEquals(2,sheet.ledgerReadRequests());assertEquals(5,sheet.ledgerPageReads());
+        int before=sheet.ledgerReadRequests();sheet.groupedReadFaults(SpreadsheetFixture.GroupedReadFault.TIMEOUT);
+        R80BulkIndex recovered=transport.readBulkIndex(scope);
+        assertTrue(recovered.sameHistory(expected));assertEquals(234L,recovered.version());
+        assertEquals(4,sheet.ledgerReadRequests()-before);assertEquals(1,sheet.groupedFaults());
+        assertEquals(10,sheet.ledgerPageReads());assertEquals(0,sheet.writes());
+        Log.i("BF-Sync-Benchmark","R208 wide ledger native wire: rows=25000 grouped_gets=2 pair_gets=3 timeout_fallback_gets=4 exact_history="+expected.historyDigestHex()+" writes=0 PASS");
     }
     /** Full-sized coordinator path: persist intent, reconcile a lost allocation
      * acknowledgement through authorized recovery, then verify unchanged replay. */
