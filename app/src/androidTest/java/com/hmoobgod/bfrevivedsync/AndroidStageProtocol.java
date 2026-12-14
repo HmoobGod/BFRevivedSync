@@ -480,7 +480,23 @@ final class AndroidStageProtocol {
             // Simulate migration after a raw sync already advanced the ledger.
             // Do not use the old local checkpoint to admit the prior generation.
             R80BulkIndex current=sheet.seedCompactSource(R80BulkIndexTest.snapshot(1796710001000L,"151",copies),21);byte[] checkpoint=current.encodeCheckpoint(tracker);
-            Map<String,List<List<String>>> target=AiInventorySnapshot.verifiedTables(current);AiCompactPublication.Plan plan;AiPackedBundle.Proof prior;
+            Map<String,List<List<String>>> target=AiInventorySnapshot.verifiedTables(current);
+            if(segmented){
+                // Independently replay the fixture ledger; the new foreground schema
+                // must append exactly these three literal anchor rows to legacy Metadata.
+                List<List<String>> ledger=sheet.ledger();
+                assertEquals(SheetsSnapshot.HEADER,ledger.get(0));
+                R80BulkIndex.HistoryProof history=new R80BulkIndex.HistoryProof();
+                for(int i=1;i<ledger.size();i++)history.observe(ledger.get(i));
+                assertTrue(history.matches(current));assertEquals(ledger.size(),history.rows());
+                List<List<String>> metadata=new ArrayList<>(target.get("Metadata"));
+                metadata.add(Arrays.asList("ledger_anchor_schema","bf-ordered-history-v1"));
+                metadata.add(Arrays.asList("ledger_row_count",Integer.toString(history.rows())));
+                metadata.add(Arrays.asList("ledger_history_sha256",history.digestHex()));
+                target=new HashMap<>(target);target.put("Metadata",metadata);
+                assertEquals(target,AiInventorySnapshot.foregroundTables(current));
+            }
+            AiCompactPublication.Plan plan;AiPackedBundle.Proof prior;
             try(AiStageSheetsBackend.CompactWriteSession changed=transport.compactForegroundFixture(dir,901,checkpoint,scope,null,segmented)){
                 changed.verifySource(21,AiStageJson.digest(checkpoint));
                 assertThrows(IOException.class,()->AiPackedBundle.verify(pointer,changed));
