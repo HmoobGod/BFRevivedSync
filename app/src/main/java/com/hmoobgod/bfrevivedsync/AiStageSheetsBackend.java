@@ -253,16 +253,31 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
             for(AiStagePlan.Grid g:fresh.grids)layout.add(new AiCompactBundle.Grid(g.id,g.rows,g.cols,g.owner));
             observed=fresh;return new AiCompactBundle.Observation(value,fresh.source,fresh.revision,layout);
         }
-        @Override public AiCompactDetails.Rows rows(int sheet)throws IOException{
+        private AiStagePlan.Grid retainedGrid(int sheet)throws IOException{
             require(!closed&&observed!=null,"compact observation required");
             AiStagePlan.Grid selected=null;for(AiStagePlan.Grid g:observed.grids)if(g.id==sheet)selected=g;
             require(selected!=null&&selected.owner.matches("stage:[A-Za-z0-9_-]{1,64}"),"compact read ownership");
-            final AiStagePlan.Grid grid=selected;
+            return selected;
+        }
+        @Override public AiCompactDetails.Rows rows(int sheet)throws IOException{
+            final AiStagePlan.Grid grid=retainedGrid(sheet);
             return (start,count,sink)->{
                 require(!closed&&start>=0&&count>0&&(long)start+count<=grid.rows&&count<=AiStagePlan.MAX_ROWS&&(long)count*grid.cols<=AiStagePlan.MAX_CELLS,"compact literal page");
                 List<List<String>> rows=readCells(sheet,start,count,grid.cols);require(rows.size()==count,"compact literal page count");
                 for(List<String> row:rows)sink.row(row);
             };
+        }
+        @Override public void compareRetained(List<AiStagePlan.Chunk> chunks)throws IOException{
+            require(!chunks.isEmpty()&&chunks.size()<=2,"retained group size");
+            for(AiStagePlan.Chunk c:chunks){
+                AiStagePlan.Grid grid=retainedGrid(c.sheet);
+                require(c.start>=0&&!c.rows.isEmpty()&&(long)c.start+c.rows.size()<=grid.rows&&c.width()==grid.cols
+                    &&c.rows.size()<=AiStagePlan.MAX_ROWS&&(long)c.rows.size()*grid.cols<=AiStagePlan.MAX_CELLS,"compact retained range");
+            }
+            // Reuse the existing exact bounded readback and timeout/size split.
+            // On smaller heaps use the original sequential read path.
+            if(chunks.size()>1&&R89ReadBatch.canGroupHistory())AiStageSheetsBackend.this.comparePublished(chunks);
+            else AiCompactBundle.Backend.super.compareRetained(chunks);
         }
         @Override public AiPackedDetails.Decoder packedDecoder(){return AiPackedAndroidDecoder::group;}
         @Override public AiCompactDetails.Rows physical(AiCompactBundle.Grid grid,String sha)throws IOException{

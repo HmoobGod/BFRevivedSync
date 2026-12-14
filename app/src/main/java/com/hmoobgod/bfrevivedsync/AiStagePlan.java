@@ -450,6 +450,14 @@ final class AiStagePlan {
     }
 
     /** One bounded RAW chunk at a physical offset; shared with compact publication. */
+    /** Read-only range: no RAW payload is constructed or permitted. */
+    static Chunk retainedReadChunk(int sheet, int start, int width, List<List<String>> rows) throws IOException {
+        require(sheet >= 0 && start >= 0 && width > 0 && width <= 128 && rows != null
+            && !rows.isEmpty() && rows.size() <= MAX_ROWS && (long) rows.size()*width <= MAX_CELLS
+            && (long)start+rows.size() <= Integer.MAX_VALUE, "retained literal range");
+        return new Chunk(sheet,start,validateImmutableLiterals(rows,width),null);
+    }
+
     static Chunk compactChunk(int sheet, int start, int width, List<List<String>> rows) throws IOException {
         require(sheet >= 0 && start >= 0 && width > 0 && width <= 128 && rows != null
             && !rows.isEmpty() && rows.size() <= MAX_ROWS && (long) rows.size()*width <= MAX_CELLS

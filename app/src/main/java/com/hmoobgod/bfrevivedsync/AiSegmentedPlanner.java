@@ -35,13 +35,17 @@ final class AiSegmentedPlanner {
         }
         // No remote retained-row reads on a capacity refusal. All retained
         // segments still require exact literal equality before a plan exists.
+        List<AiStagePlan.Chunk> group=new ArrayList<>(2);
         for(Map.Entry<Grid,List<List<String>>> e:retained.entrySet()){
-            Grid g=e.getKey();List<List<String>> part=e.getValue();Rows reader=b.rows(g.id);int[] seen={0};boolean[] equal={true};
-            // Preserve the existing packed/direct page bounds.
+            Grid g=e.getKey();List<List<String>> part=e.getValue();
+            // Keep the old per-range packed/direct limits; coalesce at most two.
             for(int start=0;start<g.rows;){int len=Math.min(g.rows-start,Math.min(packedRetained.contains(g)?64:AiStagePlan.MAX_ROWS,AiStagePlan.MAX_CELLS/g.cols)),end=start+len;
-                reader.read(start,len,row->{require(seen[0]<end&&row!=null&&row.size()==g.cols,"reuse range shape");equal[0]&=row.equals(part.get(seen[0]++));});require(seen[0]==end,"reuse range count");start=end;}
-            require(equal[0],"retained segment differs from verified candidate");
+                group.add(AiStagePlan.retainedReadChunk(g.id,start,g.cols,part.subList(start,end)));
+                if(group.size()==2){b.compareRetained(group);group.clear();}
+                start=end;
+            }
         }
+        if(!group.isEmpty())b.compareRetained(group);
         Map<String,String> meta=new HashMap<>();for(List<String> row:target.get("Metadata"))require(row.size()==2&&meta.put(row.get(0),row.get(1))==null,"segmented metadata");
         List<Object> tables=new ArrayList<>();for(String name:new TreeSet<>(NAMES)){List<List<String>> r=target.get(name);tables.add(obj("name",name,"rows",r.size(),"cols",r.get(0).size(),"sha256",AiPackedBundle.DETAIL.equals(name)?packed.logicalSha:AiStagePlan.tableDigest(r)));}
         require(validHash(meta.get("membership_sha256"))&&validHash(meta.get("roster_sha256"))&&base.same(b.inspect()),"segmented source metadata or observation moved");

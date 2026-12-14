@@ -34,6 +34,18 @@ final class AiCompactBundle {
     interface Backend {
         Observation inspect() throws IOException;
         Rows rows(int sheet) throws IOException;
+        /** Read-only exact retained range comparisons. Default is sequential;
+         * a native backend may group them without weakening literal equality. */
+        default void compareRetained(List<AiStagePlan.Chunk> chunks)throws IOException{
+            require(!chunks.isEmpty()&&chunks.size()<=2,"retained group size");
+            for(AiStagePlan.Chunk c:chunks){
+                int[] seen={0};
+                rows(c.sheet).read(c.start,c.rows.size(),row->{
+                    require(seen[0]<c.rows.size()&&row!=null&&row.equals(c.rows.get(seen[0]++)),"retained segment differs from verified candidate");
+                });
+                require(seen[0]==c.rows.size(),"reuse range count");
+            }
+        }
         /** Explicit schema domain, not write authority. */
         default boolean foregroundSchema(){return false;}
         default Rows physical(Grid grid,String sha)throws IOException{return rows(grid.id);}

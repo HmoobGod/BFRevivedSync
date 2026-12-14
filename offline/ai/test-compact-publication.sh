@@ -48,3 +48,7 @@ java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R195CapacityMigratio
 javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/R196SegmentedAnchorTest.java
 java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R196SegmentedAnchorTest "$tmp/r196-anchor.json"
 PYTHONPATH=offline/ai python3 offline/ai/verify_change_anchor.py "$tmp/r196-anchor.json"
+
+# R197 matched retained-range grouping, capacity and fail-closed parity.
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/R197GroupedRetainedTest.java
+java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R197GroupedRetainedTest
