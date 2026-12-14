@@ -39,3 +39,7 @@ java -Xmx96m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiSegmentedPublicatio
 javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R193LedgerAnchorTest.java
 java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R193LedgerAnchorTest "$tmp/r193-anchor.json"
 PYTHONPATH=offline/ai python3 offline/ai/verify_change_anchor.py "$tmp/r193-anchor.json"
+
+# R195 capacity refusal and migration at fictional current workbook dimensions.
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/R195CapacityMigrationTest.java
+java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R195CapacityMigrationTest
