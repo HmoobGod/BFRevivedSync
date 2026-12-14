@@ -75,3 +75,6 @@ java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R191ChangeJournalTes
 
 javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R192ChangeReceiptTest.java
 java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R192ChangeReceiptTest
+
+javac --release 8 -sourcepath "app/src/main/java:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R194ResponseMeterTest.java
+java -Xmx64m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R194ResponseMeterTest

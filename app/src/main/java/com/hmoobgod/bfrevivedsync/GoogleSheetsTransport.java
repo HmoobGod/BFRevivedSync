@@ -138,7 +138,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         summary.append("\nGrouped ledger fallback: ").append(literalGroupFallback).append("; window ")
             .append(literalWindow.singles()?"single pages":literalWindow.page()+" rows per range")
             .append("; reductions ").append(literalWindow.reductions()).append(".");
-        for(Map.Entry<String,long[]> entry:stages.entrySet()){long[] s=entry.getValue();summary.append("\n").append(entry.getKey()).append(": ").append(s[0]).append(" requests, ").append(s[1]/1000000).append(" ms, ").append(s[2]).append(" failed.");}
+        for(Map.Entry<String,long[]> entry:stages.entrySet()){long[] s=entry.getValue();summary.append("\n").append(entry.getKey()).append(": ").append(s[0]).append(" requests, ").append(s[1]/1000000).append(" ms, ").append(s[2]).append(" failed; decoded consumed ").append(s[3]).append(" bytes; max ").append(s[4]).append(" bytes.");}
         summary.append("\nChange index: ").append(changeStatus).append(". Publication: ").append(changePublication);
         return summary.toString();
     }
@@ -1012,6 +1012,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         if(body!=null&&body.length>EvidenceStore.LIMIT)throw new IOException("Sheets payload too large");
         String token=auth.accessToken();if(token==null||token.isEmpty()||token.indexOf('\r')>=0||token.indexOf('\n')>=0)throw new IOException("Google authorization required");
         HttpsURLConnection c=connections.open(new URL(R89ReadBatch.compactSheetGet(method,spreadsheet,url)));
+        R194ResponseMeter meter=null;
         try{
             c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(timeout);c.setRequestMethod(method);
             c.setRequestProperty("Authorization","Bearer "+token);c.setRequestProperty("Accept","application/json");
@@ -1022,14 +1023,16 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             if(SheetsTransientFailure.unavailable(code))throw new SheetsTransientFailure(code,c.getHeaderField("Retry-After")!=null);
             if(code<200||code>=300)throw new IOException("Sheets request failed (HTTP "+code+")");
             try(InputStream raw=c.getInputStream();InputStream in="gzip".equalsIgnoreCase(c.getContentEncoding())?new java.util.zip.GZIPInputStream(raw):raw){
-                T result=decoder.read(R115LiteralStream.bounded(in,EvidenceStore.LIMIT));success=true;return result;
+                meter=new R194ResponseMeter(in);
+                T result=decoder.read(R115LiteralStream.bounded(meter,EvidenceStore.LIMIT));success=true;return result;
             }
         }finally{
             c.disconnect();
             long elapsed=System.nanoTime()-started;
             if(writing)postNanos+=elapsed;else getNanos+=elapsed;
             maxNanos=Math.max(maxNanos,elapsed);
-            long[] stats=stages.computeIfAbsent(stage,k->new long[3]);stats[0]++;stats[1]+=elapsed;if(!success)stats[2]++;
+            long[] stats=stages.computeIfAbsent(stage,k->new long[5]);stats[0]++;stats[1]+=elapsed;if(!success)stats[2]++;
+            long decoded=meter==null?0:meter.bytes();stats[3]+=decoded;stats[4]=Math.max(stats[4],decoded);
         }
     }
 }
