@@ -2,7 +2,6 @@ package com.hmoobgod.bfrevivedsync;
 
 import java.io.*;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.nio.charset.StandardCharsets;
 import java.net.SocketTimeoutException;
 import java.util.*;
@@ -41,29 +40,52 @@ final class R80BulkIndex {
     R190ChangeIndex.Capture changeCapture;
     private long version=-1;
     private byte[] historyDigest=new byte[32];
-    private final MessageDigest historyHasher=newHistoryHasher();
-    private static MessageDigest newHistoryHasher(){
-        try{return MessageDigest.getInstance("SHA-256");}catch(NoSuchAlgorithmException e){throw new AssertionError(e);}
-    }
-    private static byte[] hashRow(MessageDigest hasher,byte[] previous,List<String> row){
-        hasher.update(previous);
-        for(String cell:row){
-            byte[] b=cell.getBytes(StandardCharsets.UTF_8);int n=b.length;
-            hasher.update((byte)(n>>>24));hasher.update((byte)(n>>>16));
-            hasher.update((byte)(n>>>8));hasher.update((byte)n);hasher.update(b);
+    private final HistoryHasher historyHasher=new HistoryHasher();
+    /** Identical ordered SHA-256 chain, with bounded reusable ASCII scratch.
+     * Non-ASCII/oversized cells keep the original Java UTF-8 encoding path
+     * (including its malformed-surrogate replacement behavior). No row is
+     * skipped and no proof is inferred from a local checkpoint or revision. */
+    private static final class HistoryHasher {
+        private final MessageDigest hasher=AiStageJson.sha256();
+        private final byte[] scratch=new byte[4096];
+        byte[] hash(byte[] previous,List<String> row){
+            hasher.update(previous);
+            int used=0;
+            for(String cell:row){
+                int n=cell.length();
+                if(n<=scratch.length-used-4){
+                    int offset=used+4,i=0;
+                    for(;i<n;i++){
+                        char c=cell.charAt(i);if(c>127)break;
+                        scratch[offset+i]=(byte)c;
+                    }
+                    if(i==n){
+                        scratch[used]=(byte)(n>>>24);scratch[used+1]=(byte)(n>>>16);
+                        scratch[used+2]=(byte)(n>>>8);scratch[used+3]=(byte)n;
+                        used=offset+n;continue;
+                    }
+                }
+                // Commit only fully encoded ASCII cells. A partial Unicode
+                // attempt or stale scratch tail is never included in the hash.
+                if(used>0){hasher.update(scratch,0,used);used=0;}
+                byte[] b=cell.getBytes(StandardCharsets.UTF_8);n=b.length;
+                hasher.update((byte)(n>>>24));hasher.update((byte)(n>>>16));
+                hasher.update((byte)(n>>>8));hasher.update((byte)n);hasher.update(b);
+            }
+            if(used>0)hasher.update(scratch,0,used);
+            return hasher.digest();
         }
-        return hasher.digest();
     }
     /** Full literal readback needs only the existing ordered digest and row count.
      * Do not rebuild a second latest-field map beside a live publication plan.
      * PagedSheetRead still verifies the header, shape, gaps and full grid bounds. */
     static final class HistoryProof {
-        private final MessageDigest hasher=newHistoryHasher();
+        private final HistoryHasher hasher=new HistoryHasher();
         private byte[] digest=new byte[32];
         private int last=1;
         void observe(List<String> row)throws IOException{
             validateRow(row,last);
-            digest=hashRow(hasher,digest,row);last++;
+            digest=hasher.hash(digest,row);last++;
         }
         int rows(){return last;}
         String digestHex(){return R90Fast.hex(digest);}
@@ -118,7 +140,7 @@ final class R80BulkIndex {
     }
     void observe(List<String> row)throws IOException{
         validateRow(row,last);
-        historyDigest=hashRow(historyHasher,historyDigest,row);
+        historyDigest=historyHasher.hash(historyDigest,row);
         last++;tail=Collections.unmodifiableList(new ArrayList<>(row));ids.add(row.get(0));
         membership.observe(row);
         if(!scope.equals(row.get(1))||!R73BulkData.SOURCE.equals(row.get(10))||

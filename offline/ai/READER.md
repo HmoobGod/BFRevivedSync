@@ -62,3 +62,7 @@ The private segmented Android lifecycle separates plan preparation from resume s
 ## R206 private segmented receipt retention
 
 After independent exact ledger/roster/publication verification, an advanced-revision `R80BulkIndex.LocalCheckpoint` receipt now copies the already validated binary payload, patches only its version and recomputes its trailing checksum. The original bytes and alternate map ordering are preserved. Same-revision retention remains byte-identical. The private segmented preparation path obtains the source revision from the verified preview candidate, avoiding a redundant full index decode. These changes do not skip any remote proof, admit a real workbook to the private writer, or change the existing production APK. Native memory and runtime gains remain unverified until measured.
+
+## R207 bounded history hash scratch
+
+The ordered ledger chain uses a private 4 KiB reusable scratch buffer for contiguous ASCII cells, preserving the four-byte UTF-8 length prefix and the exact per-row SHA-256 chain. Non-ASCII or oversized cells follow the existing UTF-8 path, including Java replacement semantics. Both the latest-field index and the independent literal-history proof use the identical encoding. An independent reference regression compares the original implementation on UTF-8 edge cases and a 162,534-row fixture. No row, remote verification, ownership check, byte cap, or revision check is skipped; no request-count reduction is assumed. Native heap and timing must be measured separately.
