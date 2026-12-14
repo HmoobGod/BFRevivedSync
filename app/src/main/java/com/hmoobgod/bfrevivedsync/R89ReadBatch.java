@@ -29,6 +29,19 @@ final class R89ReadBatch {
         }
         return groups;
     }
+    /** Only bounded transport failures may subdivide an exact read proof.
+     * A mismatch, cancellation, quota refusal or malformed response propagates. */
+    interface Comparison<T>{void compare(List<T> ranges)throws IOException;}
+    static <T> void compareBounded(List<T> ranges,Comparison<T> comparison)throws IOException{
+        if(ranges.isEmpty())throw new IOException("empty read group");
+        try{comparison.compare(ranges);}
+        catch(java.net.SocketTimeoutException|PagedSheetRead.TooLarge bounded){
+            if(ranges.size()==1)throw bounded;
+            int middle=ranges.size()/2;
+            compareBounded(ranges.subList(0,middle),comparison);
+            compareBounded(ranges.subList(middle,ranges.size()),comparison);
+        }
+    }
     static final long MIN_GROUP_HEAP = 192L * 1024 * 1024;
     static boolean canGroupHistory(long max, long used){
         if (max < MIN_GROUP_HEAP || used < 0 || used > max) return false;

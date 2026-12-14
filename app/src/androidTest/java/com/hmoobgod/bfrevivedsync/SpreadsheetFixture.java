@@ -40,6 +40,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         final int code;
         final JSONObject body;
         final boolean oversize;
+        int oversizeBytes=R89ReadBatch.HISTORY_GROUP_BYTES+1;
         String retryAfter;
         int aiCells;
         Reply(int code, JSONObject body) { this(code,body,false); }
@@ -57,6 +58,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     private boolean productionHeapPolicy;
     private long largestResponseBytes;
     private int measuredAiReadCells, measuredAiReadBytes;
+    private long successfulAiResponseBytes;
     private long measuredAiReadHeap, heapBeforeLedgerRead;
     private final java.util.ArrayDeque<GroupedReadFault> readFaults = new java.util.ArrayDeque<>();
     private boolean advanceOnNextLedgerPage;
@@ -254,6 +256,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     }
     synchronized int measuredAiReadCells() { return measuredAiReadCells; }
     synchronized int measuredAiReadBytes() { return measuredAiReadBytes; }
+    synchronized long successfulAiResponseBytes(){return successfulAiResponseBytes;}
     synchronized long measuredAiReadHeap() { return measuredAiReadHeap; }
     synchronized long heapBeforeLedgerRead() { return heapBeforeLedgerRead; }
     synchronized String editFirstLevel(String level) {
@@ -343,7 +346,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                     // Stream the oversized body rather than allocating it in the fixture.
                     // The actual transport must stop at its decompressed byte ceiling.
                     return new InputStream(){
-                        int left=R89ReadBatch.HISTORY_GROUP_BYTES+1;
+                        int left=reply.oversizeBytes;
                         @Override public int read(){if(left==0)return -1;left--;return 32;}
                         @Override public int read(byte[] bytes,int off,int len){
                             if(len==0)return 0;if(left==0)return -1;
@@ -355,6 +358,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                 synchronized (SpreadsheetFixture.this) {
                     largestResponseBytes = Math.max(largestResponseBytes, encoded.length);
                     if (reply.aiCells > 0) {
+                        successfulAiResponseBytes+=encoded.length;
                         Runtime runtime = Runtime.getRuntime();
                         measuredAiReadCells = Math.max(measuredAiReadCells, reply.aiCells);
                         measuredAiReadBytes = Math.max(measuredAiReadBytes, encoded.length);
@@ -402,6 +406,13 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                         return ok(foreground.metadata());
                     }
                     if (foreground != null && !ranges.isEmpty() && foreground.range(ranges.get(0)).matches()) {
+                        if(ranges.size()>1&&foreground.fault.equals("retained pair timeout")){
+                            foreground.fault="";throw new SocketTimeoutException("Synthetic retained pair timeout");
+                        }
+                        if(ranges.size()>1&&foreground.fault.equals("retained pair oversize")){
+                            foreground.fault="";Reply oversized=new Reply(200,new JSONObject(),true);
+                            oversized.oversizeBytes=EvidenceStore.LIMIT+1;return oversized;
+                        }
                         JSONObject response = foreground.rawRanges(ranges);
                         Reply reply = ok(response);
                         for (String range : ranges) {

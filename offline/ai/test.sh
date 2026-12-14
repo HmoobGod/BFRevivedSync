@@ -78,3 +78,7 @@ java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R192ChangeReceiptTes
 
 javac --release 8 -sourcepath "app/src/main/java:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R194ResponseMeterTest.java
 java -Xmx64m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R194ResponseMeterTest
+
+# R198 shared exact read subdivision; Android wire fixture is a separate gate.
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R198ReadFallbackTest.java
+java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R198ReadFallbackTest

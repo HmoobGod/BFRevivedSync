@@ -18,6 +18,19 @@ final class AiSegmentedBundle {
     static Map<String,Object> obj(Object... kv){Map<String,Object> m=new TreeMap<>();for(int i=0;i<kv.length;i+=2)m.put((String)kv[i],kv[i+1]);return m;}
     static boolean isSegmented(Object schema){return VERSION.equals(schema)||LIVE_VERSION.equals(schema);}
     static boolean isPacked(Object schema){return isSegmented(schema)||AiPackedBundle.VERSION.equals(schema); }
+    /** Negative-only prefilter. A matching descriptor proves nothing about
+     * remote contents or ownership; the full stable literal proof remains mandatory. */
+    static boolean mayMatchMetadata(Map<?,?> manifest,List<List<String>> expected)throws IOException{
+        Map<?,?> found=null;
+        for(Object value:list(manifest.get("tables"))){
+            Map<?,?> ref=map(value);
+            if("Metadata".equals(ref.get("name"))){require(found==null,"duplicate Metadata descriptor");found=ref;}
+        }
+        require(found!=null,"missing Metadata descriptor");
+        keys(found,"name","rows","cols","sha256");
+        return integer(found.get("rows"))==expected.size()&&integer(found.get("cols"))==2
+            &&hash(found.get("sha256")).equals(AiStagePlan.tableDigest(expected));
+    }
     static boolean boundary(int length,String last,String key){return length>=MAX_ROWS||(!key.equals(last)&&sha256().digest(key.getBytes(StandardCharsets.UTF_8))[3]==0);}
     static List<List<List<String>>> split(List<List<String>> rows)throws IOException{
         require(rows!=null&&!rows.isEmpty()&&rows.get(0)!=null,"segment input");int width=rows.get(0).size();

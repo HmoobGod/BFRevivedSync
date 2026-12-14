@@ -49,6 +49,7 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
     private final boolean foreground;
     private final boolean reconcileMetadata;
     private final Sheets sheets;
+    private final java.util.function.BooleanSupplier retainedGrouping;
     private long metadataRevision = -1;
     private List<AiStagePlan.Grid> grids;
     private Map<Integer, String> names;
@@ -62,11 +63,17 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
     }
 
     AiStageSheetsBackend(String tracker, String source, Sheets sheets, boolean foreground, boolean reconcileMetadata) {
-        this.tracker = tracker;
-        this.source = source;
-        this.sheets = sheets;
-        this.foreground = foreground;
-        this.reconcileMetadata = reconcileMetadata;
+        this(tracker,source,sheets,foreground,reconcileMetadata,R89ReadBatch::canGroupHistory);
+    }
+
+    AiStageSheetsBackend(String tracker,String source,Sheets sheets,boolean foreground,boolean reconcileMetadata,
+            java.util.function.BooleanSupplier retainedGrouping){
+        this.tracker=tracker;
+        this.source=source;
+        this.sheets=sheets;
+        this.foreground=foreground;
+        this.reconcileMetadata=reconcileMetadata;
+        this.retainedGrouping=java.util.Objects.requireNonNull(retainedGrouping);
     }
 
     @Override public AiStagedPublisher.Inspection inspect() throws IOException {
@@ -276,7 +283,7 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
             }
             // Reuse the existing exact bounded readback and timeout/size split.
             // On smaller heaps use the original sequential read path.
-            if(chunks.size()>1&&R89ReadBatch.canGroupHistory())AiStageSheetsBackend.this.comparePublished(chunks);
+            if(chunks.size()>1&&retainedGrouping.getAsBoolean())AiStageSheetsBackend.this.comparePublished(chunks);
             else AiCompactBundle.Backend.super.compareRetained(chunks);
         }
         @Override public AiPackedDetails.Decoder packedDecoder(){return AiPackedAndroidDecoder::group;}
@@ -352,16 +359,11 @@ final class AiStageSheetsBackend implements AiStagedPublisher.Backend {
     }
 
     @Override public void comparePublished(List<AiStagePlan.Chunk> chunks) throws IOException {
-        List<List<List<String>>> expected = new ArrayList<>(chunks.size());
-        for (AiStagePlan.Chunk chunk : chunks) expected.add(chunk.rows);
-        try {
-            compare(chunks, expected, AiStagePlan.VERIFY_CHUNKS, AiStagePlan.VERIFY_CELLS);
-        } catch (SocketTimeoutException | PagedSheetRead.TooLarge bounded) {
-            if (chunks.size() == 1) throw bounded;
-            int middle = chunks.size() / 2;
-            comparePublished(chunks.subList(0, middle));
-            comparePublished(chunks.subList(middle, chunks.size()));
-        }
+        R89ReadBatch.compareBounded(chunks,group->{
+            List<List<List<String>>> expected = new ArrayList<>(group.size());
+            for(AiStagePlan.Chunk chunk:group)expected.add(chunk.rows);
+            compare(group,expected,AiStagePlan.VERIFY_CHUNKS,AiStagePlan.VERIFY_CELLS);
+        });
     }
 
     private void compare(List<AiStagePlan.Chunk> chunks, List<List<List<String>>> expected,

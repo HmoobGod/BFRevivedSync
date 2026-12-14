@@ -1282,6 +1282,10 @@ public final class AndroidRuntimeTest {
         assertNotNull(ProvisionalCheckpointFile.bulkIndex(context).read());
         }finally{ProvisionalCheckpointFile.bulkIndex(context).delete();ProvisionalCheckpointFile.projectionReceipt(context).delete();GoogleSheetsTransport.clearBulkIndex();}
     }
+    @Test public void privateGroupedRetainedUsesExactNativeWire() throws Exception {
+        org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
+        AndroidStageProtocol.runRetainedWire();
+    }
     @Test public void privateSegmentedLifecycleRecovery() throws Exception {
         org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
         AndroidStageProtocol.runSegmentedLifecycle(instrumentation.getTargetContext());

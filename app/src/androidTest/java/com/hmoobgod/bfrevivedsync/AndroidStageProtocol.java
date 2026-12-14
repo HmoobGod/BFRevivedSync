@@ -412,6 +412,58 @@ final class AndroidStageProtocol {
         Log.i("BF-Sync-Benchmark","compact-reader-synthetic rows="+total+" literal_callbacks="+pages[0]+" metadata_callbacks="+metadata[0]+" writes="+writes[0]+" elapsed_ms="+(SystemClock.elapsedRealtime()-start)+" app_pss_kib="+info.getTotalPss());
     }
 
+    /** Real injected transport and streaming decoder, without allocating or writing any grid. */
+    static void runRetainedWire()throws Exception{
+        assertTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
+        SpreadsheetFixture sheet=new SpreadsheetFixture(true,true);
+        String scope=R80BulkIndexTest.scope(),tracker=SpreadsheetFixture.TRACKER;
+        R80BulkIndex index=sheet.seedCompactSource(R80BulkIndexTest.snapshot(1796710000000L,"150",3),20);
+        Map<String,List<List<String>>> tables=AiInventorySnapshot.foregroundTables(index);
+        String source=AiStageJson.digest(index.encodeCheckpoint(tracker));
+        sheet.installPackedLegacyPrior(tables,source,20,true);
+        GoogleSheetsTransport transport=sheet.transport(true);
+        boolean[] group={true};transport.fixtureLedgerGrouping(()->group[0]);
+        AiStageSheetsBackend backend=transport.foregroundStageBackend(source,index);
+        List<List<String>> roster=tables.get("Current roster"),metadata=tables.get("Metadata");
+        AiStagePlan.Chunk a=AiStagePlan.retainedReadChunk(20000,0,roster.get(0).size(),roster.subList(0,1));
+        AiStagePlan.Chunk b=AiStagePlan.retainedReadChunk(20000,1,roster.get(0).size(),roster.subList(1,2));
+        AiStagePlan.Chunk c=AiStagePlan.retainedReadChunk(20002,0,2,metadata.subList(0,1));
+        try(AiStageSheetsBackend.CompactReadSession session=backend.compactForegroundPreviewReader(null,901)){
+            AiCompactBundle.Observation before=session.inspect();
+            long grouped=retainedSample(session,transport,sheet,Arrays.asList(a,b),1,0,0);
+            // Reversed ranges in a single sheet, and ranges on separate sheets.
+            retainedSample(session,transport,sheet,Arrays.asList(a,c),1,0,0);
+            group[0]=false;
+            long sequential=retainedSample(session,transport,sheet,Arrays.asList(a,b),2,0,0);
+            group[0]=true;
+            sheet.foregroundFault("retained pair timeout");
+            retainedSample(session,transport,sheet,Arrays.asList(a,b),3,1,0);
+            sheet.foregroundFault("retained pair oversize");
+            retainedSample(session,transport,sheet,Arrays.asList(a,b),3,1,EvidenceStore.LIMIT+1L);
+            // A literal mismatch must fail immediately, not retry a smaller group.
+            long[] prior=transport.fixtureAiReadStats();int requests=sheet.reads();
+            sheet.alterObservedCell(a,"corrupt retained literal");
+            try{assertThrows(IOException.class,()->session.compareRetained(Arrays.asList(a,b)));}
+            finally{sheet.alterObservedCell(a,a.rows.get(0).get(0));}
+            assertEquals(1,sheet.reads()-requests);
+            assertEquals(1L,transport.fixtureAiReadStats()[0]-prior[0]);
+            // Pointer and ownership are never accepted as retained stage ranges.
+            AiStagePlan.Chunk invalid=AiStagePlan.retainedReadChunk(901,0,1,Collections.singletonList(Collections.singletonList("")));
+            requests=sheet.reads();assertThrows(IOException.class,()->session.compareRetained(Arrays.asList(a,invalid)));assertEquals(requests,sheet.reads());
+            assertTrue(before.same(session.inspect()));assertEquals(0,sheet.writes());
+            Log.i("BF-Sync-Benchmark","R198 retained native wire: grouped_gets=1 sequential_gets=2 grouped_decoded_bytes="+grouped+" sequential_decoded_bytes="+sequential+" timeout_gets=3 oversize_gets=3 writes=0 PASS");
+        }
+    }
+    private static long retainedSample(AiStageSheetsBackend.CompactReadSession session,GoogleSheetsTransport transport,
+            SpreadsheetFixture sheet,List<AiStagePlan.Chunk> chunks,int expectedRequests,int failures,long rejectedBytes)throws IOException{
+        long[] before=transport.fixtureAiReadStats();int reads=sheet.reads();long bytes=sheet.successfulAiResponseBytes();
+        session.compareRetained(chunks);
+        long[] after=transport.fixtureAiReadStats();long decoded=after[3]-before[3];
+        assertEquals(expectedRequests,sheet.reads()-reads);assertEquals((long)expectedRequests,after[0]-before[0]);
+        assertEquals((long)failures,after[2]-before[2]);assertEquals(sheet.successfulAiResponseBytes()-bytes+rejectedBytes,decoded);
+        assertTrue(decoded>0);assertEquals(0,sheet.writes());return decoded;
+    }
+
     /** Small genuine ledger/roster fixture through the actual foreground HTTP
      * encoder, source proof, allocation request, and durable Android journal. */
     /** Private fixture only: v2 -> v4 over the real transport and durable journal. */

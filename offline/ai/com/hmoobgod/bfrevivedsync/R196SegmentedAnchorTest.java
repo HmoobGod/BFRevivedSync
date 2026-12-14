@@ -40,6 +40,17 @@ public final class R196SegmentedAnchorTest {
         check(r.writes==0&&r.alloc==0);
         AiSegmentedPublicationTest.materialize(p,r);check(AiPackedBundle.verify(p.candidate,r).foreground);
         check(AiInventorySnapshot.compactSourceTables(current,p.candidate).equals(target));
+        // R198: this descriptor comparison may only reject the unchanged path.
+        check(AiSegmentedBundle.mayMatchMetadata(p.candidate,target.get("Metadata")));
+        check(!AiSegmentedBundle.mayMatchMetadata(p.candidate,legacy.get("Metadata")));
+        check(!AiSegmentedBundle.mayMatchMetadata(p.candidate,old.get("Metadata")));
+        List<List<String>> changedMeta=new ArrayList<>(target.get("Metadata"));
+        for(int j=0;j<changedMeta.size();j++)if("ledger_history_sha256".equals(changedMeta.get(j).get(0)))changedMeta.set(j,Arrays.asList("ledger_history_sha256",hex('f')));
+        check(!AiSegmentedBundle.mayMatchMetadata(p.candidate,changedMeta));
+        refuse(()->AiSegmentedBundle.mayMatchMetadata(AiSegmentedBundle.obj("tables",Collections.emptyList()),target.get("Metadata")));
+        Map<?,?> mr=null;for(Object value:list(p.candidate.get("tables")))if("Metadata".equals(map(value).get("name")))mr=map(value);
+        Map<String,Object> duplicate=AiSegmentedBundle.obj("tables",Arrays.asList(mr,mr));
+        refuse(()->AiSegmentedBundle.mayMatchMetadata(duplicate,target.get("Metadata")));
         Map<String,Object> end=observation(r,target.get("Metadata"),11);
         if(args.length>0)try(OutputStream out=new FileOutputStream(args[0])){out.write(encode(AiSegmentedBundle.obj("tracker",R193LedgerAnchorTest.TRACKER,"prior",before,"end",end,"suffix",suffix)));}
         System.out.println("R196 Java segmented ledger anchor: "+assertions+" assertions PASS; exact legacy and anchored source selection, migration and logical proof.");

@@ -142,6 +142,12 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         summary.append("\nChange index: ").append(changeStatus).append(". Publication: ").append(changePublication);
         return summary.toString();
     }
+    /** Synthetic wire assertions use the same counters reported by metrics(). */
+    long[] fixtureAiReadStats(){
+        if(connections==LIVE_CONNECTION)throw new IllegalStateException("fixture metrics only");
+        long[] values=stages.get("AI stage literal readback");
+        return values==null?new long[5]:values.clone();
+    }
     interface ConnectionFactory { HttpsURLConnection open(URL url) throws IOException; }
     static final String STAGED_TEST_WORKBOOK = "BFRevivedAiSyntheticWorkbook";
     private static final ConnectionFactory LIVE_CONNECTION = url -> (HttpsURLConnection) url.openConnection();
@@ -311,9 +317,15 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         try(AiStageSheetsBackend.CompactReadSession reader=backend.compactForegroundPreviewReader(dir,pointer)){
             AiCompactBundle.Observation before=reader.inspect();Map<?,?> manifest=AiManifestAndroidDecoder.decode(before.pointer);
             if(!AiSegmentedBundle.LIVE_VERSION.equals(manifest.get("schema")))return null;
+            long previousRevision=AiCompactBundle.num(manifest.get("source_revision"));
+            AiStageJson.require(previousRevision>0&&previousRevision<=before.revision,"segmented unchanged source revision");
+            Map<String,List<List<String>>> tables=AiForegroundStage.metadataAt(AiInventorySnapshot.foregroundTables(index),previousRevision);
+            // Reject impossible unchanged candidates before full source and prior-grid scans.
+            // The caller must use previewSegmented for a new plan, which independently
+            // re-proves source, prior contents, retained rows and observation.
+            if(!AiSegmentedBundle.mayMatchMetadata(manifest,tables.get("Metadata")))return null;
             reader.verifyBoundSource(before);AiPackedBundle.Proof prior=AiPackedBundle.verifyPrior(manifest,reader);
-            AiStageJson.require(before.same(prior.observed),"segmented unchanged observation moved");
-            Map<String,List<List<String>>> tables=AiForegroundStage.metadataAt(AiInventorySnapshot.foregroundTables(index),prior.revision);
+            AiStageJson.require(before.same(prior.observed)&&prior.revision==previousRevision,"segmented unchanged observation moved");
             if(!tables.keySet().equals(prior.tables.keySet()))return null;
             for(Map.Entry<String,List<List<String>>> entry:tables.entrySet()){
                 Map<?,?> ref=prior.tables.get(entry.getKey());List<List<String>> rows=entry.getValue();
@@ -393,7 +405,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                 if(index==null)throw new IOException("AI source checkpoint unavailable");
                 verifyPublicationSource(index,index.projection(),revision);
             }
-        }, foreground, foreground && observedRevisions);
+        }, foreground, foreground && observedRevisions,()->ledgerGrouping.getAsBoolean());
     }
 
     void createAiStageGrids(List<AiStagePlan.Grid> additions) throws IOException {
