@@ -56,6 +56,19 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             changeReceipt.write(receipt);changePublication="bound to verified AI generation; historical export available";
         }catch(IOException|RuntimeException unavailable){changePublication="UNVERIFIED: current delta publication binding unavailable";}
     }
+    /** Only the private segmented lifecycle may bind a completed proof. */
+    void bindSegmentedChanges(R80BulkIndex index,String pointer,Map<?,?> verifiedManifest,long verifiedRevision){
+        if(changeJournal==null||changeReceipt==null||!segmentedFixture||!foregroundAi||!observedRevisions||readOnly)return;
+        try{
+            byte[] receipt=R192ChangeReceipt.bindSegmented(changeJournal.read(),trackerId,index.scope,index,pointer,verifiedManifest,verifiedRevision);
+            changeReceipt.write(receipt);changePublication="bound to verified segmented AI generation; historical export available";
+        }catch(IOException|RuntimeException unavailable){changePublication="UNVERIFIED: current segmented delta publication binding unavailable";}
+    }
+    /** Reopened fixture recovery must use the same private stores as foreground. */
+    void segmentedChangeStores(R191ChangeJournal.Store journal,R191ChangeJournal.Store receipt)throws IOException{
+        AiStageJson.require(segmentedFixture&&TrackerBinding.PRIVATE_ACCEPTANCE&&connections!=LIVE_CONNECTION,"segmented change store fixture binding");
+        changeJournal(journal);changeReceipt(receipt);
+    }
     void unchangedChangeAudit(){changeStatus="UNCHANGED: exact capture and publication audit passed; prior reports retained";}
     void changeJournal(R191ChangeJournal.Store store){changeJournal=store;}
     @Override public void prepareChangeIndex(R80BulkIndex index){
@@ -332,6 +345,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                 if(AiCompactBundle.num(ref.get("rows"))!=rows.size()||AiCompactBundle.num(ref.get("cols"))!=rows.get(0).size()||!AiStagePlan.tableDigest(rows).equals(ref.get("sha256")))return null;
             }
             reader.verifyBoundSource(before);
+            bindSegmentedChanges(index,before.pointer,manifest,before.revision);
             return new SegmentedReceipt(before.pointer,before.revision,retainSegmentedAfterAi(original,before.revision));
         }
     }

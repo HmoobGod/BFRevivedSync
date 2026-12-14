@@ -51,6 +51,38 @@ public final class R196SegmentedAnchorTest {
         Map<?,?> mr=null;for(Object value:list(p.candidate.get("tables")))if("Metadata".equals(map(value).get("name")))mr=map(value);
         Map<String,Object> duplicate=AiSegmentedBundle.obj("tables",Arrays.asList(mr,mr));
         refuse(()->AiSegmentedBundle.mayMatchMetadata(duplicate,target.get("Metadata")));
+        // R199: build a genuine cumulative report from the same exact prefix
+        // and suffix, then bind the independently verified segmented pointer.
+        String tracker=R190ChangeIndexTest.T,scope=current.scope;
+        R80BulkIndex cursor=R190ChangeIndexTest.index(base,10);
+        R190ChangeIndex.Capture changes=new R190ChangeIndex.Capture(cursor);
+        for(List<String> row:suffix)changes.observe(cursor,row);
+        changes.audited(suffix.size());
+        R191ChangeJournalTest.Store store=new R191ChangeJournalTest.Store();
+        R191ChangeJournal.save(store,tracker,changes,current);
+        byte[] saved=store.read();int writes=store.writes,remoteWrites=r.writes;
+        byte[] receipt=R192ChangeReceipt.bindSegmented(saved,tracker,scope,current,p.pointer,p.candidate,r.revision);
+        byte[] exported=R192ChangeReceiptTest.export(receipt,saved,tracker,scope);
+        String json=new String(exported,java.nio.charset.StandardCharsets.UTF_8);
+        check(json.contains("HISTORICAL_VERIFIED_PUBLICATION_NOT_CURRENT_FRESHNESS")&&json.contains("NOT_ACKNOWLEDGED"));
+        check(json.contains(current.historyDigestHex())&&json.contains(digest(p.pointer.getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+        check(json.contains("\"150\",\"151\"")&&json.contains("\"membership\",\"ABSENT\",\"PRESENT\""));
+        check(Arrays.equals(exported,R192ChangeReceiptTest.export(receipt,saved,tracker,scope)));
+        check(store.writes==writes&&r.writes==remoteWrites);
+        // Later verified revisions may rebind an unchanged ledger endpoint.
+        check(R192ChangeReceipt.bindSegmented(saved,tracker,scope,current,p.pointer,p.candidate,r.revision+1).length==receipt.length);
+        refuse(()->R192ChangeReceipt.bindSegmented(saved,tracker,scope,current,p.pointer+" ",p.candidate,r.revision));
+        refuse(()->R192ChangeReceipt.bindSegmented(saved,tracker,scope,current,p.pointer,p.candidate,10));
+        refuse(()->R192ChangeReceipt.bindSegmented(saved,tracker,scope,prior,p.pointer,p.candidate,r.revision));
+        refuse(()->R192ChangeReceipt.bindSegmented(saved,tracker+"x",scope,current,p.pointer,p.candidate,r.revision));
+        for(String key:Arrays.asList("schema","proof_scope","membership_sha256","roster_sha256","source_sha256","source_revision")){
+            Map<String,Object> changed=new TreeMap<>();for(Map.Entry<?,?> e:p.candidate.entrySet())changed.put((String)e.getKey(),e.getValue());
+            changed.put(key,key.equals("source_revision")?99:"invalid");
+            refuse(()->R192ChangeReceipt.bindSegmented(saved,tracker,scope,current,text(changed),changed,r.revision));
+        }
+        byte[] corrupt=saved.clone();corrupt[9]^=1;
+        refuse(()->R192ChangeReceipt.bindSegmented(corrupt,tracker,scope,current,p.pointer,p.candidate,r.revision));
+        System.out.println("R199 segmented receipt: "+receipt.length+" bytes; export "+exported.length+" bytes; zero additional simulated remote writes; exact historical binding PASS");
         Map<String,Object> end=observation(r,target.get("Metadata"),11);
         if(args.length>0)try(OutputStream out=new FileOutputStream(args[0])){out.write(encode(AiSegmentedBundle.obj("tracker",R193LedgerAnchorTest.TRACKER,"prior",before,"end",end,"suffix",suffix)));}
         System.out.println("R196 Java segmented ledger anchor: "+assertions+" assertions PASS; exact legacy and anchored source selection, migration and logical proof.");

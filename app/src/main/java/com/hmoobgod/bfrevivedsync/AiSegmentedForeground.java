@@ -20,6 +20,15 @@ final class AiSegmentedForeground {
         intent=ProvisionalCheckpointFile.segmentedIntent(context);source=ProvisionalCheckpointFile.segmentedSource(context);index=ProvisionalCheckpointFile.bulkIndex(context);
         planFile=new File(context.getNoBackupFilesDir(),"ai-segmented-plan-v1.bin");journal=new AiStageFileJournal(new File(context.getNoBackupFilesDir(),"ai-segmented-journal-v1.json"));
         transport.indexCheckpoint(index);
+        // Also reconnect after a fresh process/resume. No new remote operation.
+        transport.segmentedChangeStores(store(ProvisionalCheckpointFile.changeJournal(context)),store(ProvisionalCheckpointFile.changeReceipt(context)));
+
+    }
+    private static R191ChangeJournal.Store store(ProvisionalCheckpointFile file){
+        return new R191ChangeJournal.Store(){
+            public byte[] read()throws IOException{return file.read();}
+            public void write(byte[] bytes)throws IOException{file.write(bytes);}
+        };
     }
     static String pendingScope(Context context,String tracker)throws IOException{
         byte[] bytes=ProvisionalCheckpointFile.segmentedIntent(context).read();if(bytes==null)return null;
@@ -61,6 +70,7 @@ final class AiSegmentedForeground {
         }
         AiStagedPublisher.Progress done=journal.load();require(done!=null&&!done.pending&&done.next==plan.total()&&plan.fingerprint.equals(done.plan),"segmented completion not verified");
         R80BulkIndex.LocalCheckpoint verified=new R80BulkIndex.LocalCheckpoint(checkpoint,tracker,scope);
+        transport.bindSegmentedChanges(verified.index,plan.pointer,plan.candidate,done.revision);
         String retained=transport.retainSegmentedAfterAi(verified,done.revision);
         // No success cache if the optional index refresh failed. The
         // remote publication is already exact; the next run re-proves it.

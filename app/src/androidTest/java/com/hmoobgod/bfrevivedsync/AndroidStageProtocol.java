@@ -511,10 +511,16 @@ final class AndroidStageProtocol {
         assertTrue(TrackerBinding.PRIVATE_ACCEPTANCE);String tracker=SpreadsheetFixture.TRACKER,scope=R80BulkIndexTest.scope();
         AiForegroundStage.clearPrivateState(context);GoogleSheetsTransport.clearBulkIndex();
         SpreadsheetFixture sheet=new SpreadsheetFixture(true,true);GoogleSheetsTransport transport=sheet.transport();transport.enableSegmentedLifecycleFixture();
+        ProvisionalCheckpointFile changesFile=ProvisionalCheckpointFile.changeJournal(context),deltaReceipt=ProvisionalCheckpointFile.changeReceipt(context);
+        changesFile.delete();deltaReceipt.delete();
         try{
             R80BulkIndex old=sheet.seedCompactSource(R80BulkIndexTest.snapshot(1796710000000L,"150",3),20);
             sheet.installPackedLegacyPrior(AiInventorySnapshot.verifiedTables(old),AiStageJson.digest(old.encodeCheckpoint(tracker)),20,true);
             R80BulkIndex current=sheet.seedCompactSource(R80BulkIndexTest.snapshot(1796710001000L,"151",3),21);
+            R190ChangeIndex.Capture change=new R190ChangeIndex.Capture(old);
+            List<List<String>> suffix=sheet.ledger().subList(old.lastRow(),current.lastRow());
+            for(List<String> row:suffix)change.observe(old,row);change.audited(suffix.size());
+            R191ChangeJournal.save(new R191ChangeJournal.Store(){public byte[] read()throws IOException{return changesFile.read();}public void write(byte[] b)throws IOException{changesFile.write(b);}},tracker,change,current);
             byte[] checkpoint=current.encodeCheckpoint(tracker);ProvisionalCheckpointFile.bulkIndex(context).write(checkpoint);
             transport.verifyAiDestination();AiCompactPublication.Plan preview=transport.previewSegmented(context.getNoBackupFilesDir(),checkpoint,scope);
             Map<String,List<List<String>>> anchored=AiInventorySnapshot.foregroundTables(current);
@@ -523,7 +529,7 @@ final class AndroidStageProtocol {
             sheet.expectCompactPublication(preview.candidate);sheet.foregroundFault("lost allocation");
             AiForegroundStage stage=new AiForegroundStage(context,transport,tracker,scope);
             assertThrows(IOException.class,stage::publishLatest);assertEquals(scope,AiForegroundStage.pendingScope(context,tracker));
-            assertEquals(1,sheet.aiAllocations());assertEquals(preview.base.pointer,sheet.foregroundPointer());int writes=sheet.writes();
+            assertEquals(1,sheet.aiAllocations());assertEquals(preview.base.pointer,sheet.foregroundPointer());int writes=sheet.writes();assertNull(deltaReceipt.read());
             assertThrows(IOException.class,()->new AiForegroundStage(context,transport,tracker,"bulk-"+AiStageJson.digest(new byte[]{1})).resume());
             assertThrows(IOException.class,stage::publishLatest);assertEquals(writes,sheet.writes());
             byte[] tampered=checkpoint.clone();tampered[tampered.length-1]^=1;ProvisionalCheckpointFile.segmentedSource(context).write(tampered);
@@ -540,11 +546,30 @@ final class AndroidStageProtocol {
             assertTrue(AiBackgroundPublication.resumeAuthorized(context,tracker,scope,retry3,()->{}));
             assertEquals(preview.pointer,sheet.foregroundPointer());assertEquals(1,sheet.aiAllocations());assertEquals(1,sheet.aiPointerWrites());assertNull(AiForegroundStage.pendingScope(context,tracker));
             assertNotNull(ProvisionalCheckpointFile.aiStageReceipt(context).read());
+            byte[] bound=deltaReceipt.read();assertNotNull(bound);byte[] savedChanges=changesFile.read();
+            ByteArrayOutputStream report=new ByteArrayOutputStream();R192ChangeReceipt.export(bound,savedChanges,tracker,scope,report);
+            JSONObject document=new JSONObject(report.toString("UTF-8"));assertEquals(preview.pointer,document.getString("pointer"));
+            assertEquals(current.historyDigestHex(),document.getString("to_history_sha256"));
+            assertEquals("NOT_ACKNOWLEDGED",document.getString("review_status"));
             int after=sheet.writes();GoogleSheetsTransport unchanged=sheet.transport();unchanged.enableSegmentedLifecycleFixture();unchanged.verifyAiDestination();
+            int beforeReads=sheet.reads(),beforeLedger=sheet.ledgerReadRequests();long[] beforeAi=unchanged.fixtureAiReadStats();
             assertEquals("AI tables unchanged and verified.",new AiForegroundStage(context,unchanged,tracker,scope).publishLatest());
+            int unchangedGets=sheet.reads()-beforeReads,unchangedLedger=sheet.ledgerReadRequests()-beforeLedger;
+            long unchangedBytes=unchanged.fixtureAiReadStats()[3]-beforeAi[3];
+            assertTrue(unchangedLedger>0&&unchangedBytes>0);assertArrayEquals(savedChanges,changesFile.read());
             assertEquals(after,sheet.writes());assertFalse(AiBackgroundPublication.resumeAuthorized(context,tracker,scope,unchanged,()->{}));
-            assertEquals(after,sheet.writes());Log.i("BF-Sync-Benchmark","segmented-lifecycle native_gets="+sheet.reads()+" native_posts="+sheet.writes()+" allocation="+sheet.aiAllocations()+" unchanged_zero_write PASS");
-        }finally{AiForegroundStage.clearPrivateState(context);ProvisionalCheckpointFile.bulkIndex(context).delete();GoogleSheetsTransport.clearBulkIndex();}
+            assertEquals(after,sheet.writes());
+            // A new confirmed source must fail the unchanged prefilter without
+            // a full ledger or prior-grid scan. Planning is intentionally separate.
+            byte[] lastReceipt=deltaReceipt.read();R80BulkIndex next=sheet.seedCompactSource(R80BulkIndexTest.snapshot(1796710002000L,"152",3),sheet.observedRevision()+1);
+            GoogleSheetsTransport changed=sheet.transport();changed.enableSegmentedLifecycleFixture();
+            beforeReads=sheet.reads();beforeLedger=sheet.ledgerReadRequests();beforeAi=changed.fixtureAiReadStats();
+            assertNull(changed.verifySegmentedUnchanged(context.getNoBackupFilesDir(),next.encodeCheckpoint(tracker),scope));
+            int rejectedGets=sheet.reads()-beforeReads;long rejectedBytes=changed.fixtureAiReadStats()[3]-beforeAi[3];
+            assertEquals(0,sheet.ledgerReadRequests()-beforeLedger);assertEquals(1L,changed.fixtureAiReadStats()[0]-beforeAi[0]);
+            assertArrayEquals(lastReceipt,deltaReceipt.read());assertEquals(after,sheet.writes());
+            Log.i("BF-Sync-Benchmark","R199 segmented-lifecycle unchanged_gets="+unchangedGets+" unchanged_ledger_gets="+unchangedLedger+" unchanged_ai_bytes="+unchangedBytes+" changed_prefilter_gets="+rejectedGets+" changed_prefilter_ai_bytes="+rejectedBytes+" writes=0 PASS");
+        }finally{changesFile.delete();deltaReceipt.delete();AiForegroundStage.clearPrivateState(context);ProvisionalCheckpointFile.bulkIndex(context).delete();GoogleSheetsTransport.clearBulkIndex();}
     }
     /** Full-sized coordinator path: persist intent, reconcile a lost allocation
      * acknowledgement through authorized recovery, then verify unchanged replay. */

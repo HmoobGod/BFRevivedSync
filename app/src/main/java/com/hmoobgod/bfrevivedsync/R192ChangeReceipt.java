@@ -24,6 +24,23 @@ final class R192ChangeReceipt {
         byte[] bytes=body.toByteArray();if(bytes.length>LIMIT-32)throw new IOException("delta receipt limit");
         body.write(EvidenceStore.hash(bytes));return body.toByteArray();
     }
+    /** Called only after the segmented publisher's independent source, logical
+     * table and pointer proof. This is a local binding, not a verifier or a
+     * freshness shortcut. Legacy saved segmented plans remain readable. */
+    static byte[] bindSegmented(byte[] journal,String tracker,String scope,R80BulkIndex index,
+            String pointer,Map<?,?> verifiedManifest,long verifiedRevision)throws IOException{
+        if(index==null||verifiedManifest==null||!"bf-ai-stage-v5-segmented".equals(verifiedManifest.get("schema"))||
+           !"FOREGROUND_CONFIRMED_LEDGER".equals(verifiedManifest.get("proof_scope"))||
+           !AiStageJson.literal(pointer)||!pointer.equals(new String(AiStageJson.encode(verifiedManifest),StandardCharsets.UTF_8))||
+           !index.completeMembershipAvailable()||!index.changeMembership().hash.equals(verifiedManifest.get("membership_sha256"))||
+           !AiStageJson.validHash(index.projectionProof())||!index.projectionProof().equals(verifiedManifest.get("roster_sha256"))||
+           !(verifiedManifest.get("source_sha256") instanceof String)||!AiStageJson.validHash((String)verifiedManifest.get("source_sha256")))
+            throw new IOException("segmented delta manifest binding");
+        Object source=verifiedManifest.get("source_revision");
+        if(!(source instanceof Integer||source instanceof Long)||((Number)source).longValue()<=0||
+           ((Number)source).longValue()>index.version())throw new IOException("segmented delta source revision");
+        return bind(journal,tracker,scope,index,pointer,verifiedRevision);
+    }
     static void export(byte[] receipt,byte[] journal,String tracker,String scope,OutputStream out)throws IOException{
         R191ChangeJournal.Snapshot s=R191ChangeJournal.inspect(journal,tracker,scope);
         if(receipt==null||receipt.length<32||receipt.length>LIMIT)throw new IOException("delta publication receipt unavailable");
