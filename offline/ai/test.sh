@@ -6,39 +6,40 @@ trap 'rm -rf "$tmp"' EXIT
 echo 'e56e8d285061dccb0a5c788e6ffb4c2d65859ef5422321f8c87e148d25816b5f  vendor/bf-revived-sync-r01-addon.zip' | sha256sum -c -
 unzip -q vendor/bf-revived-sync-r01-addon.zip -d "$tmp/vendor"
 mkdir "$tmp/classes"
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiTablesTest.java
+source offline/ai/host-json-stubs.sh
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai:$tmp/stubs" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiTablesTest.java
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiTablesTest
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai" -cp "$tmp/classes" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiBuildViewTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiBuildViewTest.java
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiBuildViewTest
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R99ObservedScanTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R99ObservedScanTest.java
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R99ObservedScanTest
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R103LedgerFixture.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R103LedgerFixture.java
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R103LedgerFixture
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R105BackgroundRetryTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R105BackgroundRetryTest.java
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R105BackgroundRetryTest
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R108PendingRecoveryTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R108PendingRecoveryTest.java
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R108PendingRecoveryTest
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R110SourceProofTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R110SourceProofTest.java
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R110SourceProofTest
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R112StableReadTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R112StableReadTest.java
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R112StableReadTest
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R88ProjectionTest
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R91ProjectionReceiptTest
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiCompactDetailsTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai:$tmp/stubs" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiCompactDetailsTest.java
 java -Xmx96m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiCompactDetailsTest
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiCompactBundleTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai:$tmp/stubs" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiCompactBundleTest.java
 java -Xmx64m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiCompactBundleTest
 
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R148CapacityWindowTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R148CapacityWindowTest.java
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R148CapacityWindowTest
 
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R151PackedLedgerFixture.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R151PackedLedgerFixture.java
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R151PackedLedgerFixture
 
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R160WorkbookBudgetTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R160WorkbookBudgetTest.java
 java -Xmx128m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R160WorkbookBudgetTest
 
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R161LedgerArchiveTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R161LedgerArchiveTest.java
 java -Xmx64m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R161LedgerArchiveTest "$tmp/r161-archives"
 PYTHONPATH=offline/ai python3 - "$tmp/r161-archives" <<'PY161'
 import json,sys,zipfile
@@ -50,35 +51,35 @@ for path in Path(sys.argv[1]).glob('*.zip'):
     print('R161 Python independent ZIP verification:',path.name,verify(path,file_digest(path),source)['verified_rows'])
 PY161
 
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R162StableReceiptTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R162StableReceiptTest.java
 java -Xmx512m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R162StableReceiptTest
 
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R163ArchiveExportTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R163ArchiveExportTest.java
 java -Xmx64m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R163ArchiveExportTest
 
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R164ArchiveLeaseTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R164ArchiveLeaseTest.java
 java -Xmx64m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R164ArchiveLeaseTest
 
 bash offline/ai/test-compact-publication.sh
 
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai" -cp "$tmp/classes" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiPackedDetailsTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/AiPackedDetailsTest.java
 java -Xmx96m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.AiPackedDetailsTest
 
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R173CleanupEvidenceTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R173CleanupEvidenceTest.java
 java -Xmx64m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R173CleanupEvidenceTest
 
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R190ChangeIndexTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R190ChangeIndexTest.java
 java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R190ChangeIndexTest
 
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R191ChangeJournalTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R191ChangeJournalTest.java
 java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R191ChangeJournalTest
 
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R192ChangeReceiptTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R192ChangeReceiptTest.java
 java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R192ChangeReceiptTest
 
-javac --release 8 -sourcepath "app/src/main/java:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R194ResponseMeterTest.java
+javac --release 8 -sourcepath "app/src/main/java:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R194ResponseMeterTest.java
 java -Xmx64m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R194ResponseMeterTest
 
 # R198 shared exact read subdivision; Android wire fixture is a separate gate.
-javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R198ReadFallbackTest.java
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R198ReadFallbackTest.java
 java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R198ReadFallbackTest
