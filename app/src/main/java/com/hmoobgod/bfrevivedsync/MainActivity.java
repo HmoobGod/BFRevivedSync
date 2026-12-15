@@ -95,7 +95,7 @@ public final class MainActivity extends Activity {
         return R164ArchiveLease.run(STORE_WORK,work);
     }
     private static final int AUTH_REQUEST=604, COMPANION_REQUEST=605, AI_EXPORT_REQUEST=606;
-    private java.io.File pendingAiExport;
+    private R210VerifiedExport pendingAiExport;
     private String pendingAiMarker;
     private CompanionReference companionReference;
     private R63AbilityIndex abilityReference;
@@ -349,11 +349,9 @@ public final class MainActivity extends Activity {
         if(pendingAiExport!=null||!STORE_WORK.compareAndSet(false,true))return;
         status.setText(changeReport?"Preparing a historical verified change report...":"Preparing an AI inventory from saved observations...");
         new Thread(()->{
-            java.io.File staged=null;
-            boolean ready=false;
+            R210VerifiedExport staged=null;
             try{
-                staged=java.io.File.createTempFile("bf-ai-export-", ".json", getCacheDir());
-                try(java.io.OutputStream out=new java.io.FileOutputStream(staged)){
+                staged=R210VerifiedExport.stage(getCacheDir(),changeReport,out->{
                     if(changeReport){
                         R87RosterCache roster=R87RosterCache.decode(ProvisionalCheckpointFile.verifiedRoster(getApplicationContext()).read());
                         if(!roster.approved(target,marker))throw new java.io.IOException("change export scope");
@@ -361,15 +359,13 @@ public final class MainActivity extends Activity {
                             ProvisionalCheckpointFile.changeJournal(getApplicationContext()).read(),target,roster.scope,out);
                     }else AiInventorySnapshot.write(ProvisionalCheckpointFile.bulkIndex(getApplicationContext()).read(),
                         ProvisionalCheckpointFile.verifiedRoster(getApplicationContext()).read(),target,marker,out);
-                }
-                ready=true;
-            }catch(java.io.IOException|RuntimeException unavailable){/* keep the incomplete file private */}
-            final java.io.File file=staged;
-            final boolean complete=ready;
+                });
+            }catch(java.io.IOException|RuntimeException unavailable){/* incomplete staging is discarded */}
+            final R210VerifiedExport file=staged;
             runOnUiThread(()->{
                 STORE_WORK.set(false);
-                if(!complete||destroyed||!foreground||!marker.equals(getPreferences(MODE_PRIVATE).getString("r87_roster_marker",""))){
-                    if(file!=null)file.delete();
+                if(file==null||destroyed||!foreground||!target.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))||!marker.equals(getPreferences(MODE_PRIVATE).getString("r87_roster_marker",""))){
+                    if(file!=null)file.discard();
                     if(!destroyed)status.setText(changeReport?"No bound change report for this account. Sync All may establish a new verified report.":"The verified local inventory is unavailable. Run Sync All and retry.");
                     return;
                 }
@@ -377,7 +373,7 @@ public final class MainActivity extends Activity {
                 pendingAiMarker=marker;
                 Intent destination=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("application/json").putExtra(Intent.EXTRA_TITLE,changeReport?"BF Revived verified changes.json":"BF Revived inventory.json");
-                status.setText("Choose where to save your private inventory JSON.");
+                status.setText(changeReport?"Choose a private destination for your historical change report.":"Choose where to save your private inventory JSON.");
                 try{startActivityForResult(destination,AI_EXPORT_REQUEST);}
                 catch(android.content.ActivityNotFoundException unavailable){
                     discardAiExport();
@@ -388,37 +384,38 @@ public final class MainActivity extends Activity {
     }
 
     private void finishAiExport(Uri destination){
-        final java.io.File file=pendingAiExport;
+        final R210VerifiedExport file=pendingAiExport;
         final String marker=pendingAiMarker;
         pendingAiExport=null;
         pendingAiMarker=null;
-        if(file==null){if(destination!=null)status.setText("The prepared export expired. Open Export AI inventory again.");return;}
-        if(destination==null){file.delete();status.setText("AI inventory export canceled.");return;}
-        if(marker==null||!marker.equals(getPreferences(MODE_PRIVATE).getString("r87_roster_marker",""))||
+        if(file==null){if(destination!=null)status.setText("The prepared export expired. Open the export again.");return;}
+        final String label=file.changes?"Verified change report":"AI inventory";
+        if(destination==null){file.discard();status.setText(label+" export canceled.");return;}
+        if(marker==null||!BULK_TRACKER.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))||!marker.equals(getPreferences(MODE_PRIVATE).getString("r87_roster_marker",""))||
             !STORE_WORK.compareAndSet(false,true)){
-            file.delete();status.setText("The saved inventory changed. Open Export AI inventory again.");return;
+            file.discard();status.setText("The saved inventory changed. Open the export again.");return;
         }
+        status.setText("Saving and independently verifying "+label+" JSON...");
         new Thread(()->{
             boolean saved=false;
-            try(java.io.InputStream in=new java.io.FileInputStream(file);
-                java.io.OutputStream out=getContentResolver().openOutputStream(destination,"wt")){
-                if(out==null)throw new java.io.IOException("Missing export destination");
-                byte[] buffer=new byte[16384];
-                for(int count;(count=in.read(buffer))!=-1;)out.write(buffer,0,count);
-                out.flush();
+            try{
+                file.save(new R163ArchiveExport.Destination(){
+                    public java.io.OutputStream openWrite()throws java.io.IOException{return getContentResolver().openOutputStream(destination,"wt");}
+                    public java.io.InputStream openRead()throws java.io.IOException{return getContentResolver().openInputStream(destination);}
+                });
                 saved=true;
             }catch(java.io.IOException|RuntimeException unavailable){saved=false;}
-            finally{file.delete();}
+            finally{file.discard();}
             final boolean complete=saved;
             runOnUiThread(()->{
                 STORE_WORK.set(false);
-                if(!destroyed)status.setText(complete?"AI inventory JSON saved.":"AI inventory save failed. Check the selected file and retry.");
+                if(!destroyed)status.setText(complete?label+" JSON saved. Exact SHA-256 readback verified. Historical data, not current game freshness.":label+" save/readback failed. Selected file may be incomplete or unverified. Retry export.");
             });
         },"ai-export-save").start();
     }
 
     private void discardAiExport(){
-        if(pendingAiExport!=null)pendingAiExport.delete();
+        if(pendingAiExport!=null)pendingAiExport.discard();
         pendingAiExport=null;
         pendingAiMarker=null;
     }

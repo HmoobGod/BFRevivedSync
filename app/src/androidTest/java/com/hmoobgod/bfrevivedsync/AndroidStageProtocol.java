@@ -565,6 +565,20 @@ final class AndroidStageProtocol {
             assertNotNull(ProvisionalCheckpointFile.aiStageReceipt(context).read());
             byte[] bound=deltaReceipt.read();assertNotNull(bound);byte[] savedChanges=changesFile.read();
             ByteArrayOutputStream report=new ByteArrayOutputStream();R192ChangeReceipt.export(bound,savedChanges,tracker,scope,report);
+            R210VerifiedExport staged=R210VerifiedExport.stage(context.getCacheDir(),true,out->R192ChangeReceipt.export(bound,savedChanges,tracker,scope,out));
+            File destination=File.createTempFile("r210-changes-",".json",context.getCacheDir());
+            try{
+                assertTrue(staged.changes);assertEquals(AiStageJson.digest(report.toByteArray()),staged.sha256);
+                staged.save(new R163ArchiveExport.Destination(){
+                    public java.io.OutputStream openWrite()throws IOException{return new FileOutputStream(destination);}
+                    public java.io.InputStream openRead()throws IOException{return new FileInputStream(destination);}
+                });
+                assertArrayEquals(report.toByteArray(),readFile(destination));
+                assertThrows(IOException.class,()->staged.save(new R163ArchiveExport.Destination(){
+                    public java.io.OutputStream openWrite()throws IOException{return new FileOutputStream(destination);}
+                    public java.io.InputStream openRead(){return new java.io.ByteArrayInputStream(new byte[]{1});}
+                }));
+            }finally{staged.discard();assertTrue(destination.delete());}
             JSONObject document=new JSONObject(report.toString("UTF-8"));assertEquals(preview.pointer,document.getString("pointer"));
             assertEquals(current.historyDigestHex(),document.getString("to_history_sha256"));
             assertEquals("NOT_ACKNOWLEDGED",document.getString("review_status"));

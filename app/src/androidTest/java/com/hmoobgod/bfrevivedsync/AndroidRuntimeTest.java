@@ -1177,7 +1177,7 @@ public final class AndroidRuntimeTest {
         }
         screenshot("ai-inventory-system-picker");
         click("Save");
-        visible("AI inventory JSON saved.");
+        visible("AI inventory JSON saved. Exact SHA-256 readback verified.");
         screenshot("ai-inventory-save-confirmed");
 
         ByteArrayOutputStream saved = new ByteArrayOutputStream();
