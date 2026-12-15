@@ -96,6 +96,43 @@ public final class AndroidRuntimeTest {
         assertEquals(2,profileRequests.get());screenshot("capture-only-export-verified");
     }
 
+    @Test public void localCaptureUsesExistingSessionWithoutSheets() throws Exception {
+        assertTrue(!BuildConfig.CAPTURE_ONLY);
+        launchFixture(200,2,true);
+        android.content.SharedPreferences prefs=activity.getPreferences(Context.MODE_PRIVATE);
+        final String tracker=SpreadsheetFixture.TRACKER;
+        final String originalConsent=prefs.getString("bulk_one_click","");
+        final String marker=prefs.getString("r87_roster_marker","");
+        final long confirmedAt=prefs.getLong("r84_confirmed_at",0);
+        AtomicInteger authorizations=new AtomicInteger();
+        Field auth=MainActivity.class.getDeclaredField("sheetsAuthorization");auth.setAccessible(true);
+        instrumentation.runOnMainSync(()->{try{auth.set(activity,(Runnable)authorizations::incrementAndGet);}catch(IllegalAccessException e){throw new AssertionError(e);}});
+        try {
+            assertTrue(prefs.edit().remove("approved_tracker").remove("bulk_one_click").commit());
+            click("Collection");click("Capture profile locally");visible("Review local profile");visible("2 unique owned copies matched");
+            assertNull(device.findObject(By.text("Upload bulk")));click("Save local JSON");visible("BF Revived profile capture.json");device.pressBack();visible("Local profile capture export canceled.");
+            assertEquals(0,authorizations.get());assertEquals("",prefs.getString("approved_tracker",""));
+            String key=prefs.getString("bulk_installation_key","");assertTrue(key.matches("[0-9a-f]{64}"));
+            String scope="bulk-"+AiStageJson.digest(("bf-revived-sync-account-v1:"+key+":1234567").getBytes(StandardCharsets.UTF_8));
+            String consent=R82SyncPolicy.consent(tracker,scope);assertTrue(!consent.isEmpty());
+            assertTrue(prefs.edit().putString("approved_tracker",tracker).putString("bulk_one_click",consent).commit());
+            launchFixture(200,2,true);
+            click("Collection");click("Capture profile locally");visible("Review local profile");visible("2 unique owned copies matched");
+            assertNull(device.findObject(By.text("Upload bulk")));click("Save local JSON");visible("BF Revived profile capture.json");
+            UiObject2 roots=device.wait(Until.findObject(By.desc("Show roots")),2000);
+            if(roots!=null){roots.click();visible("Save to");click(By.res("android","title").text("Downloads"),"Downloads root");assertTrue(device.wait(Until.gone(By.text("Save to")),UI_TIMEOUT));}
+            click("Save");visible("Local profile capture JSON saved. Exact SHA-256 readback verified.");
+            ByteArrayOutputStream saved=new ByteArrayOutputStream();
+            try(ParcelFileDescriptor.AutoCloseInputStream in=new ParcelFileDescriptor.AutoCloseInputStream(instrumentation.getUiAutomation().executeShellCommand("find /sdcard/Download -maxdepth 1 -type f -name BF?Revived?profile?capture.json -exec cat {} +"))){byte[] buffer=new byte[8192];for(int n;(n=in.read(buffer))!=-1;)saved.write(buffer,0,n);}
+            JSONObject report=new JSONObject(saved.toString("UTF-8"));assertAiCell(report.getJSONArray("Metadata"),"spreadsheet_status","NOT_CONTACTED_OR_VERIFIED");assertAiCell(report.getJSONArray("Metadata"),"owned_copy_count","2");assertAiCell(report.getJSONArray("Metadata"),"review_status","NOT_ACKNOWLEDGED");assertEquals(scope,report.getJSONArray("Captured observations").getJSONArray(1).getString(1));
+            assertEquals(0,authorizations.get());assertEquals(consent,prefs.getString("bulk_one_click",""));assertEquals(tracker,prefs.getString("approved_tracker",""));
+            assertEquals(marker,prefs.getString("r87_roster_marker",""));assertEquals(confirmedAt,prefs.getLong("r84_confirmed_at",0));assertEquals(2,profileRequests.get());
+            screenshot("existing-app-local-capture-verified");
+            // After local capture, ordinary Sync All still enters its independent review path.
+            assertTrue(prefs.edit().remove("bulk_one_click").commit());launchFixture(200,2,true);click("Sync All");visible("Review bulk Sync All");click("Cancel");assertEquals(3,profileRequests.get());assertEquals(0,authorizations.get());
+        }finally{prefs.edit().putString("approved_tracker",tracker).putString("bulk_one_click",originalConsent).commit();}
+    }
+
     @Test public void bulkReviewUsesRealWebViewAndRejectsIncompleteProfile() throws Exception {
         launchFixture(200, 2, true);
         click("Sync All");

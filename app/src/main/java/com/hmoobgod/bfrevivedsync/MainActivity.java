@@ -27,6 +27,8 @@ public final class MainActivity extends Activity {
     private boolean bulkProbeActive;
     private long bulkProbeEpoch;
     private R73BulkCapture bulkCapture;
+    private enum BulkIntent { SYNC, LOCAL_EXPORT }
+    private BulkIntent activeBulkIntent;
     private R50DomUnitHost domHost;
     private R52ItemHost itemHost;
     private boolean domFlow,domHistorical,domReviewAfter,domPassiveOpened;
@@ -97,6 +99,8 @@ public final class MainActivity extends Activity {
     private static final int AUTH_REQUEST=604, COMPANION_REQUEST=605, AI_EXPORT_REQUEST=606;
     private R210VerifiedExport pendingAiExport;
     private String pendingAiMarker;
+    private boolean pendingLocalCaptureExport;
+    private long pendingLocalCaptureNavigation=-1;
     private CompanionReference companionReference;
     private R63AbilityIndex abilityReference;
     private boolean companionBusy;
@@ -149,8 +153,14 @@ public final class MainActivity extends Activity {
         domCancelButton.setOnClickListener(v->{if(bulkCapture.active())bulkCapture.fail("Bulk sync cancelled.");else cancelDomFlow();});root.addView(domCancelButton);
         web = new WebView(this);
         bulkCapture = new R73BulkCapture(web,CHECKPOINT_IO,new R73BulkCapture.Listener(){
-            @Override public void complete(ProvisionalUnitSnapshot snapshot,String summary){reviewBulk(snapshot,summary);}
+            @Override public void complete(ProvisionalUnitSnapshot snapshot,String summary){
+                BulkIntent intent=activeBulkIntent;activeBulkIntent=null;
+                if(intent==BulkIntent.LOCAL_EXPORT)reviewLocalCapture(snapshot,summary);
+                else if(intent==BulkIntent.SYNC)reviewBulk(snapshot,summary);
+                else {setDomScanLayout(false);status.setText("Capture intent expired. Start again.");}
+            }
             @Override public void stopped(String message){
+                activeBulkIntent=null;
                 setDomScanLayout(false);
                 categorySignalSuspended=false;
                 bulkFailureNavigation=navigation;
@@ -334,8 +344,8 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(title).setItems(names,(d,i)->dispatchAction(names[i],actions[i])).setNegativeButton("Close",null).show();
     }
     private void dashboardCollection(){
-        dashboardMenu("Collection",new String[]{"Current verified roster","Export AI inventory","Current and historical spreadsheet roster","Historical synced roster","Open synced equipment","Last bulk coverage","Guided collection","Unit ability reference","Public item catalog"},
-            this::showCurrentRoster,this::prepareAiExport,this::openMaterializedRoster,this::openManagedRoster,this::openManagedEquipment,this::showBulkCoverage,this::collectionMenu,this::openAbilityReference,this::openPublicCatalog);
+        dashboardMenu("Collection",new String[]{"Current verified roster","Capture profile locally","Export AI inventory","Current and historical spreadsheet roster","Historical synced roster","Open synced equipment","Last bulk coverage","Guided collection","Unit ability reference","Public item catalog"},
+            this::showCurrentRoster,()->startBulkCapture(true),this::prepareAiExport,this::openMaterializedRoster,this::openManagedRoster,this::openManagedEquipment,this::showBulkCoverage,this::collectionMenu,this::openAbilityReference,this::openPublicCatalog);
     }
     private void prepareAiExport(){prepareAiExport(false);}
     private void prepareChangeExport(){prepareAiExport(true);}
@@ -371,6 +381,7 @@ public final class MainActivity extends Activity {
                 }
                 pendingAiExport=file;
                 pendingAiMarker=marker;
+                pendingLocalCaptureExport=false;pendingLocalCaptureNavigation=-1;
                 Intent destination=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("application/json").putExtra(Intent.EXTRA_TITLE,changeReport?"BF Revived verified changes.json":"BF Revived inventory.json");
                 status.setText(changeReport?"Choose a private destination for your historical change report.":"Choose where to save your private inventory JSON.");
@@ -383,17 +394,54 @@ public final class MainActivity extends Activity {
         },"ai-export-prepare").start();
     }
 
+    /** Explicit local capture is independent of tracker approval and one-click upload consent. */
+    private void reviewLocalCapture(ProvisionalUnitSnapshot snapshot,String summary){
+        setDomScanLayout(false);
+        if(destroyed||!foreground||clearing||!summonerPage()||!R73BulkCapture.ITEMS.equals(web.getUrl())||
+            bulkCapture.rateLimited()||checkingSheets||STORE_WORK.get()||!snapshot.completeBulk())return;
+        final long ticket=navigation;
+        status.setText("Local profile ready for review. No Sheets upload.");
+        showUnitConsent(new AlertDialog.Builder(this).setTitle("Review local profile")
+            .setMessage(summary+"\n\nOnly observed fields will be saved. This capture does not contact Sheets or confirm a spreadsheet publication.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Save local JSON",(d,w)->prepareLocalCaptureExport(snapshot,ticket)));
+    }
+    private void prepareLocalCaptureExport(ProvisionalUnitSnapshot snapshot,long ticket){
+        if(destroyed||!foreground||clearing||ticket!=navigation||!R73BulkCapture.ITEMS.equals(web.getUrl())||
+            checkingSheets||pendingAiExport!=null||!STORE_WORK.compareAndSet(false,true))return;
+        status.setText("Preparing private local capture...");
+        new Thread(()->{
+            R210VerifiedExport staged=null;
+            try{staged=R211CaptureExport.stage(getCacheDir(),snapshot);}
+            catch(java.io.IOException|RuntimeException unavailable){/* staging discarded by verifier */}
+            final R210VerifiedExport file=staged;
+            runOnUiThread(()->{
+                STORE_WORK.set(false);
+                if(file==null||destroyed||!foreground||clearing||ticket!=navigation||!R73BulkCapture.ITEMS.equals(web.getUrl())){
+                    if(file!=null)file.discard();
+                    if(!destroyed)status.setText("Local capture export unavailable. Capture again.");return;
+                }
+                pendingAiExport=file;pendingAiMarker=null;pendingLocalCaptureExport=true;pendingLocalCaptureNavigation=ticket;
+                Intent destination=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/json").putExtra(Intent.EXTRA_TITLE,"BF Revived profile capture.json");
+                status.setText("Choose where to save your private provisional capture.");
+                try{startActivityForResult(destination,AI_EXPORT_REQUEST);}
+                catch(android.content.ActivityNotFoundException unavailable){discardAiExport();status.setText("No document picker is available to save the export.");}
+            });
+        },"local-capture-export-prepare").start();
+    }
     private void finishAiExport(Uri destination){
         final R210VerifiedExport file=pendingAiExport;
         final String marker=pendingAiMarker;
-        pendingAiExport=null;
-        pendingAiMarker=null;
+        final boolean local=pendingLocalCaptureExport;
+        final long localTicket=pendingLocalCaptureNavigation;
+        pendingAiExport=null;pendingAiMarker=null;pendingLocalCaptureExport=false;pendingLocalCaptureNavigation=-1;
         if(file==null){if(destination!=null)status.setText("The prepared export expired. Open the export again.");return;}
-        final String label=file.changes?"Verified change report":"AI inventory";
+        final String label=local?"Local profile capture":file.changes?"Verified change report":"AI inventory";
         if(destination==null){file.discard();status.setText(label+" export canceled.");return;}
-        if(marker==null||!BULK_TRACKER.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))||!marker.equals(getPreferences(MODE_PRIVATE).getString("r87_roster_marker",""))||
-            !STORE_WORK.compareAndSet(false,true)){
-            file.discard();status.setText("The saved inventory changed. Open the export again.");return;
+        boolean invalid=local?(destroyed||clearing||localTicket!=navigation||!R73BulkCapture.ITEMS.equals(web.getUrl())):
+            (marker==null||!BULK_TRACKER.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))||!marker.equals(getPreferences(MODE_PRIVATE).getString("r87_roster_marker","")));
+        if(invalid||!"content".equals(destination.getScheme())||!STORE_WORK.compareAndSet(false,true)){
+            file.discard();status.setText(local?"Local capture expired or destination unavailable. Capture again.":"The saved inventory changed. Open the export again.");return;
         }
         status.setText("Saving and independently verifying "+label+" JSON...");
         new Thread(()->{
@@ -409,7 +457,7 @@ public final class MainActivity extends Activity {
             final boolean complete=saved;
             runOnUiThread(()->{
                 STORE_WORK.set(false);
-                if(!destroyed)status.setText(complete?label+" JSON saved. Exact SHA-256 readback verified. Historical data, not current game freshness.":label+" save/readback failed. Selected file may be incomplete or unverified. Retry export.");
+                if(!destroyed)status.setText(complete?label+" JSON saved. Exact SHA-256 readback verified. "+(local?"Provisional observations; no Sheets publication.":"Historical data, not current game freshness."):label+" save/readback failed. Selected file may be incomplete or unverified. Retry export.");
             });
         },"ai-export-save").start();
     }
@@ -417,7 +465,7 @@ public final class MainActivity extends Activity {
     private void discardAiExport(){
         if(pendingAiExport!=null)pendingAiExport.discard();
         pendingAiExport=null;
-        pendingAiMarker=null;
+        pendingAiMarker=null;pendingLocalCaptureExport=false;pendingLocalCaptureNavigation=-1;
     }
 
     private void showCurrentRoster(){
@@ -563,7 +611,7 @@ public final class MainActivity extends Activity {
                 }finally{STORE_WORK.set(false);}
                 getPreferences(MODE_PRIVATE).edit().remove("bulk_last_progress").remove("bulk_one_click").remove("bulk_last_coverage").remove("r84_confirmed_counts").remove("r84_confirmed_at").apply();
                 refreshDashboard();
-                bulkCapture.stop();stopBulkProbe();clearing = true; loaded=false; navigation++;if(domHost!=null)domHost.clearCheckpoints(); previousDetailPath=null; discardCollection(); deleteCategoryDrafts(); deleteCheckpoint();
+                bulkCapture.stop();activeBulkIntent=null;stopBulkProbe();clearing = true; loaded=false; navigation++;if(domHost!=null)domHost.clearCheckpoints(); previousDetailPath=null; discardCollection(); deleteCategoryDrafts(); deleteCheckpoint();
                 web.stopLoading();
                 web.loadUrl("about:blank");
                 web.clearHistory();
@@ -1644,8 +1692,9 @@ public final class MainActivity extends Activity {
                 pendingTracker=target;pendingUploadAccount=null;pendingProvisional=null;pendingCategories=java.util.Collections.singletonList(saved);startSheetsAuth();
             }));
     }
-    private void syncAllCaptured(){
-        if(domFlow||!foreground||unitPublishDialog||checkingSheets||STORE_WORK.get()||
+    private void syncAllCaptured(){startBulkCapture(false);}
+    private void startBulkCapture(boolean local){
+        if(pendingAiExport!=null||domFlow||!foreground||unitPublishDialog||checkingSheets||STORE_WORK.get()||
             bulkCapture.active()||!summonerPage())return;
         if(categoryBusy||checkpointBusy){
             status.setText("A page scan is saving. Tap Sync All when it finishes.");
@@ -1655,11 +1704,13 @@ public final class MainActivity extends Activity {
             status.setText("My Summoner is rate limiting requests. Wait for Retry-After.");
             return;
         }
-        try{GoogleSheetsTransport.checkQuota();}
-        catch(SheetsRateLimit limited){status.setText(limited.status());return;}
-        if(!BULK_TRACKER.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))){
-            status.setText("Use Check Sheets to authorize the designated tracker first. Scan page can save rendered drafts privately.");
-            return;
+        if(!local){
+            try{GoogleSheetsTransport.checkQuota();}
+            catch(SheetsRateLimit limited){status.setText(limited.status());return;}
+            if(!BULK_TRACKER.equals(getPreferences(MODE_PRIVATE).getString("approved_tracker",""))){
+                status.setText("Use Check Sheets to authorize the designated tracker first. Scan page can save rendered drafts privately.");
+                return;
+            }
         }
         final String source;
         try{source=collectionScript("r73_bulk_capture.js").replace("__BF_INSTALL_KEY__",bulkInstallationKey());}
@@ -1672,7 +1723,7 @@ public final class MainActivity extends Activity {
         web.evaluateJavascript("!!document.querySelector('a[href=\"/my-summoner/items\"]')", signedIn -> {
             if(destroyed||!foreground||ticket!=navigation||!url.equals(web.getUrl())||bulkCapture.active()||
                 domFlow||unitPublishDialog||checkingSheets||STORE_WORK.get()||
-                bulkCapture.rateLimited()||!summonerPage())return;
+                bulkCapture.rateLimited()||pendingAiExport!=null||!summonerPage())return;
             if(categoryBusy||checkpointBusy){
                 status.setText("A page scan is saving. Tap Sync All when it finishes.");
                 return;
@@ -1688,7 +1739,9 @@ public final class MainActivity extends Activity {
             passiveCategoryTicket++;passiveWindowTicket++;
             stopCategoryWindowSignals(true);stopUnitWindowSignals(true);
             bulkCaptureStartMs=android.os.SystemClock.elapsedRealtime();
+            activeBulkIntent=local?BulkIntent.LOCAL_EXPORT:BulkIntent.SYNC;
             if(!bulkCapture.start(source)){
+                activeBulkIntent=null;
                 categorySignalSuspended=false;
                 updateUnitWindowSignals();
                 updateCategoryWindowSignals();
@@ -1696,7 +1749,7 @@ public final class MainActivity extends Activity {
                 return;
             }
             setDomScanLayout(true);
-            status.setText("Reading the normal Items page for bulk sync...");
+            status.setText(local?"Reading the normal Items page for local capture...":"Reading the normal Items page for bulk sync...");
         });
     }
     private String bulkInstallationKey(){
@@ -2606,7 +2659,7 @@ public final class MainActivity extends Activity {
     private void finishCheck(String message){pendingTracker=null;pendingUploadAccount=null;pendingProvisional=null;pendingCategories=null;checkingSheets=false;if(!destroyed)status.setText(message);}
     @Override protected void onDestroy() {
         discardAiExport();
-        bulkCapture.stop();stopBulkProbe();cancelDomFlow();if(domHost!=null)domHost.close();stopCategoryWindowSignals(true);discardCollection(); destroyed=true; pendingTracker=null; pendingUploadAccount=null; pendingProvisional=null; pendingCategories=null; categoryDrafts.clear(); checkingSheets=false; previousDetailPath=null; navigation++;
+        bulkCapture.stop();activeBulkIntent=null;stopBulkProbe();cancelDomFlow();if(domHost!=null)domHost.close();stopCategoryWindowSignals(true);discardCollection(); destroyed=true; pendingTracker=null; pendingUploadAccount=null; pendingProvisional=null; pendingCategories=null; categoryDrafts.clear(); checkingSheets=false; previousDetailPath=null; navigation++;
         if (web != null) { web.stopLoading(); web.destroy(); }
         super.onDestroy();
     }

@@ -36,6 +36,7 @@ adb install -t "app/build/outputs/apk/androidTest/$variant/app-$variant-androidT
 test_methods=(
     internalArchiveScreenUsesExistingPackage
     bulkReviewUsesRealWebViewAndRejectsIncompleteProfile
+    localCaptureUsesExistingSessionWithoutSheets
     expiredGameSessionStopsCapture
     rateLimitedGameSessionSuppressesRetry
     unsignedInPageRefusesSync
@@ -74,6 +75,7 @@ for method in "${test_methods[@]}"; do
     adb shell am force-stop "$launcher"
     # Each method runs in a fresh app process. The last two share only persisted app data.
     limit=90
+    if [[ "$method" == localCaptureUsesExistingSessionWithoutSheets ]]; then limit=180; fi
     if [[ "$method" == syncAllExercisesSheetsWireAndRecovers || "$method" == stagedPublicationMatchesPythonAndReplaysFaults ]]; then limit=200; fi
     if [[ "$method" == syncAllPublishesAndRecoversEightForegroundAiTables || "$method" == privateSyncRecoversCoalescedRevisionsAndExistingGrids ]]; then limit=420; fi
     if [[ "$method" == privateObservedPublicationFinishes4079CopiesAnd122Chunks ]]; then limit=420; fi
