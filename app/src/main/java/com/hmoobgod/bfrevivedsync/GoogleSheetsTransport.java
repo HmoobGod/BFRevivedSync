@@ -964,7 +964,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
                 R81RawReadback.Range range=new R81RawReadback.Range(cells,false,true);
                 List<R89ReadBatch.Range> ranges=Collections.singletonList(new R89ReadBatch.Range(range.first,range.last));
                 return request("GET",url,null,"raw history primary",R85HistoryRead.RAW_TIMEOUT,
-                    in->R115LiteralStream.parse(in,trackerId,ranges)).get(0);
+                    in->segmentedFixture?R115LiteralStream.parseSharedHistory(in,trackerId,ranges):R115LiteralStream.parse(in,trackerId,ranges)).get(0);
             }
             JSONObject result=request("GET",url,null,header?"raw header":"raw readback",R81RawReadback.RAW_TIMEOUT_MS);
             return R81GridJson.parse(result,trackerId,cells,header,false);

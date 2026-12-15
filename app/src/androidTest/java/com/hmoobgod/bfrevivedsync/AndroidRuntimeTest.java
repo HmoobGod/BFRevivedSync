@@ -165,6 +165,29 @@ public final class AndroidRuntimeTest {
         assertEquals(3,pages.size());assertEquals("first",pages.get(0).get(0).get(0));
         assertEquals("second",pages.get(1).get(0).get(0));assertEquals("third",pages.get(2).get(0).get(0));
         assertEquals(12,pages.get(2).get(0).size());
+        // Response-local sharing must preserve literal contents, including
+        // hash collisions and Unicode; never use a hash as value identity.
+        JSONObject repeated=literalPage(0,"Aa"),collision=literalPage(1,"BB"),again=literalPage(2,"Aa");
+        JSONObject shared=literalGroup(again,repeated);
+        shared.getJSONArray("sheets").getJSONObject(0).getJSONArray("data").put(collision);
+        List<List<List<String>>> exact=streamWideLedger(shared,ranges);
+        assertEquals("Aa",exact.get(0).get(0).get(0));assertEquals("BB",exact.get(1).get(0).get(0));
+        assertEquals("Aa",exact.get(2).get(0).get(0));
+        assertTrue(exact.get(0).get(0).get(0)==exact.get(2).get(0).get(0));
+        JSONObject unicode=literalPage(0,"\u00e9 \u6c34"),same=literalPage(1,"\u00e9 \u6c34"),different=literalPage(2,"e\u0301 \u6c34");
+        JSONObject unicodeBook=literalGroup(unicode,same);unicodeBook.getJSONArray("sheets").getJSONObject(0).getJSONArray("data").put(different);
+        exact=streamWideLedger(unicodeBook,ranges);
+        assertTrue(exact.get(0).get(0).get(0)==exact.get(1).get(0).get(0));
+        assertNotEquals(exact.get(0).get(0).get(0),exact.get(2).get(0).get(0));
+        JSONObject one=literalPage(0,"same");
+        one.getJSONArray("rowData").put(literalPage(1,"same").getJSONArray("rowData").getJSONObject(0));
+        JSONObject singleBook=new JSONObject().put("spreadsheetId","fixture").put("sheets",new JSONArray().put(new JSONObject()
+            .put("properties",new JSONObject().put("title",SheetsSnapshot.TAB)).put("data",new JSONArray().put(one))));
+        byte[] raw=singleBook.toString().getBytes(StandardCharsets.UTF_8);
+        List<R89ReadBatch.Range> singleRange=Collections.singletonList(new R89ReadBatch.Range(1,2));
+        List<List<List<String>>> pooled=R115LiteralStream.parseSharedHistory(new ByteArrayInputStream(raw),"fixture",singleRange);
+        assertEquals(streamLiteral(singleBook.toString(),singleRange),pooled);
+        assertTrue(pooled.get(0).get(0).get(0)==pooled.get(0).get(1).get(0));
         assertThrows(IOException.class,()->streamLiteral(book.toString(),ranges)); // legacy cap unchanged
         third.put("startRow",1);assertThrows(IOException.class,()->streamWideLedger(book,ranges));third.put("startRow",2);
         third.put("startColumn",1);assertThrows(IOException.class,()->streamWideLedger(book,ranges));third.put("startColumn",0);

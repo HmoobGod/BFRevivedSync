@@ -29,16 +29,22 @@ final class R115LiteralStream {
         List<List<String>> rows=Collections.emptyList();
     }
     static List<List<List<String>>> parse(InputStream source,String tracker,List<R89ReadBatch.Range> ranges)throws IOException{
-        return parse(source,tracker,ranges,false,R89ReadBatch.HISTORY_GROUP);
+        return parse(source,tracker,ranges,false,R89ReadBatch.HISTORY_GROUP,null);
     }
     static List<List<List<String>>> parseRoster(InputStream source,String tracker,List<R89ReadBatch.Range> ranges)throws IOException{
-        return parse(source,tracker,ranges,true,R89ReadBatch.PROJECTION_GROUP);
+        return parse(source,tracker,ranges,true,R89ReadBatch.PROJECTION_GROUP,null);
     }
     /** The private decoder enforces the same hard decoded-byte and per-page caps. */
     static List<List<List<String>>> parseWideHistory(InputStream source,String tracker,List<R89ReadBatch.Range> ranges)throws IOException{
-        return parse(bounded(source,R89ReadBatch.HISTORY_GROUP_BYTES),tracker,ranges,false,R89ReadBatch.WIDE_HISTORY_GROUP);
+        return parse(bounded(source,R89ReadBatch.HISTORY_GROUP_BYTES),tracker,ranges,false,R89ReadBatch.WIDE_HISTORY_GROUP,new R209LiteralPool());
     }
-    private static List<List<List<String>>> parse(InputStream source,String tracker,List<R89ReadBatch.Range> ranges,boolean roster,int maxRanges)throws IOException{
+    /** Same single-page parser and caller-owned response cap, with a fresh
+     * bounded pool even when the private heap policy forbids grouping. */
+    static List<List<List<String>>> parseSharedHistory(InputStream source,String tracker,List<R89ReadBatch.Range> ranges)throws IOException{
+        require(ranges.size()==1);
+        return parse(source,tracker,ranges,false,1,new R209LiteralPool());
+    }
+    private static List<List<List<String>>> parse(InputStream source,String tracker,List<R89ReadBatch.Range> ranges,boolean roster,int maxRanges,R209LiteralPool pool)throws IOException{
         require(!ranges.isEmpty()&&ranges.size()<=maxRanges);
         int maxRows=0;
         for(R89ReadBatch.Range range:ranges){
@@ -53,7 +59,7 @@ final class R115LiteralStream {
                 switch(name(in,seen)){
                     case "spreadsheetId":identity=string(in);break;
                     case "sheets":
-                        in.beginArray();require(in.hasNext());grids=sheet(in,ranges.size(),maxRows,roster);require(!in.hasNext());in.endArray();break;
+                        in.beginArray();require(in.hasNext());grids=sheet(in,ranges.size(),maxRows,roster,pool);require(!in.hasNext());in.endArray();break;
                     default:in.skipValue();
                 }
             }
@@ -78,7 +84,7 @@ final class R115LiteralStream {
             return result;
         }catch(IllegalStateException|NumberFormatException e){throw new IOException("Invalid literal grid response",e);}
     }
-    private static List<Grid> sheet(JsonReader in,int count,int maxRows,boolean roster)throws IOException{
+    private static List<Grid> sheet(JsonReader in,int count,int maxRows,boolean roster,R209LiteralPool pool)throws IOException{
         String title=null;int sheetId=-1;List<Grid> grids=null;Set<String> seen=new HashSet<>();in.beginObject();
         while(in.hasNext())switch(name(in,seen)){
             case "properties":
@@ -90,7 +96,7 @@ final class R115LiteralStream {
                 }in.endObject();break;
             case "data":
                 grids=new ArrayList<>();in.beginArray();while(in.hasNext()){
-                    require(grids.size()<count);grids.add(grid(in,maxRows,roster));
+                    require(grids.size()<count);grids.add(grid(in,maxRows,roster,pool));
                 }in.endArray();break;
             default:in.skipValue();
         }
@@ -98,28 +104,28 @@ final class R115LiteralStream {
         if(roster)require(sheetId==R88Projection.ID);
         return grids;
     }
-    private static Grid grid(JsonReader in,int maxRows,boolean roster)throws IOException{
-        return grid(in,maxRows,roster?R88Projection.WIDTH:12,roster,false);
+    private static Grid grid(JsonReader in,int maxRows,boolean roster,R209LiteralPool pool)throws IOException{
+        return grid(in,maxRows,roster?R88Projection.WIDTH:12,roster,false,pool);
     }
-    private static Grid grid(JsonReader in,int maxRows,int width,boolean annotated,boolean strict)throws IOException{
+    private static Grid grid(JsonReader in,int maxRows,int width,boolean annotated,boolean strict,R209LiteralPool pool)throws IOException{
         Grid grid=new Grid();Set<String> seen=new HashSet<>();in.beginObject();
         while(in.hasNext())switch(name(in,seen)){
             case "startRow":grid.start=strict?integerPosition(in):position(in);break;
             case "startColumn":grid.column=strict?integerPosition(in):position(in);break;
             case "rowData":
                 grid.rows=new ArrayList<>();in.beginArray();while(in.hasNext()){
-                    require(grid.rows.size()<maxRows);grid.rows.add(row(in,width,annotated));
+                    require(grid.rows.size()<maxRows);grid.rows.add(row(in,width,annotated,pool));
                 }in.endArray();break;
             default:in.skipValue();
         }
         in.endObject();return grid;
     }
-    private static List<String> row(JsonReader in,int width,boolean annotated)throws IOException{
+    private static List<String> row(JsonReader in,int width,boolean annotated,R209LiteralPool pool)throws IOException{
         List<String> row=new ArrayList<>(width);boolean seenValues=false;in.beginObject();
         while(in.hasNext()){
             if(!in.nextName().equals("values")){in.skipValue();continue;}
             require(!seenValues);seenValues=true;in.beginArray();while(in.hasNext()){
-                require(row.size()<width);row.add(cell(in,annotated));
+                require(row.size()<width);String value=cell(in,annotated);row.add(pool==null?value:pool.share(value));
             }in.endArray();
         }
         in.endObject();return row;
@@ -171,7 +177,7 @@ final class R115LiteralStream {
                                 }in.endObject();break;
                             case "data":
                                 blocks=new ArrayList<>();in.beginArray();while(in.hasNext()){
-                                    require(blocks.size()<pending.size());blocks.add(grid(in,maxRows,maxWidth,true,true));
+                                    require(blocks.size()<pending.size());blocks.add(grid(in,maxRows,maxWidth,true,true,null));
                                 }in.endArray();break;
                             default:in.skipValue();
                         }in.endObject();require(id>=0&&ids.add(id)&&blocks!=null&&!blocks.isEmpty());
