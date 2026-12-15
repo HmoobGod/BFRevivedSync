@@ -7,14 +7,15 @@ from ledger_archive import HEADER
 from staged import Refused
 
 
-def fixture(scope='bulk-'+'a'*64):
-    at='1796710000000'; count='2'; records=[
+def fixture(scope='bulk-'+'a'*64, at='1796710000000', records=None):
+    count='2'; records=records if records is not None else [
         ('ACCOUNT','current',{'unit_box_used':count}),
         ('ITEMS','7',{'owned':'2','type':'1'}),
         ('SPHERES','8',{'stock':'1','type':'3'}),
         ('SQUADS','1-2',{'deck_type':'1','number':'2','slot_1_copy_id':'1'}),
         ('UNITS','1',{'dual_bb':'true','name':'Fixture 🦋','unit_id':'100'}),
         ('UNITS','2',{'unit_id':'100'})]
+    records=sorted(records,key=lambda r:r[0]+':'+r[1]); count=str(sum(r[0]=='UNITS' for r in records))
     h=hashlib.sha256(_utf('bf-my-summoner-bulk-v2')+_utf(scope)+struct.pack('>qi',int(at),int(count)))
     for cat,ident,fields in records:
         h.update(_utf(cat)+_utf(ident)+struct.pack('>i',len(fields)))

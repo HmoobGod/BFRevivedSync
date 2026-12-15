@@ -46,7 +46,7 @@ def _row(row, width):
     require(isinstance(row, list) and len(row) == width and all(string_ok(s) for s in row), 'literal row shape')
 
 
-def verify_bytes(raw, expected_sha256=None):
+def _verify_capture(raw, expected_sha256=None, *, collect=False):
     require(isinstance(raw, bytes) and 0 < len(raw) <= MAX_BYTES, 'capture byte limit')
     sha = hashlib.sha256(raw).hexdigest()
     if expected_sha256 is not None:
@@ -75,6 +75,7 @@ def verify_bytes(raw, expected_sha256=None):
     digest = hashlib.sha256(); digest.update(_utf('bf-my-summoner-bulk-v2') + _utf(scope) + struct.pack('>qi',int(at),int(count)))
     counts, field_counts = Counter(), {c: Counter() for c in CATEGORIES}
     key = None; fields = {}; previous = ''; field_rows = 0; account_count = None
+    records = {} if collect else None
 
     def finish():
         nonlocal account_count
@@ -89,6 +90,7 @@ def verify_bytes(raw, expected_sha256=None):
         digest.update(_utf(category) + _utf(ident) + struct.pack('>i',len(fields)))
         for k,v in fields.items(): digest.update(_utf(k) + _utf(v))
         counts[category] += 1; field_counts[category].update(fields.keys())
+        if collect: records[key] = fields
 
     for row in rows[2:]:
         _row(row,12); category, record, field, value, status = row[2],row[5],row[7],row[8],row[11]
@@ -107,13 +109,19 @@ def verify_bytes(raw, expected_sha256=None):
     finish()
     require(counts['UNITS'] == int(count) and counts['ACCOUNT']==1 and account_count == count, 'inventory count mismatch')
     require(batch == 'provisional-'+digest.hexdigest(), 'snapshot digest mismatch')
-    return {'schema':'bf-local-capture-verification-v1', 'file_sha256':sha, 'file_bytes':len(raw),
+    report = {'schema':'bf-local-capture-verification-v1', 'file_sha256':sha, 'file_bytes':len(raw),
             'expected_file_sha256_matched':expected_sha256 is not None,
             'snapshot_digest_matched':True, 'observed_at':at, 'scope_status':metadata['scope_status'],
             'record_counts':{c:counts[c] for c in sorted(CATEGORIES)}, 'observation_rows':len(rows)-1,
             'field_rows':field_rows, 'known_field_counts':{c:dict(sorted(field_counts[c].items())) for c in sorted(CATEGORIES)},
             'capture_status':FIXED['capture_status'], 'spreadsheet_status':FIXED['spreadsheet_status'],
             'review_status':FIXED['review_status'], 'live_freshness_verified':False, 'account_ownership_verified':False}
+
+    return report, scope, records
+
+
+def verify_bytes(raw, expected_sha256=None):
+    return _verify_capture(raw, expected_sha256)[0]
 
 
 def verify(path, expected_sha256=None):

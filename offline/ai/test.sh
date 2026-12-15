@@ -98,5 +98,21 @@ java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R209LiteralPoolTest
 
 # R211 isolated capture-only export and delta refusal.
 javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R211CaptureExportTest.java
-java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R211CaptureExportTest "$tmp/r211-capture.json"
+java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R211CaptureExportTest "$tmp/r211-capture.json" "$tmp/r213-later.json"
 PYTHONPATH=offline/ai python3 offline/ai/capture_reader.py "$tmp/r211-capture.json" --sha256 "$(sha256sum "$tmp/r211-capture.json" | cut -d' ' -f1)"
+
+# Independently compare two actual Java exports; no remote or owner data.
+PYTHONPATH=offline/ai python3 - "$tmp/r211-capture.json" "$tmp/r213-later.json" <<'PY213'
+import hashlib,sys
+from pathlib import Path
+from capture_compare import compare_bytes
+old,new=(Path(p).read_bytes() for p in sys.argv[1:])
+r=compare_bytes(old,new,earlier_sha256=hashlib.sha256(old).hexdigest(),later_sha256=hashlib.sha256(new).hexdigest(),details=True)
+assert r['earlier']['record_counts']['UNITS']==r['later']['record_counts']['UNITS']==5000
+assert r['category_counts']['UNITS']['UNIT_ONLY_IN_EARLIER_CAPTURE']==r['category_counts']['UNITS']['UNIT_ONLY_IN_LATER_CAPTURE']==1
+assert r['changed_observed_fields']['UNITS']=={'level':1}
+assert len(r['events'])==5 and not r['deletions_confirmed'] and not r['acquisitions_confirmed']
+assert {e['field'] for e in r['events']}=={None,'level','dual_bb','locked'}
+assert r['earlier']['expected_file_sha256_matched'] and r['later']['expected_file_sha256_matched']
+print('R213 independent Java/Python capture pair PASS: 5000 copies each; five provisional events; exact file and snapshot hashes; missing field not deletion.')
+PY213
