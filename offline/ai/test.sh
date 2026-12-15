@@ -95,3 +95,7 @@ java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R208WideLedgerTest
 # R209 response-local sharing: desktop identity/digest regression, native parser separately.
 javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R209LiteralPoolTest.java
 java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R209LiteralPoolTest
+
+# R211 isolated capture-only export and delta refusal.
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R211CaptureExportTest.java
+java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R211CaptureExportTest

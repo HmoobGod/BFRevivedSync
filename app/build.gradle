@@ -25,11 +25,18 @@ android {
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         buildConfigField 'String', 'ACCEPTANCE_WORKBOOK', '""'
         buildConfigField 'boolean', 'ARCHIVE_ONLY', 'false'
+        buildConfigField 'boolean', 'CAPTURE_ONLY', 'false'
         manifestPlaceholders = [appLabel: 'BF Sync Diagnostic']
     }
     buildFeatures { buildConfig true }
     buildTypes {
         debug { applicationIdSuffix '.diagnostic' }
+        captureOnly {
+            initWith debug
+            applicationIdSuffix '.capture'
+            buildConfigField 'boolean', 'CAPTURE_ONLY', 'true'
+            manifestPlaceholders = [appLabel: 'BF Sync Capture Only']
+        }
         // Separate app: never replaces the owner's installed production package.
         archiveOnly {
             initWith release
@@ -47,6 +54,7 @@ android {
         }
     }
     if (acceptanceFixture) testBuildType 'privateAcceptance'
+    else if (providers.gradleProperty('bfCaptureFixture').getOrElse('false') == 'true') testBuildType 'captureOnly'
     compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
     sourceSets {
         main.java.srcDir rootProject.file('recovered/bf-sync-r01/src')

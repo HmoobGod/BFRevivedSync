@@ -37,7 +37,7 @@ public final class AiBackgroundPublication extends Worker {
     }
 
     static boolean enabled(Context context, String tracker) {
-        return TrackerBinding.APPROVED.equals(tracker) && TrackerBinding.permits(tracker)
+        return !BuildConfig.CAPTURE_ONLY && TrackerBinding.APPROVED.equals(tracker) && TrackerBinding.permits(tracker)
             && tracker.equals(preferences(context).getString(APPROVED, ""));
     }
 
@@ -54,7 +54,7 @@ public final class AiBackgroundPublication extends Worker {
     }
 
     static void enable(Context context, String tracker) {
-        if (TrackerBinding.APPROVED.equals(tracker) && TrackerBinding.permits(tracker)) {
+        if (!BuildConfig.CAPTURE_ONLY && TrackerBinding.APPROVED.equals(tracker) && TrackerBinding.permits(tracker)) {
             preferences(context).edit().putString(APPROVED, tracker).apply();
             schedule(context, tracker);
         }

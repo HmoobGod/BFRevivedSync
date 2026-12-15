@@ -72,6 +72,30 @@ public final class AndroidRuntimeTest {
     private MainActivity activity;
     private WebView web;
 
+    @Test public void captureOnlyProfileAndVerifiedExport() throws Exception {
+        assertTrue(BuildConfig.CAPTURE_ONLY);assertEquals("com.hmoobgod.bfrevivedsync.capture",PACKAGE);
+        Context context=instrumentation.getTargetContext();
+        assertThrows(android.content.pm.PackageManager.NameNotFoundException.class,()->context.getPackageManager().getActivityInfo(new android.content.ComponentName(PACKAGE,MainActivity.class.getName()),0));
+        assertThrows(android.content.pm.PackageManager.NameNotFoundException.class,()->context.getPackageManager().getActivityInfo(new android.content.ComponentName(PACKAGE,ArchiveOnlyActivity.class.getName()),0));
+        assertThrows(IllegalArgumentException.class,()->new GoogleSheetsTransport(R88Projection.APPROVED,()->{throw new AssertionError("authorization must not run");}));
+        assertTrue(!AiBackgroundPublication.enabled(context,R88Projection.APPROVED));
+        CaptureOnlyActivity local=(CaptureOnlyActivity)instrumentation.startActivitySync(new Intent().setClassName(PACKAGE,CaptureOnlyActivity.class.getName()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        visible("Page failed to load");
+        Field field=CaptureOnlyActivity.class.getDeclaredField("web");field.setAccessible(true);WebView captureWeb=(WebView)field.get(local);
+        String fixtureUrl=HOME+"?bf_fixture=capture";
+        instrumentation.runOnMainSync(()->{captureWeb.setWebViewClient(new FixtureClient(captureWeb.getWebViewClient(),200,2,true,null,fixtureUrl));captureWeb.loadUrl(fixtureUrl);});
+        visible("Revived page loaded");click("Capture profile");visible("Review local profile");visible("2 unique owned copies matched");
+        click("Save local JSON");visible("BF Revived local capture.json");device.pressBack();visible("Local capture export canceled.");
+        click("My Summoner");visible("Revived page loaded");click("Capture profile");visible("Review local profile");click("Save local JSON");visible("BF Revived local capture.json");
+        UiObject2 roots=device.wait(Until.findObject(By.desc("Show roots")),2000);
+        if(roots!=null){roots.click();visible("Save to");click(By.res("android","title").text("Downloads"),"Downloads root");assertTrue(device.wait(Until.gone(By.text("Save to")),UI_TIMEOUT));}
+        click("Save");visible("Local capture JSON saved. Exact SHA-256 readback verified.");
+        ByteArrayOutputStream saved=new ByteArrayOutputStream();
+        try(ParcelFileDescriptor.AutoCloseInputStream in=new ParcelFileDescriptor.AutoCloseInputStream(instrumentation.getUiAutomation().executeShellCommand("find /sdcard/Download -maxdepth 1 -type f -name BF?Revived?local?capture.json -exec cat {} +"))){byte[] buffer=new byte[8192];for(int n;(n=in.read(buffer))!=-1;)saved.write(buffer,0,n);}
+        JSONObject report=new JSONObject(saved.toString("UTF-8"));assertAiCell(report.getJSONArray("Metadata"),"spreadsheet_status","NOT_CONTACTED_OR_VERIFIED");assertAiCell(report.getJSONArray("Metadata"),"owned_copy_count","2");assertAiCell(report.getJSONArray("Metadata"),"review_status","NOT_ACKNOWLEDGED");assertTrue(report.getJSONArray("Captured observations").length()>2);
+        assertEquals(2,profileRequests.get());screenshot("capture-only-export-verified");
+    }
+
     @Test public void bulkReviewUsesRealWebViewAndRejectsIncompleteProfile() throws Exception {
         launchFixture(200, 2, true);
         click("Sync All");

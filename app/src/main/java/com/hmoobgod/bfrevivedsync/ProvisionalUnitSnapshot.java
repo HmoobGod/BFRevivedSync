@@ -13,9 +13,12 @@ public final class ProvisionalUnitSnapshot {
         Entry(String label,long at,Map<String,String> fields){this.label=label;this.at=at;this.fields=new LinkedHashMap<>(fields);}
     }
     private final List<List<String>> rows;
+    private final boolean completeBulk;
     public final int details,labels,listOnly;
     private ProvisionalUnitSnapshot(List<List<String>> rows,int details,int labels){this(rows,details,labels,0);}
-    private ProvisionalUnitSnapshot(List<List<String>> rows,int details,int labels,int listOnly){this.rows=Collections.unmodifiableList(rows);this.details=details;this.labels=labels;this.listOnly=listOnly;}
+    private ProvisionalUnitSnapshot(List<List<String>> rows,int details,int labels,int listOnly){this(rows,details,labels,listOnly,false);}
+    private ProvisionalUnitSnapshot(List<List<String>> rows,int details,int labels,int listOnly,boolean completeBulk){this.rows=Collections.unmodifiableList(rows);this.details=details;this.labels=labels;this.listOnly=listOnly;this.completeBulk=completeBulk;}
+    boolean completeBulk(){return completeBulk;}
     static final class ListEntry {
         final String key,label;final long detailAt,listAt,identityAt;final Map<String,String> fields;final GuidedUnitCollection.ListIdentity identity;
         ListEntry(String key,String label,long detailAt,Map<String,String> fields,long listAt,GuidedUnitCollection.ListIdentity identity,long identityAt){this.key=key;this.label=label;this.detailAt=detailAt;this.fields=fields;this.listAt=listAt;this.identity=identity;this.identityAt=identityAt;}
@@ -109,7 +112,7 @@ public final class ProvisionalUnitSnapshot {
                 rows.add(bulkRow(batch,scope,rec.category,time,key,field.getKey(),field.getValue(),"PROVISIONAL_FIELD"));
             }
         }
-        return new ProvisionalUnitSnapshot(rows,units,0,0);
+        return new ProvisionalUnitSnapshot(rows,units,0,0,true);
     }
 
     private static List<String> bulkRow(String batch,String scope,String category,String time,String record,String field,String value,String status) {

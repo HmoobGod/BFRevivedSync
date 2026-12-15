@@ -5,6 +5,7 @@ variant=${1:-debug}
 case "$variant" in
     debug) package=com.hmoobgod.bfrevivedsync.diagnostic; evidence=android-evidence ;;
     privateAcceptance) package=com.hmoobgod.bfrevivedsync.acceptance; evidence=android-evidence/private-acceptance ;;
+    captureOnly) package=com.hmoobgod.bfrevivedsync.capture; evidence=android-evidence/capture-only ;;
     *) exit 2 ;;
 esac
 test_class=com.hmoobgod.bfrevivedsync.AndroidRuntimeTest
@@ -62,6 +63,8 @@ test_methods=(
 if [[ "$variant" == privateAcceptance ]]; then
     test_methods=(privateAcceptanceRejectsOtherWorkbooksBeforeWrites privateSyncRecoversCoalescedRevisionsAndExistingGrids privateObservedPublicationFinishes4079CopiesAnd122Chunks privatePendingPublicationRecoversUntouchedRanges privateGroupedRetainedUsesExactNativeWire privateProjectionHandoffRecoversDelayedRevision privateCompactForegroundUsesExactLedgerAndAllocation privatePackedForegroundUsesExactLedgerAndAllocation privateSegmentedForegroundUsesExactLedgerAndAllocation privateSegmentedLifecycleRecovery privateCapacityPreflightRefusesBeforeLedgerAppend privateLiteralLedgerArchiveReadOnly privateCleanupReadinessUsesGetOnlyNativeEvidence privatePackedProductionScale privateSegmentedProductionScale privateSegmentedLifecycleScale privateCombinedProductionRecovery)
 fi
+
+if [[ "$variant" == captureOnly ]]; then test_methods=(captureOnlyProfileAndVerifiedExport); fi
 
 failed=0
 for method in "${test_methods[@]}"; do

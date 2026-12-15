@@ -103,6 +103,21 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/aapt" dump xmltree "$apk" AndroidManifest.xml > android-evidence/archive-only-manifest.txt
           if grep -F 'com.hmoobgod.bfrevivedsync.MainActivity' android-evidence/archive-only-manifest.txt; then exit 1; fi
           cp "$apk" android-evidence/
+      - name: Build separate capture-only candidate and test APK
+        env:
+          BF_CI_CENTRAL_MIRROR: 'true'
+        run: |
+          gradle --no-daemon -PbfCaptureFixture=true :app:assembleCaptureOnly :app:assembleCaptureOnlyAndroidTest
+          mkdir -p android-evidence/capture-only
+          apk=app/build/outputs/apk/captureOnly/app-captureOnly.apk
+          sha256sum "$apk" > android-evidence/capture-only/apk-sha256.txt
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$apk" > android-evidence/capture-only/badging.txt
+          grep -F "package: name='com.hmoobgod.bfrevivedsync.capture'" android-evidence/capture-only/badging.txt
+          grep -F "launchable-activity: name='com.hmoobgod.bfrevivedsync.CaptureOnlyActivity'" android-evidence/capture-only/badging.txt
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump xmltree "$apk" AndroidManifest.xml > android-evidence/capture-only/manifest.txt
+          if grep -E 'com.hmoobgod.bfrevivedsync.(MainActivity|ArchiveOnlyActivity)' android-evidence/capture-only/manifest.txt; then exit 1; fi
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs "$apk" > android-evidence/capture-only/signature.txt
+          cp "$apk" android-evidence/capture-only/
       - name: Record APK and source receipts
         run: |
           mkdir -p android-evidence
@@ -122,7 +137,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash tests/android/run-instrumentation.sh && bash tests/android/run-instrumentation.sh privateAcceptance
+          script: bash tests/android/run-instrumentation.sh && bash tests/android/run-instrumentation.sh privateAcceptance && bash tests/android/run-instrumentation.sh captureOnly
       - name: Compare Android staging plans and journal byte for byte with Python
         if: ${{ !cancelled() && (success() || hashFiles('android-evidence/ai-export-fixture.json') != '') }}
         run: |

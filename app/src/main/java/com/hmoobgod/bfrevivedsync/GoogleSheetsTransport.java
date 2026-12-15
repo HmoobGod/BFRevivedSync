@@ -189,6 +189,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     }
     GoogleSheetsTransport(String approvedTrackerId, AuthorizedToken auth, ConnectionFactory connections,
             R79BulkUpload.Pacer pacer, boolean foregroundAi, boolean observedRevisions, boolean readOnly) {
+        if (BuildConfig.CAPTURE_ONLY) throw new IllegalArgumentException("Capture-only build cannot access Sheets");
         if (!TrackerTarget.isId(approvedTrackerId) || !TrackerBinding.permits(approvedTrackerId)) {
             throw new IllegalArgumentException("Invalid approved tracker ID");
         }
