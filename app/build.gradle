@@ -20,8 +20,8 @@ android {
         applicationId 'com.hmoobgod.bfrevivedsync'
         minSdk 23
         targetSdk 34
-        versionCode 95
-        versionName '0.95-stream-recovery'
+        versionCode 96
+        versionName '0.96-local-capture-rc'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         buildConfigField 'String', 'ACCEPTANCE_WORKBOOK', '""'
         buildConfigField 'boolean', 'ARCHIVE_ONLY', 'false'
