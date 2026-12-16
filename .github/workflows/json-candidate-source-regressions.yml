@@ -1,0 +1,23 @@
+name: Verified JSON candidate bridge regression
+on:
+  push:
+    branches: [r252-candidate-source-regressions]
+    paths:
+      - '.github/workflows/json-candidate-source-regressions.yml'
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Full portable JSON regressions
+        run: bash offline/ai/test-json-phase-a.sh
+      # Synthetic local fixtures only. No credentials, APK or deployment.
