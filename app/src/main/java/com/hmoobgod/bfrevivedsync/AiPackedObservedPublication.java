@@ -16,12 +16,12 @@ final class AiPackedObservedPublication {
         require(first>0&&first<p.total()-1&&exact>=0&&exact<=AiStagePlan.BATCH_CHUNKS,"packed batch start");
         List<AiStagePlan.Chunk> chunks=new ArrayList<>();int cells=0,bytes=0;
         for(int i=first;i<p.total()-1&&chunks.size()<(exact==0?AiStagePlan.BATCH_CHUNKS:exact);i++){
-            AiStagePlan.Chunk c=p.chunk(i);int n=c.rows.size()*c.width(),length=c.rawBytes().length;
+            AiStagePlan.Chunk c=p.chunk(i);int n=c.rows.size()*c.width(),length=c.rawLength();
             if(cells+n>AiStagePlan.BATCH_CELLS||bytes+length>AiStagePlan.BATCH_RAW_BYTES)break;
             chunks.add(c);cells+=n;bytes+=length;
         }
         require(!chunks.isEmpty()&&(exact==0||chunks.size()==exact),"packed batch bound");
-        AiStagePlan.rawBatch(chunks);return chunks;
+        AiStagePlan.rawBatchLength(chunks);return chunks;
     }
     private static void matchAll(Backend b,List<AiStagePlan.Chunk> chunks,boolean blank)throws IOException{
         b.compareBatch(chunks,blank);

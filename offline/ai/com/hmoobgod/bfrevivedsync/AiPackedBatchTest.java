@@ -124,10 +124,44 @@ public final class AiPackedBatchTest {
             System.out.println("R153 fresh process packed "+fault+" recovery PASS; no duplicate writes");
         }
     }
+    // R226: compare the exact wire body with the pre-optimization assembly,
+    // including escaped text and UTF-8, and verify defensive byte ownership.
+    private static byte[] originalBatch(List<AiStagePlan.Chunk> chunks)throws IOException{
+        byte[] prefix="{\"data\":[".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[] suffix="]}],\"includeValuesInResponse\":false,\"valueInputOption\":\"RAW\"}".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        ByteArrayOutputStream out=new ByteArrayOutputStream();out.write(prefix);
+        for(int i=0;i<chunks.size();i++){
+            byte[] b=chunks.get(i).rawBytes();if(i>0)out.write(',');
+            out.write(b,prefix.length,b.length-prefix.length-suffix.length+2);
+        }
+        out.write(suffix,2,suffix.length-2);return out.toByteArray();
+    }
+    private static void wireParity()throws Exception{
+        List<AiStagePlan.Chunk> chunks=new ArrayList<>();
+        String large=String.join("",Collections.nCopies(19990,"x"))+"🦋\"\\\n";
+        List<List<String>> rows=new ArrayList<>();
+        for(int i=0;i<7;i++)rows.add(Arrays.asList(large,large,large));
+        int before=assertions;
+        for(int i=0;i<AiStagePlan.BATCH_CHUNKS;i++){
+            AiStagePlan.Chunk c=AiStagePlan.compactChunk(100+i,i*100,3,rows);chunks.add(c);
+            byte[] original=c.rawBytes();check(c.rawLength()==original.length&&c.rawDigest().equals(digest(original)));
+            byte[] changed=c.rawBytes();changed[0]^=1;check(Arrays.equals(original,c.rawBytes()));
+            byte[] expected=originalBatch(chunks);check(AiStagePlan.rawBatchLength(chunks)==expected.length);
+            check(Arrays.equals(AiStagePlan.rawBatch(chunks),expected));
+        }
+        int size=AiStagePlan.rawBatchLength(chunks);check(size>1_600_000&&size<=AiStagePlan.BATCH_RAW_BYTES);
+        refuse(()->AiStagePlan.rawBatchLength(Collections.emptyList()));
+        refuse(()->AiStagePlan.rawBatch(Collections.emptyList()));
+        List<AiStagePlan.Chunk> tooMany=new ArrayList<>(chunks);tooMany.add(chunks.get(0));
+        refuse(()->AiStagePlan.rawBatchLength(tooMany));refuse(()->AiStagePlan.rawBatch(tooMany));
+        List<AiStagePlan.Chunk> readOnly=Collections.singletonList(AiStagePlan.retainedReadChunk(100,0,3,rows));
+        refuse(()->AiStagePlan.rawBatchLength(readOnly));refuse(()->AiStagePlan.rawBatch(readOnly));
+        System.out.printf(Locale.ROOT,"R226 exact RAW batch wire parity: %d bytes, %d assertions PASS%n",size,assertions-before);
+    }
     public static void main(String[] args)throws Exception{
         if(args.length==2&&args[0].equals("seed-restart")){seedRestart(new File(args[1]),AiCompactPublicationTest.Journal::new);return;}
         if(args.length==2&&args[0].equals("recover-restart")){recoverRestart(new File(args[1]),AiCompactPublicationTest.Journal::new);return;}
-        groupedReadback();groupedPrefix(args.length>0);
+        wireParity();groupedReadback();groupedPrefix(args.length>0);
         faults();int baselinePosts,baselineChecks;String baselinePointer;
         try(Fixture baseline=new Fixture(args.length>0)){baseline.r.batchEnabled=false;baseline.r.fail=1;refuse(baseline::start);baseline.resume();baseline.complete();baselinePosts=baseline.r.posts;baselineChecks=baseline.r.sourceChecks;baselinePointer=baseline.p.pointer;}
         try(Fixture f=new Fixture(args.length>0)){f.r.fault=1;refuse(f::start);check(f.j.load().pendingCount>1);f.resume();f.complete();check(f.r.maxBatch<=4&&f.r.maxBytes<=AiStagePlan.BATCH_RAW_BYTES&&f.r.batches<f.p.parts.size());check(f.r.posts<baselinePosts&&f.r.sourceChecks<baselineChecks&&f.p.pointer.equals(baselinePointer));System.out.printf(Locale.ROOT,"R151 %s data_chunks=%d data_batches=%d total_posts=%d source_checks_including_recovery_and_replay=%d baseline_posts=%d baseline_source_checks=%d max_batch=%d max_raw_bytes=%d assertions=%d PASS%n",args.length>0?"production-shape":"small",f.p.parts.size(),f.r.batches,f.r.posts,f.r.sourceChecks,baselinePosts,baselineChecks,f.r.maxBatch,f.r.maxBytes,assertions);}

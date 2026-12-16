@@ -29,7 +29,7 @@ final class AiCompactPublication {
     }
     static final class Part {
         final Grid grid; final int start,count; final String sha;
-        Part(Grid g,AiStagePlan.Chunk c){grid=g;start=c.start;count=c.rows.size();sha=digest(c.rawBytes());}
+        Part(Grid g,AiStagePlan.Chunk c){grid=g;start=c.start;count=c.rows.size();sha=c.rawDigest();}
         List<Object> wire(){return Arrays.asList(grid.id,start,count,sha);}
     }
     static final class Plan {
@@ -97,7 +97,7 @@ final class AiCompactPublication {
         AiStagePlan.Chunk chunk(int index)throws IOException{
             if(index==parts.size()+1)return pointerChunk;
             Part p=parts.get(index-1);List<List<String>> rows=new ArrayList<>();long[] bytes={0};inputs.get(p.grid.id).read(p.start,p.count,r->{require(rows.size()<p.count&&r!=null&&r.size()==p.grid.cols,"stage replay shape");for(Object v:r)require(literal(v),"stage replay literal");bytes[0]+=encode(r).length+(rows.isEmpty()?0:1);require(bytes[0]<=AiStagePlan.compactBodyBudget(p.grid.id,p.start,p.grid.cols),"stage replay bytes");rows.add(new ArrayList<>(r));});
-            require(rows.size()==p.count,"stage replay count");AiStagePlan.Chunk c=AiStagePlan.compactChunk(p.grid.id,p.start,p.grid.cols,rows);require(digest(c.rawBytes()).equals(p.sha),"stage replay changed");return c;
+            require(rows.size()==p.count,"stage replay count");AiStagePlan.Chunk c=AiStagePlan.compactChunk(p.grid.id,p.start,p.grid.cols,rows);require(c.rawDigest().equals(p.sha),"stage replay changed");return c;
         }
         int total(){return parts.size()+2;} // allocation, data, pointer
     }

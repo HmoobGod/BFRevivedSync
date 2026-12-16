@@ -75,6 +75,8 @@ final class AiStagePlan {
 
         int width() { return rows.get(0).size(); }
         byte[] rawBytes() { return Objects.requireNonNull(bytes, "Read-only retained chunk").clone(); }
+        int rawLength() { return Objects.requireNonNull(bytes, "Read-only retained chunk").length; }
+        String rawDigest() { return digest(Objects.requireNonNull(bytes, "Read-only retained chunk")); }
     }
 
     final String generation, source, oldPointer, fingerprint;
@@ -410,21 +412,36 @@ final class AiStagePlan {
         "]}],\"includeValuesInResponse\":false,\"valueInputOption\":\"RAW\"}".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] RAW_ARRAY_PREFIX = "{\"data\":[".getBytes(StandardCharsets.US_ASCII);
 
-    static byte[] rawBatch(List<Chunk> chunks) throws IOException {
-        require(!chunks.isEmpty() && chunks.size() <= BATCH_CHUNKS, "AI RAW batch size");
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        out.write(RAW_ARRAY_PREFIX);
+    // Exact preflight without building a second full request payload. Only
+    // canonical immutable Chunk instances can supply the individual entries.
+    static int rawBatchLength(List<Chunk> chunks) throws IOException {
+        require(chunks != null && !chunks.isEmpty() && chunks.size() <= BATCH_CHUNKS, "AI RAW batch size");
+        long length = RAW_ARRAY_PREFIX.length + RAW_SUFFIX.length - 2L;
         for (int i = 0; i < chunks.size(); i++) {
             byte[] bytes = chunks.get(i).bytes;
             require(bytes != null, "Read-only retained chunk");
-            if (i > 0) out.write(',');
-            // Each canonical individual body contains one data entry.
             int entryLength = bytes.length - RAW_ARRAY_PREFIX.length - RAW_SUFFIX.length + 2;
-            out.write(bytes, RAW_ARRAY_PREFIX.length, entryLength);
+            require(entryLength > 0, "AI RAW batch entry");
+            length += entryLength + (i == 0 ? 0 : 1);
         }
-        out.write(RAW_SUFFIX, 2, RAW_SUFFIX.length - 2);
-        require(out.size() <= BATCH_RAW_BYTES, "AI RAW batch payload");
-        return out.toByteArray();
+        require(length <= BATCH_RAW_BYTES, "AI RAW batch payload");
+        return (int)length;
+    }
+
+    static byte[] rawBatch(List<Chunk> chunks) throws IOException {
+        byte[] out = new byte[rawBatchLength(chunks)];
+        System.arraycopy(RAW_ARRAY_PREFIX, 0, out, 0, RAW_ARRAY_PREFIX.length);
+        int pos = RAW_ARRAY_PREFIX.length;
+        for (int i = 0; i < chunks.size(); i++) {
+            byte[] bytes = chunks.get(i).bytes;
+            if (i > 0) out[pos++] = ',';
+            int entryLength = bytes.length - RAW_ARRAY_PREFIX.length - RAW_SUFFIX.length + 2;
+            System.arraycopy(bytes, RAW_ARRAY_PREFIX.length, out, pos, entryLength);
+            pos += entryLength;
+        }
+        System.arraycopy(RAW_SUFFIX, 2, out, pos, RAW_SUFFIX.length - 2);
+        require(pos + RAW_SUFFIX.length - 2 == out.length, "AI RAW batch length");
+        return out;
     }
 
     static int batchEnd(List<Chunk> chunks, int start) {
