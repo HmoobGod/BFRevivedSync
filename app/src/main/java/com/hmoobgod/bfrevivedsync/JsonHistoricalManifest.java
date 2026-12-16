@@ -24,7 +24,9 @@ final class JsonHistoricalManifest {
     private static final int CAP=JsonDriveReadTransport.MAX_OBJECT_BYTES;
     final Map<String,JsonDriveReadTransport.Descriptor> mapped;
     final long revision;
-    private JsonHistoricalManifest(long revision,Map<String,JsonDriveReadTransport.Descriptor> mapped){this.revision=revision;this.mapped=Collections.unmodifiableMap(mapped);}
+    final Map<?,?> tables;
+    final List<?> index;
+    private JsonHistoricalManifest(long revision,Map<String,JsonDriveReadTransport.Descriptor> mapped,Map<?,?> tables,List<?> index){this.revision=revision;this.mapped=Collections.unmodifiableMap(mapped);this.tables=tables;this.index=index;}
     private static Map<?,?> map(Object x,String... keys)throws IOException{
         require(x instanceof Map,"expected object");Map<?,?> m=(Map<?,?>)x;
         if(keys.length>0)require(m.keySet().equals(new HashSet<>(Arrays.asList(keys))),"object fields");return m;
@@ -59,7 +61,7 @@ final class JsonHistoricalManifest {
             String f=str(e.getKey()),id=str(e.getValue());require(sizes.containsKey(f)&&TrackerTarget.isId(id)&&approved.contains(id)&&distinct.add(id),"unapproved or duplicate file mapping");
             result.put(f,new JsonDriveReadTransport.Descriptor(id,f.substring(0,64),sizes.get(f)));
         }
-        return new JsonHistoricalManifest(revision,result);
+        return new JsonHistoricalManifest(revision,result,tables,list(m.get("index"),4096));
     }
     private static final class Budget {
         final Map<String,Integer> sizes;final Set<String> used=new HashSet<>();long bytes;int refs;
@@ -76,7 +78,7 @@ final class JsonHistoricalManifest {
         }
     }
     /** Small bounded decoder for the canonical manifest grammar only; no dependency or lenient coercion. */
-    private static final class Decoder {
+    static final class Decoder {
         final byte[] raw;final String s;int pos,nodes;
         Decoder(byte[] raw)throws IOException{this.raw=raw;s=StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(raw)).toString();}
         char peek()throws IOException{require(pos<s.length(),"truncated JSON");return s.charAt(pos);}

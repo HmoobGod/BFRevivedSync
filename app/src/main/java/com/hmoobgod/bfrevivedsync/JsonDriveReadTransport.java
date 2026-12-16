@@ -44,7 +44,15 @@ public final class JsonDriveReadTransport {
     private final ConnectionFactory connections;
     private final int requestBudget;
     private final long byteBudget;
-    private final SheetsRateLimit.Window quota;
+    interface Quota {
+        void check() throws IOException;
+        void record(String retryAfter) throws IOException;
+    }
+    static Quota adapt(SheetsRateLimit.Window w) {
+        if(w==null)throw new IllegalArgumentException("Quota required");
+        return new Quota(){public void check()throws IOException{w.check();}public void record(String retry){w.record(retry);}};
+    }
+    private final Quota quota;
     private static final long START_NANOS = System.nanoTime();
     // Shared by default sessions in this process; reopening does not clear backoff.
     static final SheetsRateLimit.Window QUOTA = new SheetsRateLimit.Window(
@@ -64,6 +72,10 @@ public final class JsonDriveReadTransport {
     }
     JsonDriveReadTransport(Collection<String> scopes, Collection<Descriptor> approvedFiles, Token token, Guard guard,
                            ConnectionFactory connections, int requestBudget, long byteBudget, SheetsRateLimit.Window quota) {
+        this(scopes,approvedFiles,token,guard,connections,requestBudget,byteBudget,adapt(quota));
+    }
+    JsonDriveReadTransport(Collection<String> scopes, Collection<Descriptor> approvedFiles, Token token, Guard guard,
+                           ConnectionFactory connections, int requestBudget, long byteBudget, Quota quota) {
         if (quota == null || scopes == null || scopes.size() != 1 || !scopes.contains(TrackerGrant.SCOPE)
             || approvedFiles == null || approvedFiles.isEmpty() || approvedFiles.size() > 4097
             || token == null || guard == null || connections == null || requestBudget <= 0 || requestBudget > MAX_REQUESTS
@@ -81,7 +93,7 @@ public final class JsonDriveReadTransport {
         if (d==null || stopped) throw new IOException("JSON read not approved or session stopped");
         if (requests>=requestBudget || d.bytes>byteBudget-reservedBytes) throw new IOException("JSON read budget exhausted");
         // Check before obtaining a token or reserving any budget. No implicit retry.
-        try { quota.check(); } catch (SheetsRateLimit e) { throw new IOException("Drive retry window active",e); }
+        quota.check();
         guard.check();
         // Reserve before network I/O: repeated failures must not bypass the limits.
         requests++; reservedBytes+=d.bytes;
