@@ -234,7 +234,22 @@ final class AiForegroundStage {
             allocated=AiWorkbookCapacity.addGrid(allocated,grid.rows,grid.cols);
         for (AiStagePlan.Grid grid : additions)
             added=AiWorkbookCapacity.addGrid(added,grid.rows,grid.cols);
-        AiWorkbookCapacity.require(allocated,added);
+        // The parsed prior pointer may retain grids across generations. Never
+        // infer inactivity from the generation name or from numeric IDs alone.
+        // This is a diagnostic only; no capacity discount or cleanup is applied.
+        if (prior.size()==8) {
+            Set<Integer> activeIds=new HashSet<>();
+            for (AiStagePlan.ActiveTable table : prior.values()) activeIds.add(table.grid.id);
+            long inactive=0;
+            int inactiveGrids=0;
+            for (AiStagePlan.Grid grid : observed.grids) {
+                if (grid.owner.startsWith("stage:")&&!activeIds.contains(grid.id)) {
+                    inactive=AiWorkbookCapacity.addGrid(inactive,grid.rows,grid.cols);
+                    inactiveGrids++;
+                }
+            }
+            AiWorkbookCapacity.requireWithInactive(allocated,added,inactive,inactiveGrids);
+        } else AiWorkbookCapacity.require(allocated,added);
         Intent intent = new Intent(tracker, scope, source, revision, generation, pointer, oldPointer,
             AiStagePlan.sortedGrids(layout), targets, true);
         // Validate the full allocation and publication before sending any new sheet request.
