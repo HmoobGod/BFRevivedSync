@@ -261,8 +261,13 @@ final class AiStagedPublisher {
 
     /** Read-only proofs may be repeated across a delayed version change. Writes are never repeated here. */
     private long observe(long minimum, Proof proof) throws IOException {
+        return observe(minimum, backend, () -> inspect(true), proof);
+    }
+
+    private interface RevisionRead { long read() throws IOException; }
+    private static long observe(long minimum, Backend backend, RevisionRead start, Proof proof) throws IOException {
         for (int attempt = 0; attempt < 3; attempt++) {
-            long before = inspect(true);
+            long before = start.read();
             require(before >= minimum, "AI revision regressed");
             try {
                 proof.check(before);
@@ -290,6 +295,36 @@ final class AiStagedPublisher {
             for (List<AiStagePlan.Chunk> group : groups) backend.comparePublished(group);
             publisher.match(plan.pointer, publisher.oldPointer());
         });
+    }
+
+    // The cached unchanged path needs no full expected table plan during the
+    // literal ledger scan. Keep the same inspection, source, cell and pointer
+    // proof within a single stable observation; reconstruct on each retry.
+    interface ReadbackPlan { AiStagePlan build() throws IOException; }
+    static long verifyUnchangedDeferred(Inspection expected, Backend backend, ReadbackPlan factory) throws IOException {
+        final List<AiStagePlan.Grid> grids = AiStagePlan.sortedGrids(expected.grids);
+        final boolean[] matched = {false};
+        long revision = observe(expected.revision, backend, () -> {
+            Inspection fresh = backend.inspectFresh();
+            require(fresh != null && expected.source.equals(fresh.source)
+                && grids.equals(AiStagePlan.sortedGrids(fresh.grids)), "source or grid changed");
+            require(fresh.revision > 0, "revision unavailable");
+            return fresh.revision;
+        }, at -> {
+            matched[0] = false;
+            backend.verifySource(at);
+            AiStagePlan plan = factory.build();
+            // A different expected manifest is a cache miss, never a verified
+            // unchanged result. The caller's existing full path reconciles it.
+            if (plan == null) return;
+            require(plan.foreground && plan.chunks.isEmpty() && plan.revision == expected.revision
+                && plan.source.equals(expected.source) && plan.grids.equals(grids), "AI unchanged plan binding");
+            AiStagedPublisher publisher = new AiStagedPublisher(plan, backend, null);
+            for (List<AiStagePlan.Chunk> group : verifiedReadGroups(plan.retained)) backend.comparePublished(group);
+            publisher.match(plan.pointer, publisher.oldPointer());
+            matched[0] = true;
+        });
+        return matched[0] ? revision : 0;
     }
 
     private static List<List<AiStagePlan.Chunk>> verifiedReadGroups(List<AiStagePlan.Chunk> chunks) {

@@ -172,7 +172,7 @@ final class AiForegroundStage {
                 transport.observedCacheStatus("publication receipt missing, changed, or revision regressed");
                 return false;
             }
-            if (!verifyUnchanged(index, source, backend, observed, pointer, oldPointer)) {
+            if (!verifyCachedAfterSource(index, source, backend, observed, pointer, oldPointer)) {
                 transport.observedCacheStatus("table manifest changed");
                 return false;
             }
@@ -253,10 +253,22 @@ final class AiForegroundStage {
         return "All eight AI tables verified.";
     }
 
-    private boolean verifyUnchanged(R80BulkIndex index, String source, AiStageSheetsBackend backend,
+    private boolean verifyCachedAfterSource(R80BulkIndex index, String source, AiStageSheetsBackend backend,
             AiStagedPublisher.Inspection observed, int pointer, String oldPointer) throws IOException {
-        return verifyUnchanged(index, AiInventorySnapshot.foregroundTables(index), AiStagePlan.active(oldPointer, observed.grids),
-            index.version(), source, backend, observed, pointer, oldPointer);
+        Map<String, AiStagePlan.ActiveTable> prior = AiStagePlan.active(oldPointer, observed.grids);
+        if (prior.isEmpty()) return false;
+        long previousRevision = sourceRevision(oldPointer);
+        long verified = AiStagedPublisher.verifyUnchangedDeferred(observed, backend, () -> {
+            Map<String, List<List<String>>> tables = AiInventorySnapshot.foregroundTables(index);
+            Map<String, List<List<String>>> comparable = previousRevision == index.version()
+                ? tables : metadataAt(tables, previousRevision);
+            if (!changed(comparable, prior).isEmpty()) return null;
+            return AiStagePlan.foregroundReadback(comparable, observed.grids, pointer, oldPointer,
+                "check-" + index.version(), source, previousRevision, observed.revision);
+        });
+        if (verified == 0) return false;
+        retainUnchanged(index, source, oldPointer, verified);
+        return true;
     }
 
     private boolean verifyUnchanged(R80BulkIndex index, Map<String, List<List<String>>> tables, Map<String, AiStagePlan.ActiveTable> prior,
@@ -272,6 +284,11 @@ final class AiForegroundStage {
         long verified = observed.revision;
         if (transport.usesObservedRevisions()) verified = AiStagedPublisher.verifyUnchangedObserved(same, backend);
         else AiStagedPublisher.verifyUnchanged(same, backend);
+        retainUnchanged(index, source, oldPointer, verified);
+        return true;
+    }
+
+    private void retainUnchanged(R80BulkIndex index, String source, String oldPointer, long verified) throws IOException {
         // A successful exact proof may finish at a newer Drive revision. Bind
         // the receipt to the bytes actually persisted at that revision, not the
         // old checkpoint digest. Failure to refresh is only a cache miss.
@@ -281,7 +298,6 @@ final class AiForegroundStage {
             if (!retained.isEmpty()) saveReceipt(oldPointer, verified, retained);
         }
         transport.bindChanges(index,oldPointer,verified);
-        return true;
     }
 
     private void publish(Intent intent, Map<String, List<List<String>>> tables, R80BulkIndex index) throws IOException {

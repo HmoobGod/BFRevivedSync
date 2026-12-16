@@ -116,3 +116,7 @@ assert {e['field'] for e in r['events']}=={None,'level','dual_bb','locked'}
 assert r['earlier']['expected_file_sha256_matched'] and r['later']['expected_file_sha256_matched']
 print('R213 independent Java/Python capture pair PASS: 5000 copies each; five provisional events; exact file and snapshot hashes; missing field not deletion.')
 PY213
+
+# R216 cached unchanged proof: source before expected table plan, same stable observation.
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R216DeferredProofTest.java
+java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R216DeferredProofTest
