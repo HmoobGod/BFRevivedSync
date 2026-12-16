@@ -81,6 +81,11 @@ class LocalStore:
             _put(path,raw)
             return True
         require(old==raw,'immutable object conflict')
+        # An interrupted link may not yet have had its directory entry synced.
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        try:os.fsync(fd)
+        finally:os.close(fd)
+        _fsync_dir(self.objects)
         return False
     def journal(self,key):
         require(isinstance(key,str) and re.fullmatch(r'[a-zA-Z0-9_-]{1,64}',key),'journal key')
