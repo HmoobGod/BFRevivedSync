@@ -1,0 +1,45 @@
+name: JSON Phase A Android compile only
+on:
+  push:
+    branches: [r237-json-diagnostic-compile]
+    paths:
+      - '.github/workflows/json-phase-a-compile.yml'
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+          cache-read-only: true
+      - name: Portable JSON Phase A tests
+        run: bash offline/ai/test-json-phase-a.sh
+      - name: Compile Android sources only (no APK or signing)
+        env:
+          BF_CI_CENTRAL_MIRROR: 'true'
+        run: gradle --no-daemon :app:compileDebugJavaWithJavac :app:compileJsonDiagnosticJavaWithJavac :app:processJsonDiagnosticMainManifest
+      - name: Verify dedicated diagnostic manifest
+        run: |
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          ns='{http://schemas.android.com/apk/res/android}'
+          p=pathlib.Path('app/build/intermediates/merged_manifest/jsonDiagnostic/processJsonDiagnosticMainManifest/AndroidManifest.xml')
+          root=ET.parse(p).getroot()
+          assert root.get('package')=='com.hmoobgod.bfrevivedsync.jsondiagnostic'
+          activities=root.findall('./application/activity')
+          names=[a.get(ns+'name') for a in activities]
+          assert not any(n.endswith('.MainActivity') or n.endswith('.ArchiveOnlyActivity') for n in names)
+          launchers=[a.get(ns+'name') for a in activities if any(c.get(ns+'name')=='android.intent.category.LAUNCHER' for c in a.findall('./intent-filter/category'))]
+          assert launchers==['com.hmoobgod.bfrevivedsync.JsonDiagnosticActivity'], launchers
+          print('Diagnostic package and single launcher verified; production activities absent.')
+          PY
