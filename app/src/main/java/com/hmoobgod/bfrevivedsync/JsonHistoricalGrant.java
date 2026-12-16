@@ -15,7 +15,7 @@ import android.os.SystemClock;
 public final class JsonHistoricalGrant {
     private static JsonDriveCooldown cooldown;
     private JsonHistoricalGrant(){}
-    private static synchronized JsonDriveCooldown cooldown(Context context)throws IOException {
+    static synchronized JsonDriveCooldown cooldown(Context context)throws IOException {
         if(cooldown==null){
             final SharedPreferences prefs=context.getApplicationContext().getSharedPreferences("bf_json_drive_cooldown_v1",Context.MODE_PRIVATE);
             cooldown=new JsonDriveCooldown(new JsonDriveCooldown.Store(){
