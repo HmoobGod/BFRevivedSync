@@ -1,0 +1,66 @@
+name: JSON Phase A unsigned diagnostic assembly
+on:
+  push:
+    branches: [r238-json-unsigned-build]
+    paths:
+      - '.github/workflows/json-phase-a-unsigned.yml'
+permissions:
+  contents: read
+jobs:
+  assemble:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+          cache-read-only: true
+      - name: Portable JSON Phase A tests
+        run: bash offline/ai/test-json-phase-a.sh
+      - name: Assemble unsigned historical diagnostic only
+        env:
+          BF_CI_CENTRAL_MIRROR: 'true'
+        run: gradle --no-daemon :app:assembleJsonDiagnostic
+      - name: Verify unsigned diagnostic package and isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(find app/build/outputs/apk/jsonDiagnostic -type f -name '*.apk')
+          test "${#files[@]}" -eq 1
+          apk="${files[0]}"
+          unzip -tq "$apk"
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          aapt="$(find "$sdk/build-tools" -type f -name aapt | sort -V | tail -1)"
+          apksigner="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          test -x "$aapt" && test -x "$apksigner"
+          "$aapt" dump badging "$apk" | grep "^package: name='com.hmoobgod.bfrevivedsync.jsondiagnostic'"
+          "$aapt" dump badging "$apk" | grep "^launchable-activity: name='com.hmoobgod.bfrevivedsync.JsonDiagnosticActivity'"
+          if "$apksigner" verify "$apk"; then echo 'Unexpected signed APK' >&2; exit 1; fi
+          python3 - "$apk" <<'PY'
+          import sys, zipfile, struct, pathlib, xml.etree.ElementTree as ET
+          p=pathlib.Path(sys.argv[1])
+          with zipfile.ZipFile(p) as z:
+              assert all(not (n.upper().startswith('META-INF/') and n.upper().endswith(('.RSA','.DSA','.EC','.SF'))) for n in z.namelist()), 'v1 signature'
+              assert 'AndroidManifest.xml' in z.namelist() and 'classes.dex' in z.namelist()
+          b=p.read_bytes()
+          e=b.rfind(b'PK\x05\x06')
+          assert e>=0
+          off=struct.unpack_from('<I',b,e+16)[0]
+          assert b[off-16:off]!=b'APK Sig Block 42', 'APK signing block present'
+          root=ET.parse('app/build/intermediates/merged_manifest/jsonDiagnostic/processJsonDiagnosticMainManifest/AndroidManifest.xml').getroot()
+          ns='{http://schemas.android.com/apk/res/android}'
+          activities=root.findall('./application/activity')
+          names=[a.get(ns+'name') for a in activities]
+          assert not any(n.endswith('.MainActivity') or n.endswith('.ArchiveOnlyActivity') for n in names)
+          print('Unsigned diagnostic assembly verified. No production activities.')
+          PY
+          sha256sum "$apk"
+          stat -c 'APK bytes: %s' "$apk"
+      # Public repository: no binary artifact upload, signing, release, or deployment.
