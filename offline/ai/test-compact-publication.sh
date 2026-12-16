@@ -45,3 +45,7 @@ PYTHONPATH=offline/ai python3 offline/ai/verify_change_anchor.py "$tmp/r196-anch
 # R197 matched retained-range grouping, capacity and fail-closed parity.
 javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/R197GroupedRetainedTest.java
 java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R197GroupedRetainedTest
+
+# R222 repeated large fictional publications, lost acknowledgement and cell cap.
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:offline/ai:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" offline/ai/com/hmoobgod/bfrevivedsync/R222RepeatedCapacityTest.java
+java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R222RepeatedCapacityTest
