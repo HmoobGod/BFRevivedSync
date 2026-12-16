@@ -1,0 +1,23 @@
+name: Synthetic remote intent recovery
+on:
+  push:
+    branches: [r253-remote-intent-regressions]
+    paths:
+      - '.github/workflows/json-remote-intent-regressions.yml'
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Full portable JSON regressions
+        run: bash offline/ai/test-json-phase-a.sh
+      # Synthetic provider only; no credentials, actual upload, APK or deployment.
