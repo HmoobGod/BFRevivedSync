@@ -40,6 +40,15 @@ public final class R196SegmentedAnchorTest {
         check(r.writes==0&&r.alloc==0);
         AiSegmentedPublicationTest.materialize(p,r);check(AiPackedBundle.verify(p.candidate,r).foreground);
         check(AiInventorySnapshot.compactSourceTables(current,p.candidate).equals(target));
+        // R224 negative-only prefilter: real current projection digest is the
+        // same value committed by the logical metadata and pointer.
+        String roster=R88Projection.digest(current.projection()),member=current.projection().get(0).get(4);
+        check(AiSegmentedBundle.mayMatchRoster(p.candidate,member,roster));
+        check(!AiSegmentedBundle.mayMatchRoster(p.candidate,prior.projection().get(0).get(4),R88Projection.digest(prior.projection())));
+        check(!AiSegmentedBundle.mayMatchRoster(p.candidate,member,hex('0')));
+        check(!AiSegmentedBundle.mayMatchRoster(p.candidate,hex('0'),roster));
+        refuse(()->AiSegmentedBundle.mayMatchRoster(Collections.emptyMap(),member,roster));
+        refuse(()->AiSegmentedBundle.mayMatchRoster(p.candidate,"invalid",roster));
         // R198: this descriptor comparison may only reject the unchanged path.
         check(AiSegmentedBundle.mayMatchMetadata(p.candidate,target.get("Metadata")));
         check(!AiSegmentedBundle.mayMatchMetadata(p.candidate,legacy.get("Metadata")));

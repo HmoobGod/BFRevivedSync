@@ -455,10 +455,12 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                     }
                     // Avoid allocating a second server-side JSON object tree in
                     // the same 192 MiB emulator heap for a wide contiguous proof.
-                    if(ranges.size()==1){
+                    if(!ranges.isEmpty()){
                         Matcher r=range(ranges.get(0));
-                        if(SheetsSnapshot.TAB.equals(r.group(1))&&last(r)-first(r)+1>R85HistoryRead.RAW_PAGE)
-                            return streamedLedger(ranges.get(0),r);
+                        if(SheetsSnapshot.TAB.equals(r.group(1))&&
+                            ((productionHeapPolicy&&ledger.size()>=R217HistoryScan.SEGMENTED_MIN_ROWS)||
+                             (ranges.size()==1&&last(r)-first(r)+1>R85HistoryRead.RAW_PAGE)))
+                            return streamedLedger(ranges);
                     }
                     return ok(ranges.isEmpty() ? metadata() : raw(ranges));
                 }
@@ -572,23 +574,32 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                 revision++;
             }
     }
-    private Reply streamedLedger(String cells,Matcher requested)throws JSONException,IOException{
-        int first=first(requested),last=last(requested);
-        recordLedgerRead((last-first+R85HistoryRead.RAW_PAGE)/R85HistoryRead.RAW_PAGE);
+    private Reply streamedLedger(List<String> ranges)throws JSONException,IOException{
+        int pages=0;
+        for(String cells:ranges){Matcher r=range(cells);require(SheetsSnapshot.TAB.equals(r.group(1)),"Mixed grid read");
+            if(last(r)>1)pages+=(last(r)-first(r)+R85HistoryRead.RAW_PAGE)/R85HistoryRead.RAW_PAGE;}
+        if(pages>0)recordLedgerRead(pages);
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
-        bytes.write(("{\"spreadsheetId\":"+JSONObject.quote(TRACKER)+",\"sheets\":[{\"properties\":{\"title\":"+
-            JSONObject.quote(SheetsSnapshot.TAB)+"},\"data\":[{\"startRow\":"+(first-1)+",\"startColumn\":0,\"rowData\":[").getBytes(StandardCharsets.UTF_8));
-        for(int row=first;row<=Math.min(last,ledger.size());row++){
-            if(row>first)bytes.write(',');
-            List<String> values=ledger.get(row-1);
-            if(row==first&&cells.equals(corruptRange)){
-                corruptRange=null;values=new ArrayList<>(values);values.set(0,"synthetic mismatch");
+        bytes.write(("{\"spreadsheetId\":"+JSONObject.quote(TRACKER)+",\"sheets\":[{\"properties\":"+
+            properties(SheetsSnapshot.TAB,1,12,ledgerRows()).toString()+",\"data\":[").getBytes(StandardCharsets.UTF_8));
+        boolean firstBlock=true;
+        for(String cells:ranges){
+            Matcher r=range(cells);int first=first(r),last=last(r);
+            if(!firstBlock)bytes.write(',');firstBlock=false;
+            bytes.write(("{\"startRow\":"+(first-1)+",\"startColumn\":0,\"rowData\":[").getBytes(StandardCharsets.UTF_8));
+            for(int row=first;row<=Math.min(last,ledger.size());row++){
+                if(row>first)bytes.write(',');
+                List<String> values=ledger.get(row-1);
+                if(row==first&&cells.equals(corruptRange)){
+                    corruptRange=null;values=new ArrayList<>(values);values.set(0,"synthetic mismatch");
+                }
+                JSONArray literal=new JSONArray();
+                for(String value:values)literal.put(value.isEmpty()?new JSONObject():new JSONObject().put("userEnteredValue",new JSONObject().put("stringValue",value)));
+                bytes.write(new JSONObject().put("values",literal).toString().getBytes(StandardCharsets.UTF_8));
             }
-            JSONArray literal=new JSONArray();
-            for(String value:values)literal.put(value.isEmpty()?new JSONObject():new JSONObject().put("userEnteredValue",new JSONObject().put("stringValue",value)));
-            bytes.write(new JSONObject().put("values",literal).toString().getBytes(StandardCharsets.UTF_8));
+            bytes.write("]}".getBytes(StandardCharsets.UTF_8));
         }
-        bytes.write("]}]}]}".getBytes(StandardCharsets.UTF_8));
+        bytes.write("]}]}".getBytes(StandardCharsets.UTF_8));
         Reply result=ok(new JSONObject());result.streamedBody=bytes.toByteArray();return result;
     }
 

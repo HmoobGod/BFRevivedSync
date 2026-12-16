@@ -8,7 +8,7 @@ import java.util.*;
  * private fork of the digest only; publish that fork after the entire literal
  * response envelope, range and trailing bytes have passed validation. */
 final class R217HistoryScan {
-    static final int WIDE=2*R85HistoryRead.RAW_PAGE, MIN_GRID=50000;
+    static final int WIDE=2*R85HistoryRead.RAW_PAGE, MIN_GRID=50000, SEGMENTED_MIN_ROWS=200000;
     private static void require(boolean ok)throws IOException{
         if(!ok)throw new IOException("Invalid literal history response");
     }

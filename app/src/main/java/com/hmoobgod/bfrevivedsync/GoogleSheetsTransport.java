@@ -330,7 +330,9 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         AiStageJson.require(segmentedFixture&&checkpoint!=null,"segmented unchanged fixture binding");
         R80BulkIndex.LocalCheckpoint original=new R80BulkIndex.LocalCheckpoint(checkpoint,trackerId,scope);
         R80BulkIndex index=original.index;
-        AiStageJson.require(index.canReuseProjection(R88Projection.digest(index.projection()),index.version()),"segmented unchanged checkpoint unverified");
+        List<List<String>> projection=index.projection();
+        String rosterDigest=R88Projection.digest(projection);
+        AiStageJson.require(index.canReuseProjection(rosterDigest,index.version()),"segmented unchanged checkpoint unverified");
         AiStageSheetsBackend backend=foregroundStageBackend(AiStageJson.digest(checkpoint),index);
         int pointer=AiForegroundStage.pointerId(backend.inspectFresh().grids);
         try(AiStageSheetsBackend.CompactReadSession reader=backend.compactForegroundPreviewReader(dir,pointer)){
@@ -338,6 +340,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
             if(!AiSegmentedBundle.LIVE_VERSION.equals(manifest.get("schema")))return null;
             long previousRevision=AiCompactBundle.num(manifest.get("source_revision"));
             AiStageJson.require(previousRevision>0&&previousRevision<=before.revision,"segmented unchanged source revision");
+            if(!AiSegmentedBundle.mayMatchRoster(manifest,projection.get(0).get(4),rosterDigest))return null;
             Map<String,List<List<String>>> tables=AiForegroundStage.metadataAt(AiInventorySnapshot.foregroundTables(index),previousRevision);
             // Reject impossible unchanged candidates before full source and prior-grid scans.
             // The caller must use previewSegmented for a new plan, which independently
@@ -690,6 +693,10 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     }
 
     private boolean exactLedger(R80BulkIndex index)throws IOException{
+        // Current-scale private segmented proofs need only the ordered digest,
+        // not materialized page rows. Keep smaller and legacy paths unchanged.
+        if(segmentedFixture&&observedRevisions&&index.lastRow()>=R217HistoryScan.SEGMENTED_MIN_ROWS)
+            return exactStreamedLedger(index);
         R80BulkIndex.HistoryProof proof=new R80BulkIndex.HistoryProof();
         if(observedRevisions)visitLiteralHistory(proof::observe);
         else PagedSheetRead.visit(gridRows(),R85HistoryRead.RAW_PAGE,
@@ -698,9 +705,12 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     }
 
     private boolean exactCachedLedger(R80BulkIndex index)throws IOException{
-        // Only the cached read-only proof uses wider contiguous ranges. Small
-        // histories, private segmented writer and all write/recovery scans retain their policy.
+        // Legacy cached proof retains its original policy; the exactLedger
+        // dispatcher also supports large private segmented proofs.
         if(index.lastRow()<R217HistoryScan.MIN_GRID||segmentedFixture||readOnly||!observedRevisions)return exactLedger(index);
+        return exactStreamedLedger(index);
+    }
+    private boolean exactStreamedLedger(R80BulkIndex index)throws IOException{
         int count=gridRows();
         return R217HistoryScan.scan(count,page->{
             String fields="spreadsheetId,sheets(properties(title),data(startRow,startColumn,rowData(values(userEnteredValue))))";

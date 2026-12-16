@@ -20,6 +20,13 @@ final class AiSegmentedBundle {
     static boolean isPacked(Object schema){return isSegmented(schema)||AiPackedBundle.VERSION.equals(schema); }
     /** Negative-only prefilter. A matching descriptor proves nothing about
      * remote contents or ownership; the full stable literal proof remains mandatory. */
+    // Both values are from the locally verified projection. A match is never
+    // sufficient to reuse a publication: metadata, full source and table proofs follow.
+    static boolean mayMatchRoster(Map<?,?> manifest,String membership,String roster)throws IOException{
+        require(validHash(membership)&&validHash(roster),"local roster identity");
+        return hash(manifest.get("membership_sha256")).equals(membership)
+            &&hash(manifest.get("roster_sha256")).equals(roster);
+    }
     static boolean mayMatchMetadata(Map<?,?> manifest,List<List<String>> expected)throws IOException{
         Map<?,?> found=null;
         for(Object value:list(manifest.get("tables"))){

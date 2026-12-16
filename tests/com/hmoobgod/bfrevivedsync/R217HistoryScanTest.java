@@ -47,6 +47,14 @@ public final class R217HistoryScanTest {
         R80BulkIndex.HistoryProof padded=R217HistoryScan.scan(4,p->{p.row(SheetsSnapshot.HEADER);p.row(Collections.singletonList("id"));p.row(Collections.emptyList());p.position(0,0);});
         List<String> literal=new ArrayList<>(Collections.nCopies(12,""));literal.set(0,"id");R80BulkIndex.HistoryProof original=new R80BulkIndex.HistoryProof();original.observe(literal);
         check(padded.rows()==2&&padded.digestHex().equals(original.digestHex()));
+        // R224: current-size private segmented proof covers the entire allocated
+        // grid and all literal rows, including empty trailing pages.
+        int large=229661,physical=250000;R80BulkIndex.HistoryProof largeExpected=new R80BulkIndex.HistoryProof();
+        for(int i=2;i<=large;i++)largeExpected.observe(row(i));
+        starts.clear();R80BulkIndex.HistoryProof largeActual=R217HistoryScan.scan(physical,p->{starts.add(p.first);serve(p,large);});
+        check(starts.size()==25&&starts.get(24)==240001);check(largeActual.rows()==large&&largeActual.digestHex().equals(largeExpected.digestHex()));
+        starts.clear();largeActual=R217HistoryScan.scan(physical,p->{starts.add(p.first);if(starts.size()==1){serve(p,large);throw new PagedSheetRead.TooLarge();}serve(p,large);});
+        check(starts.size()==51&&starts.get(1)==1);check(largeActual.rows()==large&&largeActual.digestHex().equals(largeExpected.digestHex()));
         R80BulkIndex.HistoryProof fork=expected.fork();fork.observe(row(count+1));check(expected.rows()==count&&fork.rows()==count+1&&!expected.digestHex().equals(fork.digestHex()));
         System.out.println("R217 streamed proof: "+checks+" assertions PASS; "+count+" rows; 14 successful contiguous reads vs 27 single 5000-row reads; identical ordered digest; bounded failures discard fork and reread.");
     }
