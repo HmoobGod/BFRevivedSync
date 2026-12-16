@@ -31,6 +31,12 @@ android {
     buildFeatures { buildConfig true }
     buildTypes {
         debug { applicationIdSuffix '.diagnostic' }
+        // Isolated historical JSON diagnostic; no production launcher in its manifest.
+        jsonDiagnostic {
+            initWith debug
+            applicationIdSuffix '.jsondiagnostic'
+            manifestPlaceholders = [appLabel: 'BF Sync Historical JSON Diagnostic']
+        }
         captureOnly {
             initWith debug
             applicationIdSuffix '.capture'
