@@ -30,7 +30,7 @@ public final class JsonDriveReadTransportTest {
     static final class Harness {
         int opens; Mock last; int status=200;byte[] bytes=PAYLOAD;String encoding,length,retry,token="fixture-token";int guards;int cancelAt=Integer.MAX_VALUE;
         JsonDriveReadTransport session(int requests,long budget)throws Exception {
-            return new JsonDriveReadTransport(Collections.singletonList(TrackerGrant.SCOPE),Collections.singletonList(new JsonDriveReadTransport.Descriptor(ID,hash(PAYLOAD),PAYLOAD.length)),()->token,()->{if(++guards>=cancelAt)throw new IOException("cancelled");},url->{check(url.toString().equals("https://www.googleapis.com/drive/v3/files/"+ID+"?alt=media"));opens++;last=new Mock(url);last.bytes=bytes;last.status=status;last.encoding=encoding;last.length=length;last.retry=retry;return last;},requests,budget);
+            return new JsonDriveReadTransport(Collections.singletonList(TrackerGrant.SCOPE),Collections.singletonList(new JsonDriveReadTransport.Descriptor(ID,hash(PAYLOAD),PAYLOAD.length)),()->token,()->{if(++guards>=cancelAt)throw new IOException("cancelled");},url->{check(url.toString().equals("https://www.googleapis.com/drive/v3/files/"+ID+"?alt=media"));opens++;last=new Mock(url);last.bytes=bytes;last.status=status;last.encoding=encoding;last.length=length;last.retry=retry;return last;},requests,budget,new SheetsRateLimit.Window(()->0L,()->0L));
         }
     }
     public static void main(String[] args)throws Exception {

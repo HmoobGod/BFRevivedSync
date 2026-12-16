@@ -44,6 +44,11 @@ public final class JsonDriveReadTransport {
     private final ConnectionFactory connections;
     private final int requestBudget;
     private final long byteBudget;
+    private final SheetsRateLimit.Window quota;
+    private static final long START_NANOS = System.nanoTime();
+    // Shared by default sessions in this process; reopening does not clear backoff.
+    static final SheetsRateLimit.Window QUOTA = new SheetsRateLimit.Window(
+        () -> Math.max(0L, (System.nanoTime()-START_NANOS)/1000000L), System::currentTimeMillis);
     private int requests;
     private long reservedBytes;
     // The session is deliberately stopped after any HTTP/transport failure.
@@ -55,7 +60,11 @@ public final class JsonDriveReadTransport {
     }
     JsonDriveReadTransport(Collection<String> scopes, Collection<Descriptor> approvedFiles, Token token, Guard guard,
                            ConnectionFactory connections, int requestBudget, long byteBudget) {
-        if (scopes == null || scopes.size() != 1 || !scopes.contains(TrackerGrant.SCOPE)
+        this(scopes,approvedFiles,token,guard,connections,requestBudget,byteBudget,QUOTA);
+    }
+    JsonDriveReadTransport(Collection<String> scopes, Collection<Descriptor> approvedFiles, Token token, Guard guard,
+                           ConnectionFactory connections, int requestBudget, long byteBudget, SheetsRateLimit.Window quota) {
+        if (quota == null || scopes == null || scopes.size() != 1 || !scopes.contains(TrackerGrant.SCOPE)
             || approvedFiles == null || approvedFiles.isEmpty() || approvedFiles.size() > 4097
             || token == null || guard == null || connections == null || requestBudget <= 0 || requestBudget > MAX_REQUESTS
             || byteBudget <= 0 || byteBudget > MAX_READ_BYTES) throw new IllegalArgumentException("Explicit restricted JSON read session required");
@@ -63,7 +72,7 @@ public final class JsonDriveReadTransport {
             if (d == null || files.put(d.fileId,d) != null) throw new IllegalArgumentException("Duplicate or missing approved file");
         }
         this.token=token; this.guard=guard; this.connections=connections;
-        this.requestBudget=requestBudget; this.byteBudget=byteBudget;
+        this.requestBudget=requestBudget; this.byteBudget=byteBudget; this.quota=quota;
     }
     public synchronized int requests() { return requests; }
     public synchronized long reservedBytes() { return reservedBytes; }
@@ -71,6 +80,8 @@ public final class JsonDriveReadTransport {
         Descriptor d=files.get(fileId);
         if (d==null || stopped) throw new IOException("JSON read not approved or session stopped");
         if (requests>=requestBudget || d.bytes>byteBudget-reservedBytes) throw new IOException("JSON read budget exhausted");
+        // Check before obtaining a token or reserving any budget. No implicit retry.
+        try { quota.check(); } catch (SheetsRateLimit e) { throw new IOException("Drive retry window active",e); }
         guard.check();
         // Reserve before network I/O: repeated failures must not bypass the limits.
         requests++; reservedBytes+=d.bytes;
@@ -85,7 +96,14 @@ public final class JsonDriveReadTransport {
             c.setRequestProperty("Authorization","Bearer "+auth);
             c.setRequestProperty("Accept","application/json"); c.setRequestProperty("Accept-Encoding","identity");
             int code=c.getResponseCode();
-            if (code!=200) throw new HttpFailure(code,c.getHeaderField("Retry-After")!=null);
+            if (code!=200) {
+                String retry=c.getHeaderField("Retry-After");
+                if (code==429 || code==500 || code==502 || code==503 || code==504 || retry!=null) {
+                    // Bound untrusted header work and default to a pause if malformed.
+                    quota.record(retry!=null && retry.length()<=128 ? retry : null);
+                }
+                throw new HttpFailure(code,retry!=null);
+            }
             String encoding=c.getContentEncoding();
             if (encoding!=null && !encoding.equalsIgnoreCase("identity")) throw new IOException("Unexpected Drive encoding");
             String length=c.getHeaderField("Content-Length");
