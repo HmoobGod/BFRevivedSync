@@ -10,6 +10,7 @@ public final class JsonDiagnosticPlanTest {
     static JsonDiagnosticPlan decode(Map<String,Object> p)throws IOException{return JsonDiagnosticPlan.decode(AiStageJson.encode(p));}
     public static void main(String[] args)throws Exception{
         JsonHistoricalQueryTest.FixtureQuery f=new JsonHistoricalQueryTest.FixtureQuery();JsonHistoricalQuery.Result r=f.open().findExactAsciiName("test unit");Map<String,Object> p=plan(f,r);JsonDiagnosticPlan d=decode(p);d.verify(r);d.verifyBinding(f.open());ok("plan and exact result digest");
+        check(d.matchesPin(sha(AiStageJson.encode(p)))&&!d.matchesPin(null)&&!d.matchesPin("")&&!d.matchesPin(String.join("",Collections.nCopies(64,"0"))));ok("independent plan pin required");
         List<String> scopes=Collections.singletonList(TrackerGrant.SCOPE);check(d.pickedExactly(scopes,d.pickerIds()));ok("exact file set");
         List<String> rev=new ArrayList<>(d.approved);Collections.reverse(rev);check(d.pickedExactly(scopes,String.join(",",rev)));ok("picker order independent");
         check(!d.pickedExactly(scopes,null)&&!d.pickedExactly(scopes,ROOT));ok("missing picker IDs refused");

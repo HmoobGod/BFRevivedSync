@@ -34,6 +34,8 @@ android {
         // Isolated historical JSON diagnostic; no production launcher in its manifest.
         jsonDiagnostic {
             initWith debug
+            // Explicitly unsigned until the owner authorizes a diagnostic certificate.
+            signingConfig = null
             applicationIdSuffix '.jsondiagnostic'
             manifestPlaceholders = [appLabel: 'BF Sync Historical JSON Diagnostic']
         }

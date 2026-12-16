@@ -32,6 +32,8 @@ final class JsonDiagnosticPlan {
         Map<?,?> c=object(m.get("expected_counts"),"Current roster","Unit builds","Unit details","Equipment","Squads");Map<String,Long> counts=new TreeMap<>();for(Object k:c.keySet())counts.put((String)k,number(c.get(k),0,500000));require(counts.get("Current roster")>0&&counts.get("Current roster").equals(counts.get("Unit builds")),"expected copy counts");
         return new JsonDiagnosticPlan(root,hash(m.get("inner_sha256")),number(m.get("revision"),1,Long.MAX_VALUE),name,AiStageJson.digest(raw),trusted,approved,counts,hash(m.get("result_sha256")));
     }
+    /** External checkpoint pin must be supplied separately, not copied from imported plan. */
+    boolean matchesPin(String expected){return expected!=null&&AiStageJson.validHash(expected.trim())&&sha.equals(expected.trim());}
     /** Exact set returned by the Picker, no extra/missing IDs or duplicates. */
     boolean pickedExactly(Collection<String> scopes,String picked){
         if(scopes==null||scopes.size()!=1||!scopes.contains(TrackerGrant.SCOPE)||picked==null||picked.length()>14000)return false;
