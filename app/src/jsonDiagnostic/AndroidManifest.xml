@@ -2,6 +2,7 @@
     <application>
         <activity android:name=".MainActivity" tools:node="remove" />
         <activity android:name=".ArchiveOnlyActivity" tools:node="remove" />
+        <activity android:name=".JsonCasDiagnosticActivity" android:exported="false" />
         <activity android:name=".JsonDiagnosticActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
