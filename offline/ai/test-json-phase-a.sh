@@ -12,3 +12,7 @@ java -Xmx32m -cp "$tmp" com.hmoobgod.bfrevivedsync.JsonDriveCooldownTest
 java -Xmx32m -cp "$tmp" com.hmoobgod.bfrevivedsync.JsonHistoricalQueryTest
 
 java -Xmx32m -cp "$tmp" com.hmoobgod.bfrevivedsync.JsonDiagnosticPlanTest
+
+# Diagnostic-only CAS protocol: host synthetic HTTPS, no real credentials.
+javac --release 8 -sourcepath app/src/main/java -cp "$tmp" -d "$tmp" app/src/jsonDiagnostic/java/com/hmoobgod/bfrevivedsync/JsonDisposableCas.java tests/com/hmoobgod/bfrevivedsync/JsonDisposableCasTest.java
+java -Xmx32m -cp "$tmp" com.hmoobgod.bfrevivedsync.JsonDisposableCasTest
