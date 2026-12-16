@@ -1,6 +1,7 @@
 package com.hmoobgod.bfrevivedsync;
 
 import java.io.IOException;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import static com.hmoobgod.bfrevivedsync.AiStageJson.*;
@@ -26,22 +27,35 @@ final class AiPackedDetails {
         if(first){require(row.equals(HEADER),"packed detail header");return "HEADER";}
         require(R90Fast.id(row.get(0)),"packed copy identity");return row.get(0);
     }
-    private static List<String> pieces(byte[] payload)throws IOException{
-        List<String> parts=new ArrayList<>();for(int pos=0;pos<payload.length;){int end=Math.min(pos+PART_BYTES,payload.length);
-            while(end<payload.length&&(payload[end]&0xc0)==0x80)end--;
-            require(end>pos,"packed UTF8 boundary");parts.add(new String(payload,pos,end-pos,StandardCharsets.UTF_8));pos=end;}
-        return parts;
-    }
-    private static void flush(List<List<String>> out,String key,List<List<String>> group)throws IOException{
-        if(group.isEmpty())return;byte[] payload=encode(group);require(payload.length<=MAX_GROUP_BYTES,"packed group bytes");int i=0;
-        for(String part:pieces(payload)){out.add(Collections.unmodifiableList(Arrays.asList(key,Integer.toString(i++),part)));require((long)out.size()*3<=MAX_CELLS,"packed physical cells");}
+    /** Hold only the current canonical group. Reuse the exact row bytes
+     * already committed to the logical digest instead of encoding rows twice. */
+    private static final class GroupBuffer extends ByteArrayOutputStream {
+        private int rows;
+        void add(byte[] raw)throws IOException{
+            long size=(long)count+raw.length+2; // next delimiter and closing bracket
+            require(rows<MAX_GROUP_ROWS&&size<=MAX_GROUP_BYTES,"packed group bound");
+            write(rows++==0?'[':',');write(raw,0,raw.length);
+        }
+        void flushTo(List<List<String>> out,String key)throws IOException{
+            if(rows==0)return;
+            write(']');require(count<=MAX_GROUP_BYTES,"packed group bytes");
+            int i=0;
+            for(int pos=0;pos<count;){int end=Math.min(pos+PART_BYTES,count);
+                while(end<count&&(buf[end]&0xc0)==0x80)end--;
+                require(end>pos,"packed UTF8 boundary");
+                String part=new String(buf,pos,end-pos,StandardCharsets.UTF_8);
+                out.add(Collections.unmodifiableList(Arrays.asList(key,Integer.toString(i++),part)));
+                require((long)out.size()*3<=MAX_CELLS,"packed physical cells");pos=end;
+            }
+            reset();rows=0;
+        }
     }
     static Packed pack(Iterable<List<String>> logical)throws IOException{
-        List<List<String>> out=new ArrayList<>();out.add(PHYSICAL_HEADER);List<List<String>> group=new ArrayList<>();HashRows h=new HashRows();Set<String> seen=new HashSet<>();String prev=null;long bytes=2;
+        List<List<String>> out=new ArrayList<>();out.add(PHYSICAL_HEADER);GroupBuffer group=new GroupBuffer();HashRows h=new HashRows();Set<String> seen=new HashSet<>();String prev=null;
         for(List<String> row:logical){String k=key(row,h.rows==0);byte[] raw=encode(row);h.add(raw);
-            if(!k.equals(prev)){flush(out,prev,group);require(seen.size()<MAX_GROUPS+1&&seen.add(k),"duplicate packed group");group.clear();prev=k;bytes=2;}
-            bytes+=raw.length+(group.isEmpty()?0:1);require(group.size()<MAX_GROUP_ROWS&&bytes<=MAX_GROUP_BYTES,"packed group bound");group.add(new ArrayList<>(row));}
-        require(h.rows>0,"empty packed detail");flush(out,prev,group);return new Packed(out,h.rows,h.finish());
+            if(!k.equals(prev)){group.flushTo(out,prev);require(seen.size()<MAX_GROUPS+1&&seen.add(k),"duplicate packed group");prev=k;}
+            group.add(raw);}
+        require(h.rows>0,"empty packed detail");group.flushTo(out,prev);return new Packed(out,h.rows,h.finish());
     }
     private static void decode(String key,List<String> parts,Decoder decoder,HashRows logical,int count,Sink sink)throws IOException{
         if(parts.isEmpty())return;String payload=String.join("",parts);byte[] raw=payload.getBytes(StandardCharsets.UTF_8);require(raw.length<=MAX_GROUP_BYTES,"packed group bytes");

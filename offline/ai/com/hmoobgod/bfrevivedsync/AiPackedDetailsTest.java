@@ -6,6 +6,49 @@ import static com.hmoobgod.bfrevivedsync.AiStageJson.*;
 /** Pure Java codec parity; Android's actual parser is separately instrumented. */
 public final class AiPackedDetailsTest {
     static void check(boolean ok)throws IOException{require(ok,"R149 packed assertion");}
+    // Generate rows lazily at the current account scale. Independently encode
+    // each complete group using the original canonical list encoder, and compare
+    // every physical part and both digests without retaining a second full table.
+    private static List<String> scaleRow(int copy,int field){
+        String text=field==0?"quote\"\\\n🦋":"";
+        return Arrays.asList(Integer.toString(copy),"field"+field,text,copy<=3561?"LAST_RECORDED":"HISTORICAL_LAST_RECORDED","10","fixture");
+    }
+    private static void refuse(Iterable<List<String>> rows)throws Exception{
+        try{AiPackedDetails.pack(rows);throw new AssertionError("invalid packed input accepted");}catch(IOException expected){}
+    }
+    private static void currentScale()throws Exception{
+        final int copies=9139,fields=28;
+        Iterable<List<String>> logical=()->new Iterator<List<String>>(){
+            int pos=-1;
+            public boolean hasNext(){return pos<copies*fields;}
+            public List<String> next(){if(!hasNext())throw new NoSuchElementException();int n=pos++;return n<0?AiCompactDetails.HEADER:scaleRow(n/fields+1,n%fields);}
+        };
+        AiPackedDetails.Packed packed=AiPackedDetails.pack(logical);
+        check(packed.logicalRows==1+copies*fields);
+        AiCompactDetails.HashRows hash=new AiCompactDetails.HashRows();int physical=1;
+        for(int id=0;id<=copies;id++){
+            List<List<String>> group=new ArrayList<>();
+            if(id==0)group.add(AiCompactDetails.HEADER);else for(int f=0;f<fields;f++)group.add(scaleRow(id,f));
+            for(List<String> row:group)hash.add(encode(row));
+            byte[] raw=encode(group);int part=0;
+            for(int start=0;start<raw.length;){int end=Math.min(start+AiPackedDetails.PART_BYTES,raw.length);
+                while(end<raw.length&&(raw[end]&0xc0)==0x80)end--;
+                check(packed.rows.get(physical++).equals(Arrays.asList(id==0?"HEADER":Integer.toString(id),Integer.toString(part++),new String(raw,start,end-start,java.nio.charset.StandardCharsets.UTF_8))));start=end;}
+        }
+        check(physical==packed.rows.size()&&hash.finish().equals(packed.logicalSha));
+        check(AiStagePlan.tableDigest(packed.rows).equals(packed.physicalSha));
+        // Row cap, byte cap, duplicate disjoint group and malformed UTF-16.
+        List<List<String>> edge=new ArrayList<>();edge.add(AiCompactDetails.HEADER);
+        for(int i=0;i<AiCompactDetails.MAX_GROUP_ROWS;i++)edge.add(scaleRow(1,i));
+        check(AiPackedDetails.pack(edge).logicalRows==AiCompactDetails.MAX_GROUP_ROWS+1);
+        edge.add(scaleRow(1,9999));refuse(edge);
+        String large=String.join("",Collections.nCopies(20000,"x"));edge.clear();edge.add(AiCompactDetails.HEADER);
+        for(int i=0;i<106;i++)edge.add(Arrays.asList("1","field"+i,large,"UNKNOWN","",""));refuse(edge);
+        refuse(Arrays.asList(AiCompactDetails.HEADER,scaleRow(1,0),scaleRow(2,0),scaleRow(1,1)));
+        refuse(Arrays.asList(AiCompactDetails.HEADER,Arrays.asList("1","bad",String.valueOf((char)0xd800),"UNKNOWN","","")));
+        refuse(Collections.emptyList());
+        System.out.println("R225 current-scale logical="+packed.logicalRows+" physical="+packed.rows.size()+" logical_sha="+packed.logicalSha+" physical_sha="+packed.physicalSha+" exact parts and limits PASS");
+    }
     public static void main(String[] args)throws Exception{
         String id="9007199254740993";
         List<List<String>> rows=Arrays.asList(AiCompactDetails.HEADER,
@@ -28,6 +71,7 @@ public final class AiPackedDetailsTest {
         // An otherwise equivalent parsed group with whitespace is noncanonical.
         List<List<String>> spaced=new ArrayList<>(p.rows);String header=spaced.get(1).get(2);spaced.set(1,Arrays.asList("HEADER","0"," "+header));
         try{AiPackedDetails.verify(spaced,p.logicalRows,p.logicalSha,digest(encode(spaced)),json->lookup.group(json.trim()),null);throw new AssertionError("noncanonical JSON accepted");}catch(IOException expected){}
+        currentScale();
         System.out.println("R149 packed Java/Python canonical parity, round trip and corrupt part rejection PASS (host decoder fixture; Android parser pending)");
     }
 }
