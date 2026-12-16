@@ -1,0 +1,48 @@
+name: JSON disposable conditional media compile and regression
+on:
+  push:
+    branches: [r250-disposable-cas-compile]
+    paths:
+      - '.github/workflows/json-disposable-cas-compile.yml'
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+          cache-read-only: true
+      - name: Full portable JSON Phase A regressions
+        run: bash offline/ai/test-json-phase-a.sh
+      - name: Compile native diagnostic and unchanged debug entry points
+        env:
+          BF_CI_CENTRAL_MIRROR: 'true'
+        run: gradle --no-daemon :app:compileJsonDiagnosticJavaWithJavac :app:compileDebugJavaWithJavac
+      - name: Verify merged diagnostic isolation
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root=ET.parse('app/build/intermediates/merged_manifest/jsonDiagnostic/processJsonDiagnosticMainManifest/AndroidManifest.xml').getroot()
+          ns='{http://schemas.android.com/apk/res/android}'
+          assert root.get('package')=='com.hmoobgod.bfrevivedsync.jsondiagnostic'
+          activities=root.findall('./application/activity')
+          names=[a.get(ns+'name','') for a in activities]
+          assert not any(n.endswith('.MainActivity') or n.endswith('.ArchiveOnlyActivity') for n in names)
+          cas=[a for a in activities if a.get(ns+'name','').endswith('.JsonCasDiagnosticActivity')]
+          assert len(cas)==1 and cas[0].get(ns+'exported')=='false'
+          assert not cas[0].findall('intent-filter')
+          launchers=[a for a in activities if any(c.get(ns+'name')=='android.intent.category.LAUNCHER' for c in a.findall('intent-filter/category'))]
+          assert len(launchers)==1 and launchers[0].get(ns+'name','').endswith('.JsonDiagnosticActivity')
+          print('PASS single historical launcher; non-exported disposable screen; no production activities')
+          PY
+      # No signing, APK assembly, network acceptance, artifact upload or deployment.
