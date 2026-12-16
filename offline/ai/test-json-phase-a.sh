@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+PYTHONPATH=offline/ai python3 -m unittest discover -s offline/ai -p test_grouped_verify.py -v
+javac --release 8 -sourcepath app/src/main/java -d "$tmp" tests/com/hmoobgod/bfrevivedsync/JsonDriveReadTransportTest.java
+java -Xmx32m -cp "$tmp" com.hmoobgod.bfrevivedsync.JsonDriveReadTransportTest
