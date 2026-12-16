@@ -213,6 +213,24 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         ledger.addAll(R151PackedLedgerFixture.tail());require(ledger.size()==R151PackedLedgerFixture.ROWS,"packed scale source rows");revision=R151PackedLedgerFixture.REVISION;
         R80BulkIndex index=R151PackedLedgerFixture.index(ledger,true);roster=new ArrayList<>(index.projection());return index.encodeCheckpoint(TRACKER);
     }
+    synchronized Map<String,Object> seedCurrentScalePrior(byte[][] checkpoint)throws IOException{
+        require(TrackerBinding.PRIVATE_ACCEPTANCE&&foreground!=null&&observedRevisions&&ledger.size()==1&&roster.isEmpty(),"current scale fixture");
+        int tailSize=R223CurrentLedgerFixture.tail().size();ledger.clear();ledger.addAll(R223CurrentLedgerFixture.prior(tailSize));
+        allocatedLedgerRows=R223CurrentLedgerFixture.GRID_ROWS;revision=R223CurrentLedgerFixture.OLD_REVISION;productionHeapPolicy=true;
+        R80BulkIndex index=R223CurrentLedgerFixture.index(ledger,revision);roster=new ArrayList<>(index.projection());
+        while(roster.size()<R223CurrentLedgerFixture.TOTAL+2)roster.add(R88Projection.blank());
+        checkpoint[0]=index.encodeCheckpoint(TRACKER);Map<String,Object> pointer=installPackedLegacyPrior(AiInventorySnapshot.verifiedTables(index),AiStageJson.digest(checkpoint[0]),revision,true);
+        long occupied=(long)allocatedLedgerRows*12+(long)roster.size()*R88Projection.WIDTH+4;
+        for(AiStagePlan.Grid g:foreground.grids.values())occupied+=(long)g.rows*g.cols;
+        require(occupied<R223CurrentLedgerFixture.CELLS,"current scale filler budget");packedScaleFiller=(int)(R223CurrentLedgerFixture.CELLS-occupied);return pointer;
+    }
+    synchronized byte[] advanceCurrentScaleSource(boolean second)throws IOException{
+        require(TrackerBinding.PRIVATE_ACCEPTANCE&&packedScaleFiller>0&&revision==(second?R223CurrentLedgerFixture.REVISION:R223CurrentLedgerFixture.OLD_REVISION),"current scale transition");
+        ledger.addAll(second?R223CurrentLedgerFixture.secondTail():R223CurrentLedgerFixture.tail());
+        require(ledger.size()<=allocatedLedgerRows&&(second||ledger.size()==R223CurrentLedgerFixture.ROWS),"current scale source rows");
+        revision=second?490:R223CurrentLedgerFixture.REVISION;
+        R80BulkIndex index=R223CurrentLedgerFixture.index(ledger,revision);roster=new ArrayList<>(index.projection());return index.encodeCheckpoint(TRACKER);
+    }
     // Seed an already-published fictional generation; all subsequent reads
     // and writes go through the actual Android transport. No remote I/O.
     /** Metadata-only fixture: leave exactly the requested free physical cells. */

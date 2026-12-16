@@ -128,3 +128,7 @@ java -Xmx64m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R217HistoryScanTest
 # R218 read-only capacity diagnostic arithmetic; admission still counts all grids.
 javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R218CapacityTest.java
 java -Xmx64m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R218CapacityTest
+
+# R223 current-inventory scale: fixed pre-optimization table digests across membership changes.
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R223CurrentLedgerFixture.java
+java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R223CurrentLedgerFixture

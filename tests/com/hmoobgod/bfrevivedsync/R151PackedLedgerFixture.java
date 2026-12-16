@@ -9,7 +9,7 @@ final class R151PackedLedgerFixture {
     static final int ROWS=162534, GRID_ROWS=163392, OLD_CURRENT=3345, OLD_TOTAL=5867, CURRENT=2267, TOTAL=6180;
     static final long CELLS=9388334L, OLD_REVISION=294, REVISION=334;
     static final long AT=1796710000000L;
-    private static ProvisionalUnitSnapshot snapshot(int first,int last,long at,boolean dense,boolean flag)throws IOException{
+    static ProvisionalUnitSnapshot snapshot(int first,int last,long at,boolean dense,boolean flag)throws IOException{
         List<R73BulkData.Record> records=new ArrayList<>();
         for(int i=first;i<=last;i++){
             Map<String,String> fields=new TreeMap<>();fields.put("unit_id","123");fields.put("level",dense?"149":"150");if(dense){fields.put("name","Synthetic Unit "+(i%250));fields.put("omni_boost","3");}

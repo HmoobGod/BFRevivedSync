@@ -62,7 +62,7 @@ test_methods=(
     retainsAndClearsSessionAfterProcessRestart
 )
 if [[ "$variant" == privateAcceptance ]]; then
-    test_methods=(privateAcceptanceRejectsOtherWorkbooksBeforeWrites privateSyncRecoversCoalescedRevisionsAndExistingGrids privateObservedPublicationFinishes4079CopiesAnd122Chunks privatePendingPublicationRecoversUntouchedRanges privateGroupedRetainedUsesExactNativeWire privateProjectionHandoffRecoversDelayedRevision privateCompactForegroundUsesExactLedgerAndAllocation privatePackedForegroundUsesExactLedgerAndAllocation privateSegmentedForegroundUsesExactLedgerAndAllocation privateSegmentedLifecycleRecovery privateCapacityPreflightRefusesBeforeLedgerAppend privateLiteralLedgerArchiveReadOnly privateCleanupReadinessUsesGetOnlyNativeEvidence privatePackedProductionScale privateSegmentedProductionScale privateSegmentedLifecycleScale privateCombinedProductionRecovery)
+    test_methods=(privateAcceptanceRejectsOtherWorkbooksBeforeWrites privateSyncRecoversCoalescedRevisionsAndExistingGrids privateObservedPublicationFinishes4079CopiesAnd122Chunks privatePendingPublicationRecoversUntouchedRanges privateGroupedRetainedUsesExactNativeWire privateProjectionHandoffRecoversDelayedRevision privateCompactForegroundUsesExactLedgerAndAllocation privatePackedForegroundUsesExactLedgerAndAllocation privateSegmentedForegroundUsesExactLedgerAndAllocation privateSegmentedLifecycleRecovery privateCapacityPreflightRefusesBeforeLedgerAppend privateLiteralLedgerArchiveReadOnly privateCleanupReadinessUsesGetOnlyNativeEvidence privatePackedProductionScale privateSegmentedProductionScale privateSegmentedLifecycleScale privateCurrentSegmentedLifecycleScale privateCombinedProductionRecovery)
 fi
 
 if [[ "$variant" == captureOnly ]]; then test_methods=(captureOnlyProfileAndVerifiedExport); fi
@@ -83,6 +83,7 @@ for method in "${test_methods[@]}"; do
     if [[ "$method" == productionSizedLiteralLedgerBenchmark || "$method" == compactReaderUsesBoundedLiteralTransport || "$method" == compactWriterRecoversAllocationAndPointer ]]; then limit=600; fi
     if [[ "$method" == privateCompactForegroundUsesExactLedgerAndAllocation || "$method" == privatePackedForegroundUsesExactLedgerAndAllocation || "$method" == privateSegmentedForegroundUsesExactLedgerAndAllocation || "$method" == privateSegmentedLifecycleRecovery ]]; then limit=600; fi
     if [[ "$method" == privateCombinedProductionRecovery || "$method" == privatePackedProductionScale || "$method" == privateSegmentedProductionScale || "$method" == privateSegmentedLifecycleScale ]]; then limit=1200; fi
+    if [[ "$method" == privateCurrentSegmentedLifecycleScale ]]; then limit=1800; fi
     if timeout "${limit}s" adb shell am instrument -w -e class "$test_class#$method" \
         "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$evidence/$method.txt" &&
         grep -Eq '^OK \(1 test\)[[:space:]]*$' "$evidence/$method.txt"; then

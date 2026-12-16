@@ -12,11 +12,9 @@ final class AiBuildView {
     static Map<String,List<List<String>>> build(R80BulkIndex index,List<List<String>> roster,AiTables.Proof proof,boolean includeHistory)throws IOException{
         Map<String,List<List<String>>> base=AiTables.build(index,roster,proof,includeHistory);
         Map<String,List<List<String>>> out=new LinkedHashMap<>(base);
-        Map<String,Map<String,List<String>>> fields=new HashMap<>(),slots=new HashMap<>(),catalog=new TreeMap<>();
+        Map<String,Map<String,List<String>>> slots=new HashMap<>(),catalog=new TreeMap<>();
         Map<String,List<String>> roles=new HashMap<>();
         Map<String,Integer> assignments=new TreeMap<>();
-        for(List<String> r:base.get("Unit details").subList(1,base.get("Unit details").size()))
-            put(fields,r.get(0),r.get(1),r);
         int uncertain=0;
         for(List<String> r:base.get("Equipment").subList(1,base.get("Equipment").size())){
             put(slots,r.get(0),r.get(1),r);
@@ -35,9 +33,18 @@ final class AiBuildView {
         Collections.addAll(header,"known_field_count","unknown_or_invalid_fields","squad_positions_last_recorded","squad_coverage","equipment_coverage");
         for(int i=1;i<=8;i++)for(String suffix:Arrays.asList("sphere_id","sphere_name","state","recorded_at"))header.add("slot_"+i+"_"+suffix);
         List<List<String>> wide=new ArrayList<>();wide.add(Collections.unmodifiableList(header));
-        List<List<String>> units=base.get("Current roster");
+        List<List<String>> units=base.get("Current roster"),details=base.get("Unit details");
+        // AiTables emits detail groups in roster order, current copies first.
+        // Keep only one current copy join at a time; historical rows remain
+        // untouched in the literal output and never enter the temporary index.
+        int detailPos=1;
         for(List<String> u:units.subList(1,units.size())){
-            String id=u.get(0);Map<String,List<String>> f=fields.getOrDefault(id,Collections.emptyMap()),e=slots.getOrDefault(id,Collections.emptyMap());
+            String id=u.get(0);Map<String,List<String>> f=new HashMap<>(),e=slots.getOrDefault(id,Collections.emptyMap());
+            while(detailPos<details.size()&&id.equals(details.get(detailPos).get(0))){
+                List<String> detail=details.get(detailPos++);
+                if(f.put(detail.get(1),detail)!=null)throw new IOException("duplicate AI join key");
+            }
+            if(!f.keySet().containsAll(Arrays.asList(KEYS)))throw new IOException("AI detail group order or coverage");
             List<String> r=new ArrayList<>(Arrays.asList(id,u.get(8),u.get(9))),unknown=new ArrayList<>();int known=0;
             for(String key:KEYS){List<String> v=f.get(key);if(v!=null&&OBS.equals(v.get(3))){r.add(v.get(2));known++;}else{r.add("");unknown.add(key+":"+(v==null?UNKNOWN:v.get(3)));}}
             Collections.addAll(r,Integer.toString(known),String.join(",",unknown),String.join(";",roles.getOrDefault(id,Collections.emptyList())),"NOT_COMPLETE","LAST_RECORDED_NOT_CURRENT_PROOF");

@@ -1425,6 +1425,10 @@ public final class AndroidRuntimeTest {
         org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
         AndroidStageProtocol.runSegmentedLifecycleScale(instrumentation.getTargetContext());
     }
+    @Test public void privateCurrentSegmentedLifecycleScale() throws Exception {
+        org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
+        AndroidStageProtocol.runCurrentSegmentedLifecycleScale(instrumentation.getTargetContext());
+    }
     @Test public void privateSegmentedProductionScale() throws Exception {
         org.junit.Assume.assumeTrue(TrackerBinding.PRIVATE_ACCEPTANCE);
         AndroidStageProtocol.runPackedProductionScale(instrumentation.getTargetContext(),true);
