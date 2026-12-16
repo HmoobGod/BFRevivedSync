@@ -161,7 +161,7 @@ final class AiForegroundStage {
             transport.observedCacheStatus("captured delta requires full reconciliation");
             return false;
         }
-        AiStageSheetsBackend backend = transport.foregroundStageBackend(source, index);
+        AiStageSheetsBackend backend = transport.cachedUnchangedBackend(source, index);
         try {
             Planning planning = stablePlanning(backend, 1);
             AiStagedPublisher.Inspection observed = planning.observed;

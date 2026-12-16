@@ -87,6 +87,9 @@ final class R80BulkIndex {
             validateRow(row,last);
             digest=hasher.hash(digest,row);last++;
         }
+        HistoryProof fork(){
+            HistoryProof copy=new HistoryProof();copy.digest=digest;copy.last=last;return copy;
+        }
         int rows(){return last;}
         String digestHex(){return R90Fast.hex(digest);}
         boolean matches(R80BulkIndex expected){

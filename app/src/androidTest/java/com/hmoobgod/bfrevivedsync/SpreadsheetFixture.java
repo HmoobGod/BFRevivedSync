@@ -43,6 +43,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         int oversizeBytes=R89ReadBatch.HISTORY_GROUP_BYTES+1;
         String retryAfter;
         int aiCells;
+        byte[] streamedBody;
         Reply(int code, JSONObject body) { this(code,body,false); }
         Reply(int code, JSONObject body, boolean oversize) { this.code = code; this.body = body; this.oversize=oversize; }
     }
@@ -359,7 +360,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                         }
                     };
                 }
-                byte[] encoded=reply.body.toString().getBytes(StandardCharsets.UTF_8);
+                byte[] encoded=reply.streamedBody!=null?reply.streamedBody:reply.body.toString().getBytes(StandardCharsets.UTF_8);
                 synchronized (SpreadsheetFixture.this) {
                     largestResponseBytes = Math.max(largestResponseBytes, encoded.length);
                     if (reply.aiCells > 0) {
@@ -433,6 +434,13 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                         GroupedReadFault fault=readFaults.removeFirst();groupedFaults++;ledgerReadRequests++;
                         if(fault==GroupedReadFault.TIMEOUT)throw new SocketTimeoutException("Synthetic grouped history timeout");
                         return new Reply(200,new JSONObject(),true);
+                    }
+                    // Avoid allocating a second server-side JSON object tree in
+                    // the same 192 MiB emulator heap for a wide contiguous proof.
+                    if(ranges.size()==1){
+                        Matcher r=range(ranges.get(0));
+                        if(SheetsSnapshot.TAB.equals(r.group(1))&&last(r)-first(r)+1>R85HistoryRead.RAW_PAGE)
+                            return streamedLedger(ranges.get(0),r);
                     }
                     return ok(ranges.isEmpty() ? metadata() : raw(ranges));
                 }
@@ -532,15 +540,12 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         return new JSONObject().put("spreadsheetId", TRACKER).put("sheets", sheets);
     }
 
-    private JSONObject raw(List<String> ranges) throws JSONException {
-        String tab = range(ranges.get(0)).group(1);
-        boolean isLedger = SheetsSnapshot.TAB.equals(tab);
-        if (isLedger && last(range(ranges.get(0))) > 1) {
+    private void recordLedgerRead(int logicalPages){
             if (heapBeforeLedgerRead == 0) {
                 Runtime runtime = Runtime.getRuntime();
                 heapBeforeLedgerRead = runtime.totalMemory() - runtime.freeMemory();
             }
-            ledgerPageReads += ranges.size();
+            ledgerPageReads += logicalPages;
             ledgerReadRequests++;
             if(postRosterRacePending){postRosterRacePending=false;postRosterRevisionRaces++;revision++;}
             if(allocationSourceRace){allocationSourceRace=false;publicationRaceCount++;revision++;}
@@ -548,7 +553,31 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                 advanceOnNextLedgerPage = false;
                 revision++;
             }
+    }
+    private Reply streamedLedger(String cells,Matcher requested)throws JSONException,IOException{
+        int first=first(requested),last=last(requested);
+        recordLedgerRead((last-first+R85HistoryRead.RAW_PAGE)/R85HistoryRead.RAW_PAGE);
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        bytes.write(("{\"spreadsheetId\":"+JSONObject.quote(TRACKER)+",\"sheets\":[{\"properties\":{\"title\":"+
+            JSONObject.quote(SheetsSnapshot.TAB)+"},\"data\":[{\"startRow\":"+(first-1)+",\"startColumn\":0,\"rowData\":[").getBytes(StandardCharsets.UTF_8));
+        for(int row=first;row<=Math.min(last,ledger.size());row++){
+            if(row>first)bytes.write(',');
+            List<String> values=ledger.get(row-1);
+            if(row==first&&cells.equals(corruptRange)){
+                corruptRange=null;values=new ArrayList<>(values);values.set(0,"synthetic mismatch");
+            }
+            JSONArray literal=new JSONArray();
+            for(String value:values)literal.put(value.isEmpty()?new JSONObject():new JSONObject().put("userEnteredValue",new JSONObject().put("stringValue",value)));
+            bytes.write(new JSONObject().put("values",literal).toString().getBytes(StandardCharsets.UTF_8));
         }
+        bytes.write("]}]}]}".getBytes(StandardCharsets.UTF_8));
+        Reply result=ok(new JSONObject());result.streamedBody=bytes.toByteArray();return result;
+    }
+
+    private JSONObject raw(List<String> ranges) throws JSONException {
+        String tab = range(ranges.get(0)).group(1);
+        boolean isLedger = SheetsSnapshot.TAB.equals(tab);
+        if (isLedger && last(range(ranges.get(0))) > 1) recordLedgerRead(ranges.size());
         require(isLedger || R88Projection.TAB.equals(tab), "Unknown RAW grid");
         JSONArray data = new JSONArray();
         for (String cells : ranges) {

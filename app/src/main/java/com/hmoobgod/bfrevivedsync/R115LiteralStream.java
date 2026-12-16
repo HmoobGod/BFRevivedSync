@@ -141,6 +141,42 @@ final class R115LiteralStream {
             in.endObject();
         }in.endObject();return value;
     }
+    /** A contiguous proof-only response can be processed in row order without
+     * keeping a page of literal strings. The caller commits the fork only after
+     * this method returns, including the identity and END_DOCUMENT check. */
+    static void parseHistoryProof(InputStream source,String tracker,R217HistoryScan.Page page)throws IOException{
+        require(page.first>=1&&page.last>=page.first&&page.last<=PagedSheetRead.MAX_ROWS
+            &&page.last-page.first+1<=R217HistoryScan.WIDE);
+        try(JsonReader in=new JsonReader(new InputStreamReader(bounded(source,R89ReadBatch.HISTORY_GROUP_BYTES),StandardCharsets.UTF_8))){
+            String identity=null,title=null;boolean sheet=false,block=false;
+            Set<String> seen=new HashSet<>();in.beginObject();
+            while(in.hasNext())switch(name(in,seen)){
+                case "spreadsheetId":identity=string(in);break;
+                case "sheets":
+                    in.beginArray();require(in.hasNext());sheet=true;
+                    Set<String> sheetKeys=new HashSet<>();in.beginObject();
+                    while(in.hasNext())switch(name(in,sheetKeys)){
+                        case "properties":
+                            Set<String> props=new HashSet<>();in.beginObject();
+                            while(in.hasNext()){if(name(in,props).equals("title"))title=string(in);else in.skipValue();}in.endObject();break;
+                        case "data":
+                            in.beginArray();require(in.hasNext());block=true;
+                            int start=0,column=0;Set<String> keys=new HashSet<>();in.beginObject();
+                            while(in.hasNext())switch(name(in,keys)){
+                                case "startRow":start=position(in);break;
+                                case "startColumn":column=position(in);break;
+                                case "rowData":in.beginArray();while(in.hasNext())page.row(row(in,12,false,null));in.endArray();break;
+                                default:in.skipValue();
+                            }
+                            in.endObject();page.position(start,column);require(!in.hasNext());in.endArray();break;
+                        default:in.skipValue();
+                    }
+                    in.endObject();require(!in.hasNext());in.endArray();break;
+                default:in.skipValue();
+            }
+            in.endObject();require(in.peek()==JsonToken.END_DOCUMENT&&tracker.equals(identity)&&sheet&&block&&SheetsSnapshot.TAB.equals(title));
+        }catch(IllegalStateException|NumberFormatException e){throw new IOException("Invalid literal history response",e);}
+    }
     static final class AiRange {
         final int sheet,start,count,width;
         AiRange(int sheet,int start,int count,int width){this.sheet=sheet;this.start=start;this.count=count;this.width=width;}

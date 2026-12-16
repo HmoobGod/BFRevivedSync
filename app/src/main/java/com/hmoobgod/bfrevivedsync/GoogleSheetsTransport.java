@@ -274,6 +274,10 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         if (!foregroundAi) throw new IOException("Foreground AI publication is not authorized");
         return stageBackend(source, true, index);
     }
+    AiStageSheetsBackend cachedUnchangedBackend(String source,R80BulkIndex index)throws IOException{
+        if(!foregroundAi||index==null)throw new IOException("Foreground AI publication is not authorized");
+        return stageBackend(source,true,index,true);
+    }
 
     /** Native foreground wire adapter, restricted to injected private acceptance
      * fixtures. Never a production capability or authorization grant. */
@@ -386,6 +390,9 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
     }
 
     private AiStageSheetsBackend stageBackend(String source, boolean foreground, R80BulkIndex index) {
+        return stageBackend(source,foreground,index,false);
+    }
+    private AiStageSheetsBackend stageBackend(String source, boolean foreground, R80BulkIndex index,boolean cachedProof) {
         return new AiStageSheetsBackend(trackerId, source, new AiStageSheetsBackend.Sheets() {
             @Override public long revision() throws IOException { return GoogleSheetsTransport.this.revision(); }
 
@@ -419,7 +426,7 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
 
             @Override public void verifySource(long revision) throws IOException {
                 if(index==null)throw new IOException("AI source checkpoint unavailable");
-                verifyPublicationSource(index,index.projection(),revision);
+                verifyPublicationSource(index,index.projection(),revision,cachedProof);
             }
         }, foreground, foreground && observedRevisions,()->ledgerGrouping.getAsBoolean());
     }
@@ -690,10 +697,26 @@ public final class GoogleSheetsTransport implements SheetsWriter.Transport,R80Bu
         return proof.matches(index);
     }
 
+    private boolean exactCachedLedger(R80BulkIndex index)throws IOException{
+        // Only the cached read-only proof uses wider contiguous ranges. Small
+        // histories, private segmented writer and all write/recovery scans retain their policy.
+        if(index.lastRow()<R217HistoryScan.MIN_GRID||segmentedFixture||readOnly||!observedRevisions)return exactLedger(index);
+        int count=gridRows();
+        return R217HistoryScan.scan(count,page->{
+            String fields="spreadsheetId,sheets(properties(title),data(startRow,startColumn,rowData(values(userEnteredValue))))";
+            String url=spreadsheet+"?ranges="+encode("'"+SheetsSnapshot.TAB+"'!A"+page.first+":L"+page.last)+"&fields="+encode(fields);
+            try{request("GET",url,null,"raw history streamed proof",R89ReadBatch.HISTORY_TIMEOUT,in->{
+                R115LiteralStream.parseHistoryProof(in,trackerId,page);return true;
+            });}catch(JSONException e){throw new IOException("Invalid literal history response",e);}
+        }).matches(index);
+    }
     private void verifyPublicationSource(R80BulkIndex index,List<List<String>> rows,long expected)throws IOException{
+        verifyPublicationSource(index,rows,expected,false);
+    }
+    private void verifyPublicationSource(R80BulkIndex index,List<List<String>> rows,long expected,boolean cachedProof)throws IOException{
         if(expected<index.version())throw new IOException("AI revision regressed");
         checkSourceRevision(expected,"Source revision changed before verification");
-        if(!exactLedger(index))throw new IOException("Literal source ledger mismatch");
+        if(!(cachedProof?exactCachedLedger(index):exactLedger(index)))throw new IOException("Literal source ledger mismatch");
         R88Projection.IO io=projectionReader();
         int capacity=io.capacity();
         if(capacity<rows.size()||!rows.equals(R88Projection.validate(R88Projection.readAll(io,capacity),index.scope)))

@@ -120,3 +120,7 @@ PY213
 # R216 cached unchanged proof: source before expected table plan, same stable observation.
 javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R216DeferredProofTest.java
 java -Xmx192m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R216DeferredProofTest
+
+# R217 transactional wide streaming history proof (native parser separately).
+javac --release 8 -sourcepath "app/src/main/java:$tmp/vendor/bf-sync-r01/src:tests:$tmp/stubs" -cp "$tmp/classes" -d "$tmp/classes" tests/com/hmoobgod/bfrevivedsync/R217HistoryScanTest.java
+java -Xmx64m -cp "$tmp/classes" com.hmoobgod.bfrevivedsync.R217HistoryScanTest

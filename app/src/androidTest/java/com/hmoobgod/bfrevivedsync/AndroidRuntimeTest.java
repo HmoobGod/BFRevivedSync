@@ -214,8 +214,34 @@ public final class AndroidRuntimeTest {
             .put("userEnteredValue",new JSONObject().put("formulaValue","=1"));
         rejectsLiteralGroup(literalGroup(first,formula),ranges);
         verifyWideLedgerStreaming();
+        verifyStreamedHistoryProof();
         verifyRosterStreaming();
         verifyAiStreaming();
+    }
+    private static void verifyStreamedHistoryProof()throws Exception{
+        JSONArray rows=new JSONArray();
+        List<String> literal=new java.util.ArrayList<>(Collections.nCopies(12,""));literal.set(0,"synthetic id");literal.set(8,"=literal 水");
+        for(List<String> row:Arrays.asList(SheetsSnapshot.HEADER,literal)){
+            JSONArray cells=new JSONArray();for(String value:row)cells.put(new JSONObject().put("userEnteredValue",new JSONObject().put("stringValue",value)));
+            rows.put(new JSONObject().put("values",cells));
+        }
+        JSONObject grid=new JSONObject().put("rowData",rows).put("startRow",0).put("startColumn",0);
+        JSONObject sheet=new JSONObject().put("data",new JSONArray().put(grid)).put("properties",new JSONObject().put("title",SheetsSnapshot.TAB));
+        JSONObject book=new JSONObject().put("sheets",new JSONArray().put(sheet)).put("spreadsheetId","fixture");
+        R80BulkIndex.HistoryProof expected=new R80BulkIndex.HistoryProof();expected.observe(literal);
+        assertEquals(expected.digestHex(),streamedHistory(book.toString()).digestHex());assertEquals(2,streamedHistory(book.toString()).rows());
+        assertThrows(IOException.class,()->streamedHistory(book.toString()+" {}"));
+        book.put("spreadsheetId","wrong");assertThrows(IOException.class,()->streamedHistory(book.toString()));book.put("spreadsheetId","fixture");
+        grid.put("startRow",1);assertThrows(IOException.class,()->streamedHistory(book.toString()));grid.put("startRow",0);
+        grid.put("startColumn",1);assertThrows(IOException.class,()->streamedHistory(book.toString()));grid.put("startColumn",0);
+        JSONObject cell=rows.getJSONObject(1).getJSONArray("values").getJSONObject(8);
+        cell.put("userEnteredValue",new JSONObject().put("formulaValue","=1"));assertThrows(IOException.class,()->streamedHistory(book.toString()));
+        cell.put("userEnteredValue",new JSONObject().put("stringValue",literal.get(8)));
+        assertThrows(IOException.class,()->streamedHistory(book.toString().replace("\"spreadsheetId\":", "\"spreadsheetId\":\"fixture\",\"spreadsheetId\":")));
+        assertEquals(expected.digestHex(),streamedHistory(book.toString()).digestHex());
+    }
+    private static R80BulkIndex.HistoryProof streamedHistory(String json)throws IOException{
+        return R217HistoryScan.scan(3,page->R115LiteralStream.parseHistoryProof(new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)),"fixture",page));
     }
     private static void verifyWideLedgerStreaming()throws Exception{
         List<R89ReadBatch.Range> ranges=Arrays.asList(new R89ReadBatch.Range(1,1),new R89ReadBatch.Range(2,2),new R89ReadBatch.Range(3,3));
@@ -1019,6 +1045,7 @@ public final class AndroidRuntimeTest {
         logCombinedHeap("unchanged-repeat-verified",sheets);
         int unchangedGets=sheets.reads()-reads;
         int literalGets=sheets.ledgerReadRequests()-ledgerRequests;
+        assertEquals("Wide streamed history proof must halve requests in the production-shaped fixture",(sheets.ledgerPages()+1)/2,literalGets);
         assertEquals("19 table batches and two pointer reads",21,sheets.aiLiteralReads()-aiReads);
         assertTrue(sheets.measuredAiReadCells() <= AiStagePlan.VERIFY_CELLS);
         assertTrue(sheets.measuredAiReadBytes() <= EvidenceStore.LIMIT);
