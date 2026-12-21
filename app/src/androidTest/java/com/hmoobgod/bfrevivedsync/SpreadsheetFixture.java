@@ -226,6 +226,16 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     }
     synchronized byte[] advanceCurrentScaleSource(boolean second)throws IOException{
         require(TrackerBinding.PRIVATE_ACCEPTANCE&&packedScaleFiller>0&&revision==(second?R223CurrentLedgerFixture.REVISION:R223CurrentLedgerFixture.OLD_REVISION),"current scale transition");
+        if(ledger instanceof ScaleRows){
+            // Previously committed grids are immutable. Leave new write targets and the pointer mutable.
+            for(Map.Entry<Integer,List<List<String>>> e:foreground.values.entrySet()){
+                if(e.getKey()==foreground.pointerId||e.getValue() instanceof ScaleRows||
+                    e.getValue().size()<16||e.getValue().contains(Collections.emptyList()))continue;
+                ScaleRows packed=new ScaleRows();
+                packed.addAll(e.getValue());
+                e.setValue(packed);
+            }
+        }
         ledger.addAll(second?R223CurrentLedgerFixture.secondTail():R223CurrentLedgerFixture.tail());
         require(ledger.size()<=allocatedLedgerRows&&(second||ledger.size()==R223CurrentLedgerFixture.ROWS),"current scale source rows");
         revision=second?490:R223CurrentLedgerFixture.REVISION;
@@ -323,7 +333,11 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                         while(n<256&&iterator.hasNext()){
                             List<String> row=iterator.next();
                             out.writeInt(row.size());
-                            for(String value:row)out.writeUTF(value);
+                            for(String value:row){
+                                byte[] utf=value.getBytes(StandardCharsets.UTF_8);
+                                out.writeInt(utf.length);
+                                out.write(utf);
+                            }
                             n++;
                         }
                         out.writeInt(-1);
@@ -344,7 +358,11 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                         new java.io.BufferedInputStream(new java.util.zip.GZIPInputStream(new ByteArrayInputStream(entry.getValue()))))){
                     for(int n;(n=in.readInt())!=-1;){
                         String[] row=new String[n];
-                        for(int j=0;j<n;j++)row[j]=in.readUTF();
+                        for(int j=0;j<n;j++){
+                            byte[] utf=new byte[in.readInt()];
+                            in.readFully(utf);
+                            row[j]=new String(utf,StandardCharsets.UTF_8);
+                        }
                         rows.add(Collections.unmodifiableList(Arrays.asList(row)));
                     }
                     if(in.read()!=-1)throw new IOException("extra page bytes");
@@ -498,8 +516,8 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                             foreground.fault="";Reply oversized=new Reply(200,new JSONObject(),true);
                             oversized.oversizeBytes=EvidenceStore.LIMIT+1;return oversized;
                         }
-                        JSONObject response = foreground.rawRanges(ranges);
-                        Reply reply = ok(response);
+                        Reply reply = ledger instanceof ScaleRows ? foreground.pagedResponse(ranges)
+                            : ok(foreground.rawRanges(ranges));
                         for (String range : ranges) {
                             Matcher selected = foreground.range(range);
                             require(selected.matches(), "AI read measurement range");
@@ -507,6 +525,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                             for (char c : selected.group(3).toCharArray()) width = width * 26 + c - 'A' + 1;
                             reply.aiCells += (Integer.parseInt(selected.group(4)) - Integer.parseInt(selected.group(2)) + 1) * width;
                         }
+                        measuredAiReadCells=Math.max(measuredAiReadCells,reply.aiCells);
                         return reply;
                     }
                     if(ranges.size()>1 && !readFaults.isEmpty() && SheetsSnapshot.TAB.equals(range(ranges.get(0)).group(1))){
@@ -907,6 +926,11 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         }
 
         JSONObject rawRanges(List<String> ranges) throws JSONException, IOException {
+            beforeRead(ranges);
+            return rawResponse(ranges);
+        }
+
+        void beforeRead(List<String> ranges) throws IOException {
             if (fault.equals("wide literal response timeout") && ranges.size() > AiStagePlan.BATCH_CHUNKS) {
                 fault = "";
                 throw new SocketTimeoutException("Synthetic grouped read exceeded server time");
@@ -924,6 +948,76 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
             }
             if(dataReadbackRace){dataReadbackRace=false;publicationRaceCount++;revision++;}
             if(pointerReadbackRace){pointerReadbackRace=false;publicationRaceCount++;revision++;publicationRaces=false;}
+        }
+
+        // Synthetic wide-grid reads follow the same reversed tab/range order as rawResponse.
+        Reply pagedResponse(List<String> ranges)throws IOException,JSONException{
+            beforeRead(ranges);
+            Map<Integer,List<int[]>> requests=new java.util.LinkedHashMap<>();
+            for(int i=ranges.size()-1;i>=0;i--){
+                Matcher m=range(ranges.get(i));
+                require(m.matches(),"AI raw range");
+                AiStagePlan.Grid grid=null;
+                for(AiStagePlan.Grid g:grids.values())if(title(g).equals(m.group(1)))grid=g;
+                require(grid!=null,"AI read requested unmanaged grid");
+                int start=Integer.parseInt(m.group(2))-1,end=Integer.parseInt(m.group(4)),width=0;
+                for(char c:m.group(3).toCharArray())width=26*width+c-'A'+1;
+                require(start>=0&&start<end&&end<=grid.rows&&width==grid.cols,"AI read bounds");
+                requests.computeIfAbsent(grid.id,k->new ArrayList<>()).add(new int[]{start,end});
+            }
+            Reply reply=ok(new JSONObject());
+            // Keep only compressed wire bytes after each row is serialized.
+            ByteArrayOutputStream compressed=new ByteArrayOutputStream();
+            long bytes=0;
+            try(java.util.zip.GZIPOutputStream gzip=new java.util.zip.GZIPOutputStream(compressed)){
+                class Wire {
+                    long size;
+                    void write(String s)throws IOException{
+                        byte[] utf=s.getBytes(StandardCharsets.UTF_8);
+                        size+=utf.length;gzip.write(utf);
+                    }
+                }
+                Wire out=new Wire();
+                out.write("{\"spreadsheetId\":"+JSONObject.quote(TRACKER)+",\"sheets\":[");
+                boolean firstSheet=true;
+                for(Map.Entry<Integer,List<int[]>> entry:requests.entrySet()){
+                    if(!firstSheet)out.write(",");
+                    firstSheet=false;
+                    out.write("{\"properties\":{\"sheetId\":"+entry.getKey()+"},\"data\":[");
+                    boolean firstBlock=true;
+                    for(int[] bounds:entry.getValue()){
+                        if(!firstBlock)out.write(",");
+                        firstBlock=false;
+                        out.write("{\"startRow\":"+bounds[0]+",\"startColumn\":0,\"rowData\":[");
+                        for(int i=bounds[0];i<bounds[1];i++){
+                            if(i>bounds[0])out.write(",");
+                            StringBuilder row=new StringBuilder("{\"values\":[");
+                            boolean firstCell=true;
+                            for(String value:values.get(entry.getKey()).get(i)){
+                                if(!firstCell)row.append(',');
+                                firstCell=false;
+                                if(value.isEmpty())row.append("{}");
+                                else row.append("{\"userEnteredValue\":{\"stringValue\":").append(JSONObject.quote(value)).append("}}");
+                            }
+                            out.write(row.append("]}").toString());
+                        }
+                        out.write("]}");
+                    }
+                    out.write("]}");
+                }
+                out.write("]}");
+                bytes=out.size;
+            }
+            largestResponseBytes=Math.max(largestResponseBytes,bytes);
+            successfulAiResponseBytes+=bytes;
+            measuredAiReadBytes=Math.max(measuredAiReadBytes,(int)bytes);
+            Runtime runtime=Runtime.getRuntime();
+            measuredAiReadHeap=Math.max(measuredAiReadHeap,runtime.totalMemory()-runtime.freeMemory());
+            reply.streamedBody=new java.util.zip.GZIPInputStream(new ByteArrayInputStream(compressed.toByteArray()));
+            return reply;
+        }
+
+        JSONObject rawResponse(List<String> ranges)throws JSONException{
             Map<Integer, JSONObject> byId = new java.util.LinkedHashMap<>();
             // GridData may be grouped by tab and returned in a different order.
             for (int i = ranges.size() - 1; i >= 0; i--) {
