@@ -7,6 +7,12 @@ import java.util.regex.*;
 
 /** Immutable history and conditional updates of a locally receipted latest file. */
 final class DriveSnapshot {
+    interface Metadata {
+        String resolve(String token,String parent)throws IOException;
+        String single(String json)throws IOException;
+        String note();
+    }
+    static final ThreadLocal<Metadata> metadata=new ThreadLocal<>();
     interface Progress {void stage(String label,int percent,boolean sending)throws IOException;}
     static final ThreadLocal<Progress> progress=new ThreadLocal<>();
     static void step(String label,int percent,boolean sending)throws IOException{
@@ -42,11 +48,11 @@ final class DriveSnapshot {
     }
     static String failure(Exception e){
         String stage=phase.get();
-        return "R258 "+(stage==null?"Drive":stage)+" • "+reason(e)+
+        return "R259 "+(stage==null?"Drive":stage)+" • "+reason(e)+
             ("folder lookup".equals(stage)||"upload setup".equals(stage)?" • No file sent.":" • Check Drive before retrying.");
     }
     static void begin(){phase.set("folder lookup");}
-    static void clear(){phase.remove();progress.remove();}
+    static void clear(){phase.remove();progress.remove();metadata.remove();}
     static boolean retryAllowed(boolean sent,int attempt,Exception error){
         return !sent&&attempt<4&&(transientFailure(error)||error instanceof java.util.concurrent.TimeoutException);
     }
@@ -79,7 +85,7 @@ final class DriveSnapshot {
         int code=c.getResponseCode();
         if(code!=200&&code!=201)throw new HttpFailure(code);
     }
-    private static String lookup(String path,String token)throws IOException{
+    static String lookup(String path,String token)throws IOException{
         HttpsURLConnection c=connect(ROOT+"/drive/v3/files"+path,"GET",token);
         try{
             success(c);
@@ -96,10 +102,12 @@ final class DriveSnapshot {
     // Only accept a single, owned, private folder visible under drive.file.
     // Unexpected fields (including a pagination token) prevent automatic selection.
     static String destination(String token)throws IOException{
+        if(metadata.get()!=null)return metadata.get().resolve(token,null);
         return folder(token,"03 - Account Data","5d90a05d004e7b2a65c966706c14eb13dd08fbeb7d4a6812c702dc60e1dd818b","");
     }
     static String history(String token,String parent)throws IOException{
         if(!parent.matches("[A-Za-z0-9_-]{1,200}"))throw new IOException();
+        if(metadata.get()!=null)return metadata.get().resolve(token,parent);
         return folder(token,"Historical Snapshots","0ec6f33f2389c6cd2d826cd12a6988a926f927267acd3a46892122ee7e48c600",
             " and '"+parent+"' in parents");
     }
@@ -194,8 +202,10 @@ final class DriveSnapshot {
     static String current(String token,String parent)throws IOException{
         if(!parent.matches("[A-Za-z0-9_-]{1,200}"))throw new IOException();
         String q="trashed = false and '"+parent+"' in parents and name = '"+LATEST+"'";
-        String result=lookup("?spaces=drive&pageSize=2&fields=nextPageToken,files(id)&q="+
-            java.net.URLEncoder.encode(q,"UTF-8").replace("+","%20"),token).replaceAll("\\s","");
+        String result=lookup("?spaces=drive&pageSize=2&fields=incompleteSearch,nextPageToken,files(id)&q="+
+            java.net.URLEncoder.encode(q,"UTF-8").replace("+","%20"),token);
+        if(metadata.get()!=null)return metadata.get().single(result);
+        result=result.replaceAll("\\s","");
         if(result.equals("{\"files\":[]}"))return "";
         Matcher m=Pattern.compile("\\{\"files\":\\[\\{\"id\":\"([A-Za-z0-9_-]{1,200})\"\\}\\]\\}").matcher(result);
         if(!m.matches())throw new IOException("ambiguous latest");

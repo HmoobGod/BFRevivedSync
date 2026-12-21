@@ -93,6 +93,7 @@ public final class UploadWorker extends Worker {
                 if(writing&&!sent.exists()&&!sent.createNewFile())throw new IOException();
                 SyncService.update(c,id,label,pct);
             });
+            DriveSnapshot.metadata.set(new DriveFolders(c));
             String result=DrivePublication.deliver(new File(c.getNoBackupFilesDir(),"sync-v1"),
                 file,token,null,index,d.getInt("copies",0));
             SyncService.finish(c,id,result);

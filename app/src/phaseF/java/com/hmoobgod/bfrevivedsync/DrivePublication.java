@@ -17,7 +17,8 @@ final class DrivePublication {
             return "Verified My Drive snapshot • folder lookup "+DriveSnapshot.reason(e)+" • "+
                 DriveSnapshot.create(file,token);
         }
-        if(parent==null)return "Project folder unavailable. Verified My Drive snapshot only • "+
+        if(parent==null)return (DriveSnapshot.metadata.get()==null?"Project folder unavailable.":DriveSnapshot.metadata.get().note())+
+            " Verified My Drive snapshot only • "+
             DriveSnapshot.create(file,token);
         String history;
         try{history=DriveSnapshot.history(token,parent);}
@@ -25,6 +26,8 @@ final class DrivePublication {
             if(!DriveSnapshot.canFallback(e))throw e;
             history=null;
         }
+        if(history==null&&DriveSnapshot.metadata.get()!=null)
+            return DriveSnapshot.metadata.get().note()+" Verified Account Data snapshot only • "+DriveSnapshot.create(file,token,parent);
         String archive=history==null?parent:history;
         SyncReceipt now,old;
         int changes;

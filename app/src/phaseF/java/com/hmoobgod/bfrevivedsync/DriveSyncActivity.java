@@ -8,6 +8,51 @@ import com.google.android.gms.auth.api.identity.*;
 import java.util.UUID;
 
 public final class DriveSyncActivity extends CaptureOnlyActivity {
+    private static final int PICK=259;
+    private android.widget.Button folders;
+    private void pickerStatus(String message){
+        if(destroyed)return;
+        busy=false;
+        folders.setEnabled(true);
+        folders.setText(new DriveFolders(this).ready()?"Sync folders linked • Review":"Select sync folder");
+        SyncService.state(this).edit().putString("status",message).apply();
+        status.setText(message);
+    }
+    private void selectFolders(){
+        if(busy||clearing||SyncService.state(this).contains("id")){render();return;}
+        busy=true;folders.setEnabled(false);
+        status.setText("Select 03 - Account Data and Historical Snapshots in Google Drive.");
+        try{
+            AuthorizationRequest req=AuthorizationRequest.builder()
+                .setRequestedScopes(java.util.Collections.singletonList(new com.google.android.gms.common.api.Scope(UploadWorker.FILE)))
+                .setOptOutIncludingGrantedScopes(true).setPrompt(AuthorizationRequest.Prompt.CONSENT)
+                .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_OAUTH_TRIGGER,"true")
+                .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_ALLOW_FOLDER_SELECTION,"true")
+                .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_ALLOW_MULTIPLE,"true")
+                .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_MIMETYPES,DriveFolders.MIME).build();
+            Identity.getAuthorizationClient(this).authorize(req)
+                .addOnSuccessListener(this::picked)
+                .addOnFailureListener(e->pickerStatus("Google Picker unavailable. Check Google account and Picker API configuration."));
+        }catch(RuntimeException e){pickerStatus("Cannot start Google Picker.");}
+    }
+    private void picked(AuthorizationResult result){
+        if(destroyed)return;
+        if(result.hasResolution()){
+            try{startIntentSenderForResult(result.getPendingIntent().getIntentSender(),PICK,null,0,0,0);}
+            catch(Exception e){pickerStatus("Could not open the Google folder picker.");}
+            return;
+        }
+        if(!UploadWorker.granted(result)){pickerStatus("Drive authorization unavailable. Folder settings unchanged.");return;}
+        String ids=result.getTokenResponseParams()==null?null:result.getTokenResponseParams().getString("picked_file_ids");
+        status.setText("Checking folder identity, privacy and write access…");
+        worker.execute(()->{
+            String answer;
+            try{answer=new DriveFolders(this).accept(result.getAccessToken(),ids);}
+            catch(Exception e){answer="Folder check failed • "+DriveSnapshot.reason(e)+". Retry folder selection.";}
+            String message=answer;
+            runOnUiThread(()->pickerStatus(message));
+        });
+    }
     private static final int AUTH=255, NOTIFY=258;
     private R210VerifiedExport staged;
     private ProvisionalUnitSnapshot pendingSnapshot;
@@ -28,6 +73,11 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
     }
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
+        folders=new android.widget.Button(this);
+        folders.setAllCaps(false);
+        folders.setText(new DriveFolders(this).ready()?"Sync folders linked • Review":"Select sync folder");
+        folders.setOnClickListener(v->selectFolders());
+        ((android.widget.LinearLayout)status.getParent()).addView(folders,2);
         SharedPreferences p=SyncService.state(this);
         String prior=p.getString("id",null);
         if(prior!=null&&!prior.equals(SyncService.live)&&!p.getBoolean("queued",false)){
@@ -85,6 +135,12 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==PICK){
+            if(result!=RESULT_OK||data==null){pickerStatus("Selection cancelled. Existing folders retained.");return;}
+            try{picked(Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data));}
+            catch(Exception e){pickerStatus("Folder authorization failed. Existing folders retained.");}
+            return;
+        }
         if(request!=AUTH||staged==null)return;
         if(result==RESULT_OK&&data!=null){
             try{authorized(Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data));return;}
