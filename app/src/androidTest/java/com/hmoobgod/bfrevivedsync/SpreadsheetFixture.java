@@ -48,7 +48,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         Reply(int code, JSONObject body, boolean oversize) { this.code = code; this.body = body; this.oversize=oversize; }
     }
 
-    private final List<List<String>> ledger = new ArrayList<>(Collections.singletonList(SheetsSnapshot.HEADER));
+    private List<List<String>> ledger = new ArrayList<>(Collections.singletonList(SheetsSnapshot.HEADER));
     private List<List<String>> roster = Collections.emptyList();
     private long revision = 1;
     private int reads, writes, appends, rosterWrites;
@@ -215,7 +215,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
     }
     synchronized Map<String,Object> seedCurrentScalePrior(byte[][] checkpoint)throws IOException{
         require(TrackerBinding.PRIVATE_ACCEPTANCE&&foreground!=null&&observedRevisions&&ledger.size()==1&&roster.isEmpty(),"current scale fixture");
-        int tailSize=R223CurrentLedgerFixture.tail().size();ledger.clear();ledger.addAll(R223CurrentLedgerFixture.prior(tailSize));
+        int tailSize=R223CurrentLedgerFixture.tail().size();ledger=new ScaleRows();ledger.addAll(R223CurrentLedgerFixture.prior(tailSize));
         allocatedLedgerRows=R223CurrentLedgerFixture.GRID_ROWS;revision=R223CurrentLedgerFixture.OLD_REVISION;productionHeapPolicy=true;
         R80BulkIndex index=R223CurrentLedgerFixture.index(ledger,revision);roster=new ArrayList<>(index.projection());
         while(roster.size()<R223CurrentLedgerFixture.TOTAL+2)roster.add(R88Projection.blank());
@@ -293,7 +293,67 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         }
         throw new AssertionError("Fixture ledger has no level field");
     }
-    synchronized List<List<String>> ledger() { return new ArrayList<>(ledger); }
+    synchronized List<List<String>> ledger() {
+        if(ledger instanceof ScaleRows)return ((ScaleRows)ledger).snapshot();
+        return new ArrayList<>(ledger);
+    }
+
+    // Keep the synthetic server's immutable rows out of the client's working set.
+    // Partition at append boundaries and inflate at most one 256-row page per reader.
+    private static final class ScaleRows extends java.util.AbstractList<List<String>> {
+        private final java.util.TreeMap<Integer,byte[]> pages=new java.util.TreeMap<>();
+        private int count,base=-1;
+        private List<List<String>> cache=Collections.emptyList();
+        @Override public int size(){return count;}
+        synchronized List<List<String>> snapshot(){
+            ScaleRows copy=new ScaleRows();
+            copy.pages.putAll(pages);
+            copy.count=count;
+            return Collections.unmodifiableList(copy);
+        }
+        @Override public synchronized boolean addAll(java.util.Collection<? extends List<String>> input){
+            if(input.isEmpty())return false;
+            java.util.Iterator<? extends List<String>> iterator=input.iterator();
+            try{
+                while(iterator.hasNext()){
+                    ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+                    int n=0;
+                    try(java.io.DataOutputStream out=new java.io.DataOutputStream(
+                            new java.io.BufferedOutputStream(new java.util.zip.GZIPOutputStream(bytes)))){
+                        while(n<256&&iterator.hasNext()){
+                            List<String> row=iterator.next();
+                            out.writeInt(row.size());
+                            for(String value:row)out.writeUTF(value);
+                            n++;
+                        }
+                        out.writeInt(-1);
+                    }
+                    pages.put(count,bytes.toByteArray());
+                    count+=n;
+                }
+                modCount++;
+                return true;
+            }catch(IOException ex){throw new AssertionError(ex);}
+        }
+        @Override public synchronized List<String> get(int i){
+            if(i<0||i>=count)throw new IndexOutOfBoundsException();
+            if(i<base||i>=base+cache.size()){
+                Map.Entry<Integer,byte[]> entry=pages.floorEntry(i);
+                List<List<String>> rows=new ArrayList<>();
+                try(java.io.DataInputStream in=new java.io.DataInputStream(
+                        new java.io.BufferedInputStream(new java.util.zip.GZIPInputStream(new ByteArrayInputStream(entry.getValue()))))){
+                    for(int n;(n=in.readInt())!=-1;){
+                        String[] row=new String[n];
+                        for(int j=0;j<n;j++)row[j]=in.readUTF();
+                        rows.add(Collections.unmodifiableList(Arrays.asList(row)));
+                    }
+                    if(in.read()!=-1)throw new IOException("extra page bytes");
+                }catch(IOException ex){throw new AssertionError(ex);}
+                base=entry.getKey();cache=rows;
+            }
+            return cache.get(i-base);
+        }
+    }
     synchronized List<List<String>> roster() { return new ArrayList<>(roster); }
 
     AiStageSheetsBackend observedStage(AiStagePlan plan) throws Exception {
@@ -461,7 +521,9 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                         if(SheetsSnapshot.TAB.equals(r.group(1))&&
                             ((productionHeapPolicy&&ledger.size()>=R217HistoryScan.SEGMENTED_MIN_ROWS)||
                              (ranges.size()==1&&last(r)-first(r)+1>R85HistoryRead.RAW_PAGE)))
-                            return streamedLedger(ranges);
+                            return streamedGrid(ranges,true);
+                        if(R88Projection.TAB.equals(r.group(1))&&productionHeapPolicy)
+                            return streamedGrid(ranges,false);
                     }
                     return ok(ranges.isEmpty() ? metadata() : raw(ranges));
                 }
@@ -575,22 +637,28 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                 revision++;
             }
     }
-    private Reply streamedLedger(List<String> ranges)throws JSONException,IOException{
+    private Reply streamedGrid(List<String> ranges,boolean isLedger)throws JSONException,IOException{
+        String tab=isLedger?SheetsSnapshot.TAB:R88Projection.TAB;
+        List<List<String>> rows=isLedger?ledger:roster;
         int pages=0;
-        for(String cells:ranges){Matcher r=range(cells);require(SheetsSnapshot.TAB.equals(r.group(1)),"Mixed grid read");
+        for(String cells:ranges){Matcher r=range(cells);require(tab.equals(r.group(1)),"Mixed grid read");
             if(last(r)>1)pages+=(last(r)-first(r)+R85HistoryRead.RAW_PAGE)/R85HistoryRead.RAW_PAGE;}
-        if(pages>0)recordLedgerRead(pages);
+        if(isLedger&&pages>0)recordLedgerRead(pages);
         // Freeze the selected row references at response time. Serialize only the
         // current row when read, avoiding whole-response growth and copy buffers.
         final List<List<List<String>>> blocks=new ArrayList<>();
         final List<Integer> starts=new ArrayList<>();
         for(String cells:ranges){
             Matcher r=range(cells);
-            int begin=first(r),end=Math.min(last(r),ledger.size());
+            int begin=first(r),end=Math.min(last(r),rows.size());
             starts.add(begin-1);
+            if(rows instanceof ScaleRows&&!cells.equals(corruptRange)){
+                blocks.add(begin>end?Collections.emptyList():((ScaleRows)rows).snapshot().subList(begin-1,end));
+                continue;
+            }
             List<List<String>> block=new ArrayList<>();
             for(int row=begin;row<=end;row++){
-                List<String> values=ledger.get(row-1);
+                List<String> values=rows.get(row-1);
                 if(row==begin&&cells.equals(corruptRange)){
                     corruptRange=null;values=new ArrayList<>(values);values.set(0,"synthetic mismatch");
                 }
@@ -599,7 +667,8 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
             blocks.add(block);
         }
         final String prefix="{\"spreadsheetId\":"+JSONObject.quote(TRACKER)+",\"sheets\":[{\"properties\":"+
-            properties(SheetsSnapshot.TAB,1,12,ledgerRows()).toString()+",\"data\":[";
+            properties(tab,isLedger?1:R88Projection.ID,isLedger?12:R88Projection.WIDTH,
+                isLedger?ledgerRows():roster.size()).toString()+",\"data\":[";
         Reply result=ok(new JSONObject());
         result.streamedBody=new InputStream(){
             int block=0,row=-1,offset;
