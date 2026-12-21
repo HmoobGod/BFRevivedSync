@@ -27,3 +27,43 @@ jobs:
           apk=$(find app/build/outputs/apk/phaseF -name '*unsigned.apk' -print -quit)
           sha256sum "$apk"
           "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$apk" | grep -E '^package:|^launchable-activity:'
+
+      - name: Seal unsigned package for private retrieval
+        if: startsWith(github.event.head_commit.message, 'R255 Seal unsigned')
+        run: |
+          cat > "$RUNNER_TEMP/delivery.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIENzCCAp+gAwIBAgIUVQMF1iWwhRh5stcQOcms4rvInK0wDQYJKoZIhvcNAQEL
+          BQAwKzEpMCcGA1UEAwwgQkYgdGVtcG9yYXJ5IGJ1aWxkIGRlbGl2ZXJ5IG9ubHkw
+          HhcNMjYxMjIxMTUwMDUyWhcNMjYxMjI0MTUwMDUyWjArMSkwJwYDVQQDDCBCRiB0
+          ZW1wb3JhcnkgYnVpbGQgZGVsaXZlcnkgb25seTCCAaIwDQYJKoZIhvcNAQEBBQAD
+          ggGPADCCAYoCggGBAJwpvjLELoBEl9d2jfa/vek8AIv9JyfyVjou+4nLzCOZfwxD
+          bRFkQzs7euDP/UJq7UXHG3mW2cqo9fMHJ983kXZ74+GBLUDkuNEWR+gAUWnGXRdj
+          tZgCL7H8gAl02RjL10+yLN3m5srF2SCrQKu8FRV26esp9NRx1xdNuCi6wfjmKTNS
+          bOw5BuTeCrJjx0K3tyzmOJ8NqBaNkT0H2YRzT0ucJaV8ZnR9gzHIQXLnoRXOE/Ji
+          F1yI9I8/wQ6H0TcGJ/Ocn5hSZHcb6JNb0N1sdFcWUGnkkjwu1eyvA3omrCj6TZJI
+          PTBiIvkYsCJasHzj5EVv2KtRPM12zj5mMxqJQIJtnNjLSghIzEH+kTZnmyUJAu1n
+          YTtdwpTW/qR5FyXpO7be1+or+SkyhrYFcHvwa07jHcK7UHHJat2yj/RuckvV/v6K
+          AG3ohvTj0mna2U2key7fjHabdKRwXFZqNvWDfLGkwq45MUwGdZ+QmH1+xWyG8nnq
+          BZgAPFuvGU+lB4YMoQIDAQABo1MwUTAdBgNVHQ4EFgQUi4DvnXWAuemvviOTzPtq
+          oREaBNYwHwYDVR0jBBgwFoAUi4DvnXWAuemvviOTzPtqoREaBNYwDwYDVR0TAQH/
+          BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEALNsrxxZQVjw8DqEdHrIrhzyqT2MV
+          9IrPMVvYy8i68NhAcMu/UOw7y01BQHUi5X2oOf5oOp/3zS+VlJ7mwM5TxhX0yxtG
+          gum+SMLR6zrSlTbTIVrDAmLvCIp6ZhQ6bQOR1eSdhE77tfOoGNuRy0THCOpYI4ZE
+          CcCehUkOuyoqep2LU7TVvHl9idVBzkiiCbihjVCwhpAzoGn7IWoGTa2kbyp4KvcV
+          ZzI0GMXF3P5k0tHCCtrs651FKqIJ3LzzbfGH0OVjWwhZca3szstYL1saNAsS112I
+          b5Zpqg0FQzWIEIFtNCqkRFu6gRmZ3BRZiQVBefMXrgmIXzr8cfXQFMT66YMO/FdW
+          pZAy9ALmGxG5JyF8JnUwTb/FhvQVfzL6nSReRd4Kd7z75kEqItNpHbNjIJ/ljVWz
+          ZZgSDNhMwKCTntbcJqakJ2Cd9QoSNalZi/DiJmO8RedibFV2bV/PLPilh0zptkDy
+          DJsN3ixgr3bmBxMkWF4P/BWOjH3IaOilXrqF
+          -----END CERTIFICATE-----
+          CERT
+          apk=$(find app/build/outputs/apk/phaseF -name '*unsigned.apk' -print -quit)
+          openssl cms -encrypt -binary -aes-256-cbc -in "$apk" -outform DER -out "$RUNNER_TEMP/phase-f.cms" "$RUNNER_TEMP/delivery.pem"
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.event.head_commit.message, 'R255 Seal unsigned')
+        with:
+          name: sealed-phase-f
+          path: ${{ runner.temp }}/phase-f.cms
+          retention-days: 1
+          if-no-files-found: error

@@ -41,6 +41,7 @@ android {
         }
         phaseF {
             initWith release
+            versionNameSuffix '-phase-f-r255'
             signingConfig = null
             manifestPlaceholders = [appLabel: 'BF Revived Sync']
         }
