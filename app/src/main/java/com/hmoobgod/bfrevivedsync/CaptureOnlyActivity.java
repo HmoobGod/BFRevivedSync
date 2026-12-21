@@ -13,26 +13,28 @@ import java.util.concurrent.Executors;
 
 /** Separate package, normal My Summoner sign-in and passive capture only.
  * No tracker selection, Google authorization, publication, or background sync. */
-public final class CaptureOnlyActivity extends Activity {
+public class CaptureOnlyActivity extends Activity {
     private static final String HOME="https://bfrevive.net/my-summoner/";
     private static final int SAVE=211;
-    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    protected final ExecutorService worker=Executors.newSingleThreadExecutor();
     private WebView web;
-    private TextView status;
+    protected boolean driveMode(){return false;}
+    protected void publish(R210VerifiedExport file,int count){file.discard();}
+    protected TextView status;
     private R73BulkCapture capture;
     private R210VerifiedExport pending;
-    private boolean loaded,failed,foreground,destroyed,busy,clearing;
+    protected boolean loaded,failed,foreground,destroyed,busy,clearing;
     private long navigation;
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
-        if(!BuildConfig.CAPTURE_ONLY){finish();return;}
+        if(!BuildConfig.CAPTURE_ONLY&&!driveMode()){finish();return;}
         File[] abandoned=getCacheDir().listFiles((dir,name)->name.startsWith("bf-ai-export-")&&name.endsWith(".json"));
         if(abandoned!=null)for(File file:abandoned)file.delete();
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
-        status=new TextView(this);status.setText("Capture only — no Google Sheets access. Sign in to My Summoner.");root.addView(status);
+        status=new TextView(this);status.setText(driveMode()?"Sign in to My Summoner. Sync All creates a new private JSON snapshot in My Drive.":"Capture only — no Google Sheets access. Sign in to My Summoner.");root.addView(status);
         LinearLayout controls=new LinearLayout(this);root.addView(controls);
         button(controls,"My Summoner",()->{if(!busy&&!clearing)web.loadUrl(HOME);});
-        button(controls,"Capture profile",this::startCapture);
+        button(controls,driveMode()?"Sync All":"Capture profile",this::startCapture);
         button(controls,"Clear session",this::clearSession);
         web=new WebView(this);root.addView(web,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         capture=new R73BulkCapture(web,worker,new R73BulkCapture.Listener(){
@@ -95,6 +97,7 @@ public final class CaptureOnlyActivity extends Activity {
     private void review(ProvisionalUnitSnapshot snapshot,String summary){
         if(!foreground||destroyed||busy||!R73BulkCapture.ITEMS.equals(web.getUrl()))return;
         final long ticket=navigation;
+        if(driveMode()){prepare(snapshot,ticket);return;}
         new AlertDialog.Builder(this).setTitle("Review local profile").setMessage(summary+"\n\nOnly observed fields are exported. No Sheets contact or verified publication. Unknown fields remain unknown.")
             .setNegativeButton("Cancel",null).setPositiveButton("Save local JSON",(d,w)->{if(foreground&&!destroyed&&!busy&&ticket==navigation)prepare(snapshot,ticket);}).show();
     }
@@ -103,6 +106,7 @@ public final class CaptureOnlyActivity extends Activity {
             R210VerifiedExport staged=null;try{staged=R211CaptureExport.stage(getCacheDir(),snapshot);}catch(IOException|RuntimeException ignored){}
             final R210VerifiedExport file=staged;runOnUiThread(()->{busy=false;
                 if(file==null||destroyed||!foreground||ticket!=navigation){if(file!=null)file.discard();if(!destroyed)status.setText("Capture export unavailable. Capture again.");return;}
+                if(driveMode()){busy=true;publish(file,snapshot.details);return;}
                 pending=file;try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE,"BF Revived local capture.json"),SAVE);}
                 catch(android.content.ActivityNotFoundException e){pending=null;file.discard();status.setText("Document picker unavailable.");}
             });

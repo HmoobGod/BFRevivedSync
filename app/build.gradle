@@ -39,6 +39,11 @@ android {
             applicationIdSuffix '.jsondiagnostic'
             manifestPlaceholders = [appLabel: 'BF Sync Historical JSON Diagnostic']
         }
+        phaseF {
+            initWith release
+            signingConfig = null
+            manifestPlaceholders = [appLabel: 'BF Revived Sync']
+        }
         captureOnly {
             initWith debug
             applicationIdSuffix '.capture'
