@@ -43,7 +43,7 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         int oversizeBytes=R89ReadBatch.HISTORY_GROUP_BYTES+1;
         String retryAfter;
         int aiCells;
-        byte[] streamedBody;
+        InputStream streamedBody;
         Reply(int code, JSONObject body) { this(code,body,false); }
         Reply(int code, JSONObject body, boolean oversize) { this.code = code; this.body = body; this.oversize=oversize; }
     }
@@ -378,7 +378,8 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
                         }
                     };
                 }
-                byte[] encoded=reply.streamedBody!=null?reply.streamedBody:reply.body.toString().getBytes(StandardCharsets.UTF_8);
+                if(reply.streamedBody!=null)return reply.streamedBody;
+                byte[] encoded=reply.body.toString().getBytes(StandardCharsets.UTF_8);
                 synchronized (SpreadsheetFixture.this) {
                     largestResponseBytes = Math.max(largestResponseBytes, encoded.length);
                     if (reply.aiCells > 0) {
@@ -579,28 +580,67 @@ final class SpreadsheetFixture implements GoogleSheetsTransport.ConnectionFactor
         for(String cells:ranges){Matcher r=range(cells);require(SheetsSnapshot.TAB.equals(r.group(1)),"Mixed grid read");
             if(last(r)>1)pages+=(last(r)-first(r)+R85HistoryRead.RAW_PAGE)/R85HistoryRead.RAW_PAGE;}
         if(pages>0)recordLedgerRead(pages);
-        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
-        bytes.write(("{\"spreadsheetId\":"+JSONObject.quote(TRACKER)+",\"sheets\":[{\"properties\":"+
-            properties(SheetsSnapshot.TAB,1,12,ledgerRows()).toString()+",\"data\":[").getBytes(StandardCharsets.UTF_8));
-        boolean firstBlock=true;
+        // Freeze the selected row references at response time. Serialize only the
+        // current row when read, avoiding whole-response growth and copy buffers.
+        final List<List<List<String>>> blocks=new ArrayList<>();
+        final List<Integer> starts=new ArrayList<>();
         for(String cells:ranges){
-            Matcher r=range(cells);int first=first(r),last=last(r);
-            if(!firstBlock)bytes.write(',');firstBlock=false;
-            bytes.write(("{\"startRow\":"+(first-1)+",\"startColumn\":0,\"rowData\":[").getBytes(StandardCharsets.UTF_8));
-            for(int row=first;row<=Math.min(last,ledger.size());row++){
-                if(row>first)bytes.write(',');
+            Matcher r=range(cells);
+            int begin=first(r),end=Math.min(last(r),ledger.size());
+            starts.add(begin-1);
+            List<List<String>> block=new ArrayList<>();
+            for(int row=begin;row<=end;row++){
                 List<String> values=ledger.get(row-1);
-                if(row==first&&cells.equals(corruptRange)){
+                if(row==begin&&cells.equals(corruptRange)){
                     corruptRange=null;values=new ArrayList<>(values);values.set(0,"synthetic mismatch");
                 }
-                JSONArray literal=new JSONArray();
-                for(String value:values)literal.put(value.isEmpty()?new JSONObject():new JSONObject().put("userEnteredValue",new JSONObject().put("stringValue",value)));
-                bytes.write(new JSONObject().put("values",literal).toString().getBytes(StandardCharsets.UTF_8));
+                block.add(values);
             }
-            bytes.write("]}".getBytes(StandardCharsets.UTF_8));
+            blocks.add(block);
         }
-        bytes.write("]}]}".getBytes(StandardCharsets.UTF_8));
-        Reply result=ok(new JSONObject());result.streamedBody=bytes.toByteArray();return result;
+        final String prefix="{\"spreadsheetId\":"+JSONObject.quote(TRACKER)+",\"sheets\":[{\"properties\":"+
+            properties(SheetsSnapshot.TAB,1,12,ledgerRows()).toString()+",\"data\":[";
+        Reply result=ok(new JSONObject());
+        result.streamedBody=new InputStream(){
+            int block=0,row=-1,offset;
+            byte[] chunk=prefix.getBytes(StandardCharsets.UTF_8);
+            long size=chunk.length;
+            private String next()throws JSONException{
+                if(block>blocks.size())return null;
+                if(block==blocks.size()){block++;return "]}]}";}
+                if(row<0){
+                    row=0;
+                    return (block==0?"":",")+"{\"startRow\":"+starts.get(block)+",\"startColumn\":0,\"rowData\":[";
+                }
+                if(row==blocks.get(block).size()){block++;row=-1;return "]}";}
+                JSONArray literal=new JSONArray();
+                for(String value:blocks.get(block).get(row))
+                    literal.put(value.isEmpty()?new JSONObject():new JSONObject().put("userEnteredValue",
+                        new JSONObject().put("stringValue",value)));
+                return (row++==0?"":",")+new JSONObject().put("values",literal).toString();
+            }
+            private boolean ready()throws IOException{
+                if(offset<chunk.length)return true;
+                try{
+                    String part=next();
+                    if(part==null)return false;
+                    chunk=part.getBytes(StandardCharsets.UTF_8);offset=0;size+=chunk.length;
+                    synchronized(SpreadsheetFixture.this){
+                        largestResponseBytes=Math.max(largestResponseBytes,size);
+                    }
+                    return true;
+                }catch(JSONException e){throw new IOException(e);}
+            }
+            @Override public int read()throws IOException{return ready()?chunk[offset++]&255:-1;}
+            @Override public int read(byte[] buf,int off,int len)throws IOException{
+                if(off<0||len<0||len>buf.length-off)throw new IndexOutOfBoundsException();
+                if(len==0)return 0;
+                if(!ready())return -1;
+                int n=Math.min(len,chunk.length-offset);
+                System.arraycopy(chunk,offset,buf,off,n);offset+=n;return n;
+            }
+        };
+        return result;
     }
 
     private JSONObject raw(List<String> ranges) throws JSONException {
