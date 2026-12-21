@@ -67,8 +67,10 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
         worker.execute(()->{
             String message;
             try{
-                String name=DriveSnapshot.create(file,token);
-                message="Verified "+copies+" copies in My Drive • "+name;
+                String folder=DriveSnapshot.destination(token);
+                String name=DriveSnapshot.create(file,token,folder);
+                String location=folder==null?"My Drive (project folder unavailable)":"03 - Account Data";
+                message="Verified "+copies+" copies in "+location+" • "+name;
             } catch(Exception e){
                 message="Drive upload unverified. A new file may exist. Check My Drive before retrying Sync All.";
             } finally {file.discard();}
