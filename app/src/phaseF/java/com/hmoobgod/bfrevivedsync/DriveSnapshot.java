@@ -3,7 +3,7 @@ package com.hmoobgod.bfrevivedsync;
 import java.io.*;
 import java.net.URL;
 import javax.net.ssl.HttpsURLConnection;
-import org.json.JSONObject;
+import java.util.regex.*;
 
 /** Create only. Never update an existing file, including on failed readback. */
 final class DriveSnapshot {
@@ -28,8 +28,10 @@ final class DriveSnapshot {
     }
     static String create(R210VerifiedExport file,String token)throws Exception{
         String name="BF-Revived-"+System.currentTimeMillis()+"-"+file.sha256.substring(0,12)+".json";
-        byte[] metadata=new JSONObject().put("name",name).put("mimeType","application/json")
-            .toString().getBytes("UTF-8");
+        java.util.Map<String,String> attributes=new java.util.TreeMap<>();
+        attributes.put("name",name);
+        attributes.put("mimeType","application/json");
+        byte[] metadata=AiStageJson.encode(attributes);
         HttpsURLConnection start=connect(ROOT+"/upload/drive/v3/files?uploadType=resumable&fields=id","POST",token);
         String location;
         try{
@@ -59,8 +61,11 @@ final class DriveSnapshot {
                     if(data.size()+n>65536)throw new IOException();
                     data.write(b,0,n);
                 }
-                id=new JSONObject(data.toString("UTF-8")).getString("id");
-                if(!id.matches("[A-Za-z0-9_-]{1,200}"))throw new IOException();
+                // The create request selects only id. Reject duplicate keys and extra fields.
+                Matcher match=Pattern.compile("\\s*\\{\\s*\"id\"\\s*:\\s*\"([A-Za-z0-9_-]{1,200})\"\\s*\\}\\s*")
+                    .matcher(data.toString("UTF-8"));
+                if(!match.matches())throw new IOException();
+                id=match.group(1);
             }
         }finally{upload.disconnect();}
         HttpsURLConnection read=connect(ROOT+"/drive/v3/files/"+id+"?alt=media","GET",token);

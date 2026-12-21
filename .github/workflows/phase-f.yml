@@ -21,6 +21,7 @@ jobs:
         with:
           gradle-version: '8.7'
       - run: bash offline/ai/test-json-phase-a.sh
+      - run: bash tests/phase_f.sh
       - run: gradle --no-daemon :app:assemblePhaseF
       - run: |
           apk=$(find app/build/outputs/apk/phaseF -name '*unsigned.apk' -print -quit)
