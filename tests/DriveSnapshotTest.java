@@ -108,6 +108,27 @@ public final class DriveSnapshotTest {
         R210VerifiedExport file=R210VerifiedExport.stage(new File(System.getProperty("java.io.tmpdir")),false,o->o.write(payload));
         try{
             restart();
+            require(DriveSnapshot.retryAllowed(false,0,new SocketTimeoutException()));
+            require(DriveSnapshot.retryAllowed(false,3,new UnknownHostException()));
+            require(!DriveSnapshot.retryAllowed(true,0,new SocketTimeoutException()));
+            require(!DriveSnapshot.retryAllowed(false,4,new SocketTimeoutException()));
+            require(!DriveSnapshot.retryAllowed(false,0,new IOException()));
+            require(R210VerifiedExport.reopen(file.file,file.bytes,file.sha256).sha256.equals(file.sha256));
+            try{R210VerifiedExport.reopen(file.file,file.bytes-1,file.sha256);throw new AssertionError();}
+            catch(IOException expected){}
+            try{R210VerifiedExport.reopen(file.file,file.bytes,AiStageJson.digest(new byte[1]));throw new AssertionError();}
+            catch(IOException expected){}
+            fault="cancel";calls.clear();
+            DriveSnapshot.progress.set((label,pct,sending)->{if(sending)throw new InterruptedIOException();});
+            try{DriveSnapshot.create(file,"dummy");throw new AssertionError();}
+            catch(InterruptedIOException expected){require(calls.equals(Collections.singletonList("POST")));}
+            finally{DriveSnapshot.clear();}
+            fault="ok";calls.clear();
+            List<Integer> stages=new ArrayList<>();
+            DriveSnapshot.progress.set((label,pct,sending)->stages.add(pct));
+            try{DriveSnapshot.create(file,"dummy");require(stages.equals(Arrays.asList(55,65,85)));}
+            finally{DriveSnapshot.clear();}
+            System.out.println("PASS retry limits, restart, damaged spool, cancellation before PUT and upload stages");
             for(int code:new int[]{400,401,403,404,429,503}){
                 calls.clear();fault="lookup"+code;
                 boolean fallback=code==400||code==403||code==404;

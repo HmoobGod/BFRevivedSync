@@ -5,6 +5,10 @@ import java.io.*;
 final class DrivePublication {
     static synchronized String sync(File receipt,R210VerifiedExport file,String token,
                                     ProvisionalUnitSnapshot snapshot)throws Exception{
+        return deliver(receipt,file,token,snapshot,null,snapshot==null?0:snapshot.details);
+    }
+    static synchronized String deliver(File receipt,R210VerifiedExport file,String token,
+        ProvisionalUnitSnapshot snapshot,SyncReceipt captured,int copies)throws Exception{
         DriveSnapshot.begin();
         String parent;
         try{parent=DriveSnapshot.destination(token);}
@@ -25,7 +29,8 @@ final class DrivePublication {
         SyncReceipt now,old;
         int changes;
         try{
-            now=SyncReceipt.capture(snapshot);
+            if(snapshot==null&&captured==null)throw new IOException("incomplete capture");
+            now=captured==null?SyncReceipt.capture(snapshot):captured;
             old=SyncReceipt.read(receipt);
             changes=old==null?now.hashes.size():now.changes(old);
         }catch(IOException incomplete){
@@ -39,7 +44,7 @@ final class DrivePublication {
             eligible=prior.equals(DriveSnapshot.current(token,parent));
             if(eligible&&old!=null)tag=DriveSnapshot.verifyCurrent(token,prior,old.bytes,old.sha);
         }catch(IOException unavailable){eligible=false;}
-        if(eligible&&changes==0)return "Verified unchanged • "+snapshot.details+" copies • no upload";
+        if(eligible&&changes==0)return "Verified unchanged • "+copies+" copies • no upload";
         String name=DriveSnapshot.create(file,token,archive);
         if(name.startsWith("My Drive fallback"))return "Verified "+name+" • latest skipped";
         String saved="Verified "+(history==null?"Account Data":"Historical Snapshots")+" • "+name;
@@ -48,7 +53,7 @@ final class DrivePublication {
             now.id=DriveSnapshot.publishLatest(file,token,parent,prior,tag);
             now.sha=file.sha256;now.bytes=file.bytes;
             now.save(receipt);
-            return "Verified latest-account.json • "+snapshot.details+" copies • "+
+            return "Verified latest-account.json • "+copies+" copies • "+
                 (old==null?"initial publication":changes+" changed records")+" • "+saved;
         }catch(Exception failed){return saved+" • latest update unverified • "+DriveSnapshot.reason(failed);}
     }

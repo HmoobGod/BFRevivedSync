@@ -40,5 +40,11 @@ final class R210VerifiedExport {
         }finally{if(!complete)file.delete();}
     }
     void save(R163ArchiveExport.Destination dest)throws IOException{R163ArchiveExport.save(file,bytes,sha256,dest);}
+    static R210VerifiedExport reopen(File file,long bytes,String hash)throws IOException{
+        try(InputStream in=new BufferedInputStream(new FileInputStream(file))){
+            R163ArchiveExport.verify(in,bytes,hash,null);
+        }
+        return new R210VerifiedExport(file,bytes,hash,false);
+    }
     void discard(){file.delete();}
 }

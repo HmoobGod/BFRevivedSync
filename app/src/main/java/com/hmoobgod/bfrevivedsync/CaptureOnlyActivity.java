@@ -33,13 +33,13 @@ public class CaptureOnlyActivity extends Activity {
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         status=new TextView(this);status.setText(driveMode()?"Sign in to My Summoner. Sync All creates a new private JSON snapshot in My Drive.":"Capture only — no Google Sheets access. Sign in to My Summoner.");root.addView(status);
         LinearLayout controls=new LinearLayout(this);root.addView(controls);
-        button(controls,"My Summoner",()->{if(!busy&&!clearing)web.loadUrl(HOME);});
+        button(controls,"My Summoner",()->{if(!busy&&!clearing&&!continuing())web.loadUrl(HOME);});
         button(controls,driveMode()?"Sync All":"Capture profile",this::startCapture);
         button(controls,"Clear session",this::clearSession);
         web=new WebView(this);root.addView(web,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         capture=new R73BulkCapture(web,worker,new R73BulkCapture.Listener(){
             public void complete(ProvisionalUnitSnapshot snapshot,String summary){review(snapshot,summary);}
-            public void stopped(String message){if(!destroyed)status.setText(message);}
+            public void stopped(String message){if(!destroyed)status.setText(message);endSync(message);}
         });
         WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
         s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -80,24 +80,33 @@ public class CaptureOnlyActivity extends Activity {
         byte[] bytes=new byte[32];new java.security.SecureRandom().nextBytes(bytes);key=R90Fast.hex(bytes);
         if(!getPreferences(MODE_PRIVATE).edit().putString("capture_installation_key",key).commit())throw new IOException("local key unavailable");return key;
     }
-    private void startCapture(){
+    protected boolean continuing(){return false;}
+    protected boolean beginSync(){return true;}
+    protected void endSync(String message){}
+    protected void preparing(){}
+    protected void cancelCapture(){if(capture!=null)capture.stop();}
+    protected void startCapture(){
         if(!foreground||busy||clearing||capture.active()||pending!=null)return;
         if(capture.rateLimited()){status.setText("My Summoner is rate limiting requests. Wait for Retry-After.");return;}
         if(!loaded||web.getUrl()==null||!MainActivity.trusted(Uri.parse(web.getUrl()))||!Uri.parse(web.getUrl()).getPath().startsWith("/my-summoner/")){status.setText("Open a loaded My Summoner page first.");return;}
         final String source;try(InputStream in=getAssets().open("r73_bulk_capture.js");ByteArrayOutputStream out=new ByteArrayOutputStream()){
             byte[] b=new byte[8192];for(int n;(n=in.read(b))!=-1;)out.write(b,0,n);source=out.toString("UTF-8").replace("__BF_INSTALL_KEY__",installationKey());
         }catch(IOException e){status.setText("Capture engine unavailable.");return;}
+        if(!beginSync())return;
         final long ticket=navigation;final String url=web.getUrl();
         web.evaluateJavascript("!!document.querySelector('a[href=\"/my-summoner/items\"]')",signedIn->{
-            if(destroyed||!foreground||busy||clearing||ticket!=navigation||!url.equals(web.getUrl())||capture.active())return;
-            if(!"true".equals(signedIn)){status.setText("Sign in to My Summoner before starting capture.");return;}
-            status.setText(capture.start(source)?"Reading normal Items page for capture...":"Capture could not start.");
+            if(destroyed||(!foreground&&!continuing())||busy||clearing||ticket!=navigation||!url.equals(web.getUrl())||capture.active()||(driveMode()&&!continuing())){
+                endSync("Capture interrupted before reading.");return;
+            }
+            if(!"true".equals(signedIn)){endSync("Sign in to My Summoner before starting capture.");status.setText("Sign in to My Summoner before starting capture.");return;}
+            if(capture.start(source))status.setText("Reading Items…");
+            else{endSync("Capture could not start.");status.setText("Capture could not start.");}
         });
     }
     private void review(ProvisionalUnitSnapshot snapshot,String summary){
-        if(!foreground||destroyed||busy||!R73BulkCapture.ITEMS.equals(web.getUrl()))return;
+        if((!foreground&&!continuing())||destroyed||busy||!R73BulkCapture.ITEMS.equals(web.getUrl())){endSync("Capture interrupted.");return;}
         final long ticket=navigation;
-        if(driveMode()){prepare(snapshot,ticket);return;}
+        if(driveMode()){preparing();prepare(snapshot,ticket);return;}
         new AlertDialog.Builder(this).setTitle("Review local profile").setMessage(summary+"\n\nOnly observed fields are exported. No Sheets contact or verified publication. Unknown fields remain unknown.")
             .setNegativeButton("Cancel",null).setPositiveButton("Save local JSON",(d,w)->{if(foreground&&!destroyed&&!busy&&ticket==navigation)prepare(snapshot,ticket);}).show();
     }
@@ -105,7 +114,7 @@ public class CaptureOnlyActivity extends Activity {
         busy=true;status.setText("Preparing private local capture...");worker.execute(()->{
             R210VerifiedExport staged=null;try{staged=R211CaptureExport.stage(getCacheDir(),snapshot);}catch(IOException|RuntimeException ignored){}
             final R210VerifiedExport file=staged;runOnUiThread(()->{busy=false;
-                if(file==null||destroyed||!foreground||ticket!=navigation){if(file!=null)file.discard();if(!destroyed)status.setText("Capture export unavailable. Capture again.");return;}
+                if(file==null||destroyed||(!foreground&&!continuing())||(driveMode()&&!continuing())||ticket!=navigation){if(file!=null)file.discard();endSync("Capture export interrupted.");if(!destroyed)status.setText("Capture export unavailable. Capture again.");return;}
                 if(driveMode()){busy=true;publish(file,snapshot);return;}
                 pending=file;try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE,"BF Revived local capture.json"),SAVE);}
                 catch(android.content.ActivityNotFoundException e){pending=null;file.discard();status.setText("Document picker unavailable.");}
@@ -121,8 +130,8 @@ public class CaptureOnlyActivity extends Activity {
             final boolean ok=saved;runOnUiThread(()->{busy=false;if(!destroyed)status.setText(ok?"Local capture JSON saved. Exact SHA-256 readback verified. No Sheets publication.":"Save/readback failed. Selected file may be incomplete; capture again.");});
         });
     }
-    private void clearSession(){if(busy||pending!=null||clearing)return;new AlertDialog.Builder(this).setTitle("Clear capture app session?").setMessage("Only this separate app’s cookies and local web storage are removed.").setNegativeButton("Cancel",null).setPositiveButton("Clear",(d,w)->{clearing=true;loaded=false;capture.stop();web.stopLoading();web.loadUrl("about:blank");web.clearHistory();web.clearCache(true);WebStorage.getInstance().deleteAllData();CookieManager.getInstance().removeAllCookies(ok->{CookieManager.getInstance().flush();clearing=false;if(!destroyed)status.setText("Local capture session cleared.");});}).show();}
+    private void clearSession(){if(busy||pending!=null||clearing||continuing())return;new AlertDialog.Builder(this).setTitle("Clear capture app session?").setMessage("Only this separate app’s cookies and local web storage are removed.").setNegativeButton("Cancel",null).setPositiveButton("Clear",(d,w)->{clearing=true;loaded=false;capture.stop();web.stopLoading();web.loadUrl("about:blank");web.clearHistory();web.clearCache(true);WebStorage.getInstance().deleteAllData();CookieManager.getInstance().removeAllCookies(ok->{CookieManager.getInstance().flush();clearing=false;if(!destroyed)status.setText("Local capture session cleared.");});}).show();}
     @Override protected void onResume(){super.onResume();foreground=true;}
-    @Override protected void onPause(){foreground=false;if(driveMode()&&!clearing)CookieManager.getInstance().flush();if(capture!=null)capture.fail("Capture stopped outside foreground.");super.onPause();}
+    @Override protected void onPause(){foreground=false;if(driveMode()&&!clearing)CookieManager.getInstance().flush();if(capture!=null&&!continuing())capture.fail("Capture stopped outside foreground.");super.onPause();}
     @Override protected void onDestroy(){destroyed=true;if(capture!=null)capture.stop();if(pending!=null)pending.discard();worker.shutdown();if(web!=null)web.destroy();super.onDestroy();}
 }

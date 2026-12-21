@@ -7,8 +7,14 @@ import java.util.regex.*;
 
 /** Immutable history and conditional updates of a locally receipted latest file. */
 final class DriveSnapshot {
+    interface Progress {void stage(String label,int percent,boolean sending)throws IOException;}
+    static final ThreadLocal<Progress> progress=new ThreadLocal<>();
+    static void step(String label,int percent,boolean sending)throws IOException{
+        Progress p=progress.get();if(p!=null)p.stage(label,percent,sending);
+    }
     private static final String ROOT="https://www.googleapis.com";
     private static HttpsURLConnection connect(String address,String method,String token)throws IOException{
+        if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
         URL url=new URL(address);
         if(!"https".equals(url.getProtocol())||!"www.googleapis.com".equals(url.getHost())||
             url.getUserInfo()!=null||url.getPort()!=-1||url.getRef()!=null)throw new IOException();
@@ -36,11 +42,34 @@ final class DriveSnapshot {
     }
     static String failure(Exception e){
         String stage=phase.get();
-        return "R257 "+(stage==null?"Drive":stage)+" • "+reason(e)+
+        return "R258 "+(stage==null?"Drive":stage)+" • "+reason(e)+
             ("folder lookup".equals(stage)||"upload setup".equals(stage)?" • No file sent.":" • Check Drive before retrying.");
     }
     static void begin(){phase.set("folder lookup");}
-    static void clear(){phase.remove();}
+    static void clear(){phase.remove();progress.remove();}
+    static boolean retryAllowed(boolean sent,int attempt,Exception error){
+        return !sent&&attempt<4&&(transientFailure(error)||error instanceof java.util.concurrent.TimeoutException);
+    }
+    static boolean transientFailure(Exception e){
+        if(e instanceof HttpFailure){
+            int c=((HttpFailure)e).code;
+            return c==408||c==429||c>=500&&c<=599;
+        }
+        return e instanceof java.net.UnknownHostException||e instanceof java.net.SocketTimeoutException||
+            e instanceof java.net.SocketException||e instanceof java.io.EOFException;
+    }
+    static String account(String token)throws IOException{
+        HttpsURLConnection c=connect(ROOT+"/drive/v3/about?fields=user(permissionId)","GET",token);
+        try{
+            success(c);
+            try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                for(int b;(b=in.read())!=-1;){if(out.size()>=2048)throw new IOException();out.write(b);}
+                Matcher m=Pattern.compile("\"permissionId\"\\s*:\\s*\"([A-Za-z0-9_-]{1,200})\"").matcher(out.toString("UTF-8"));
+                if(!m.find())throw new IOException();
+                return AiStageJson.digest(m.group(1).getBytes("UTF-8"));
+            }
+        }finally{c.disconnect();}
+    }
     static boolean canFallback(Exception e){
         if(!(e instanceof HttpFailure))return false;
         int code=((HttpFailure)e).code;
@@ -101,7 +130,7 @@ final class DriveSnapshot {
         return name;
     }
     private static String upload(R210VerifiedExport file,String token,String parent,String name)throws Exception{
-        phase.set("upload setup");
+        phase.set("upload setup");step("Preparing Drive transfer",55,false);
         java.util.Map<String,Object> attributes=new java.util.TreeMap<>();
         attributes.put("name",name);
         attributes.put("mimeType","application/json");
@@ -120,7 +149,7 @@ final class DriveSnapshot {
             location=start.getHeaderField("Location");
             if(location==null||!location.startsWith(ROOT+"/upload/drive/v3/files?"))throw new IOException();
         }finally{start.disconnect();}
-        phase.set("file transfer");
+        phase.set("file transfer");step("Uploading snapshot",65,true);
         HttpsURLConnection upload=connect(location,"PUT",token);
         String id;
         try{
@@ -128,7 +157,12 @@ final class DriveSnapshot {
             upload.setFixedLengthStreamingMode(file.bytes);
             upload.setRequestProperty("Content-Type","application/json");
             try(InputStream in=new FileInputStream(file.file);OutputStream out=upload.getOutputStream()){
-                R163ArchiveExport.verify(in,file.bytes,file.sha256,out);
+                R163ArchiveExport.verify(in,file.bytes,file.sha256,new FilterOutputStream(out){
+                    @Override public void write(byte[] b,int off,int len)throws IOException{
+                        if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+                        out.write(b,off,len);
+                    }
+                });
             }
             success(upload);
             phase.set("file ID verification");
@@ -145,7 +179,7 @@ final class DriveSnapshot {
                 id=match.group(1);
             }
         }finally{upload.disconnect();}
-        phase.set("file readback");
+        phase.set("file readback");step("Checking uploaded bytes",85,false);
         HttpsURLConnection read=connect(ROOT+"/drive/v3/files/"+id+"?alt=media","GET",token);
         try{
             success(read);
@@ -180,6 +214,7 @@ final class DriveSnapshot {
     }
     static String publishLatest(R210VerifiedExport file,String token,String parent,String prior,String tag)throws Exception{
         if(!current(token,parent).equals(prior))throw new IOException("latest changed");
+        step("Updating latest file",92,false);
         String id=prior;
         if(prior.isEmpty()){
             id=upload(file,token,parent,LATEST);
@@ -193,7 +228,12 @@ final class DriveSnapshot {
                 c.setDoOutput(true);
                 c.setFixedLengthStreamingMode(file.bytes);
                 try(InputStream in=new FileInputStream(file.file);OutputStream out=c.getOutputStream()){
-                    R163ArchiveExport.verify(in,file.bytes,file.sha256,out);
+                    R163ArchiveExport.verify(in,file.bytes,file.sha256,new FilterOutputStream(out){
+                    @Override public void write(byte[] b,int off,int len)throws IOException{
+                        if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+                        out.write(b,off,len);
+                    }
+                });
                 }
                 success(c);
             }finally{c.disconnect();}
