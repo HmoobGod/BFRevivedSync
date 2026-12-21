@@ -24,6 +24,12 @@ public final class DriveSnapshotTest {
             require(!getInstanceFollowRedirects()&&"Bearer dummy".equals(getRequestProperty("Authorization")));
             require(url.getHost().equals("www.googleapis.com"));
             calls.add(method);
+            if(url.getPath().endsWith("/file_1")&&method.equals("POST")){
+                require("PATCH".equals(getRequestProperty("X-HTTP-Method-Override")));
+                require("\"tag\"".equals(getRequestProperty("If-Match")));
+                require(Arrays.equals(payload,out.toByteArray()));
+                return fault.equals("stale")?412:200;
+            }
             if(method.equals("GET")&&url.getQuery().contains("fields="))return 200;
             if(method.equals("POST"))require(out.toString().contains("\"parents\":[\"F_1\"]")==fault.startsWith("folder"));
             if(method.equals("POST"))return fault.equals("grant")?403:200;
@@ -41,7 +47,11 @@ public final class DriveSnapshotTest {
             if(method.equals("PUT"))return new ByteArrayInputStream((fault.equals("id")?"{\"id\":\"../\"}":"{ \"id\": \"file_1\" }\n").getBytes());
             if(url.getQuery().contains("fields=")){
                 String reply;
-                if(url.getQuery().equals("fields=shared"))reply="{\"shared\":"+fault.equals("shared")+"}";
+                if(fault.equals("latest")||fault.equals("stale")||fault.equals("weak")){
+                    if(url.getQuery().equals("fields=shared"))reply="{\"shared\":false}";
+                    else reply="{\"files\":[{\"id\":\"file_1\"}]}";
+                }
+                else if(url.getQuery().equals("fields=shared"))reply="{\"shared\":"+fault.equals("shared")+"}";
                 else if(url.getQuery().equals("fields=parents"))reply=fault.equals("folderWrong")?
                     "{\"parents\":[\"wrong\"]}":"{\"parents\":[\"F_1\"]}";
                 else if(fault.equals("missing"))reply="{\"files\":[]}";
@@ -55,6 +65,37 @@ public final class DriveSnapshotTest {
             return new ByteArrayInputStream(data,0,data.length-(fault.equals("short")?1:0));
         }
     }
+    static SyncReceipt sample(long at,String stock,boolean includeName)throws Exception{
+        List<R73BulkData.Record> rows=new ArrayList<>();
+        Map<String,String> unit=new TreeMap<>();
+        unit.put("unit_id","100");if(includeName)unit.put("name","test");
+        rows.add(new R73BulkData.Record("UNITS","1",unit));
+        rows.add(new R73BulkData.Record("ACCOUNT","current",Collections.singletonMap("unit_box_used","1")));
+        Map<String,String> item=new TreeMap<>();item.put("stock",stock);item.put("type","1");
+        rows.add(new R73BulkData.Record("ITEMS","2",item));
+        item.put("type","3");rows.add(new R73BulkData.Record("SPHERES","3",item));
+        Map<String,String> squad=new TreeMap<>();squad.put("deck_type","1");squad.put("number","1");
+        squad.put("slot_1_copy_id","1");rows.add(new R73BulkData.Record("SQUADS","1-1",squad));
+        return SyncReceipt.capture(ProvisionalUnitSnapshot.createBulk(at,1,R80BulkIndexTest.scope(),rows));
+    }
+    static void restart()throws Exception{
+        File path=File.createTempFile("receipt","test");
+        try{
+            SyncReceipt old=sample(1,"3",true);
+            old.id="file_1";old.bytes=10;old.sha=AiStageJson.digest(payload);old.save(path);
+            SyncReceipt saved=SyncReceipt.read(path);
+            require(sample(2,"3",true).changes(saved)==0);
+            require(sample(2,"4",true).changes(saved)==2);
+            for(String mode:new String[]{"missingField","missingRecord","scope","old"}){
+                fault=mode;
+                SyncReceipt now=sample(mode.equals("old")?1:2,"3",!mode.equals("missingField"));
+                if(mode.equals("missingRecord"))now.coverage.remove("ITEMS:bulk-2");
+                if(mode.equals("scope"))now.scope="other";
+                try{now.changes(saved);throw new AssertionError(mode);}catch(IOException expected){}
+            }
+            System.out.println("PASS restart, unchanged, changed, missing fields/records, scope, stale");
+        }finally{path.delete();}
+    }
     public static void main(String[] args)throws Exception{
         URL.setURLStreamHandlerFactory(proto->proto.equals("https")?new URLStreamHandler(){
             protected URLConnection openConnection(URL u){return new Fake(u);}
@@ -62,9 +103,22 @@ public final class DriveSnapshotTest {
         new Random(255).nextBytes(payload);
         R210VerifiedExport file=R210VerifiedExport.stage(new File(System.getProperty("java.io.tmpdir")),false,o->o.write(payload));
         try{
+            restart();
+            for(String mode:new String[]{"latest","weak","stale"}){
+                calls.clear();fault=mode;
+                try{
+                    DriveSnapshot.publishLatest(file,"dummy","F_1","file_1",mode.equals("weak")?"W/weak":"\"tag\"");
+                    require(mode.equals("latest"));
+                }catch(IOException e){require(!mode.equals("latest"));}
+                require(calls.size()==(mode.equals("latest")?5:mode.equals("weak")?1:2));
+                System.out.println("PASS "+mode);
+            }
+            fault="otherFolder";
+            require(DriveSnapshot.destination("dummy")==null);
+            require(DriveSnapshot.history("dummy","other")==null);
             for(String mode:new String[]{"missing","multiple","shared","paged","folder","folderWrong"}){
                 fault=mode;calls.clear();
-                String parent=DriveSnapshot.destination("dummy");
+                String parent=DriveSnapshot.folder("dummy","03 - Account Data",AiStageJson.digest("F_1".getBytes("UTF-8")),"");
                 if(mode.startsWith("folder")){
                     require("F_1".equals(parent));
                     try{DriveSnapshot.create(file,"dummy",parent);require(mode.equals("folder"));}

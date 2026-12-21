@@ -98,3 +98,11 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
 }
+
+// These JVM tests use source sets absent from debug/private/capture instrumentation.
+// They still run in test-json-phase-a.sh and phase_f.sh respectively.
+tasks.withType(JavaCompile).configureEach {
+    if (name.endsWith('AndroidTestJavaWithJavac')) {
+        exclude '**/JsonCasAttemptTest.java', '**/JsonDisposableCasTest.java', '**/DriveSnapshotTest.java'
+    }
+}

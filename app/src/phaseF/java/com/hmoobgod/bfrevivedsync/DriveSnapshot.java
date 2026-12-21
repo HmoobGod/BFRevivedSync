@@ -5,7 +5,7 @@ import java.net.URL;
 import javax.net.ssl.HttpsURLConnection;
 import java.util.regex.*;
 
-/** Create only. Never update an existing file, including on failed readback. */
+/** Immutable history and conditional updates of a locally receipted latest file. */
 final class DriveSnapshot {
     private static final String ROOT="https://www.googleapis.com";
     private static HttpsURLConnection connect(String address,String method,String token)throws IOException{
@@ -43,13 +43,22 @@ final class DriveSnapshot {
     // Only accept a single, owned, private folder visible under drive.file.
     // Unexpected fields (including a pagination token) prevent automatic selection.
     static String destination(String token)throws IOException{
-        String query="trashed = false and 'me' in owners and name = '03 - Account Data' "+
-            "and mimeType = 'application/vnd.google-apps.folder'";
+        return folder(token,"03 - Account Data","5d90a05d004e7b2a65c966706c14eb13dd08fbeb7d4a6812c702dc60e1dd818b","");
+    }
+    static String history(String token,String parent)throws IOException{
+        if(!parent.matches("[A-Za-z0-9_-]{1,200}"))throw new IOException();
+        return folder(token,"Historical Snapshots","0ec6f33f2389c6cd2d826cd12a6988a926f927267acd3a46892122ee7e48c600",
+            " and '"+parent+"' in parents");
+    }
+    static String folder(String token,String name,String pin,String extra)throws IOException{
+        String query="trashed = false and 'me' in owners and name = '"+name+"' "+
+            "and mimeType = 'application/vnd.google-apps.folder'"+extra;
         String result=lookup("?spaces=drive&pageSize=2&fields=nextPageToken,files(id)&q="+
             java.net.URLEncoder.encode(query,"UTF-8"),token);
         Matcher m=Pattern.compile("\\s*\\{\\s*\"files\"\\s*:\\s*\\[\\s*\\{\\s*\"id\"\\s*:\\s*\"([A-Za-z0-9_-]{1,200})\"\\s*\\}\\s*\\]\\s*\\}\\s*").matcher(result);
         if(!m.matches())return null;
         String id=m.group(1);
+        if(!pin.equals(AiStageJson.digest(id.getBytes("UTF-8"))))return null;
         return lookup("/"+id+"?fields=shared",token).matches("\\s*\\{\\s*\"shared\"\\s*:\\s*false\\s*\\}\\s*")?id:null;
     }
     static String create(R210VerifiedExport file,String token)throws Exception{
@@ -58,6 +67,10 @@ final class DriveSnapshot {
     static String create(R210VerifiedExport file,String token,String parent)throws Exception{
         if(parent!=null&&!parent.matches("[A-Za-z0-9_-]{1,200}"))throw new IOException();
         String name="BF-Revived-"+System.currentTimeMillis()+"-"+file.sha256.substring(0,12)+".json";
+        upload(file,token,parent,name);
+        return name;
+    }
+    private static String upload(R210VerifiedExport file,String token,String parent,String name)throws Exception{
         java.util.Map<String,Object> attributes=new java.util.TreeMap<>();
         attributes.put("name",name);
         attributes.put("mimeType","application/json");
@@ -106,6 +119,52 @@ final class DriveSnapshot {
         }finally{read.disconnect();}
         if(parent!=null&&!lookup("/"+id+"?fields=parents",token).matches(
             "\\s*\\{\\s*\"parents\"\\s*:\\s*\\[\\s*\""+parent+"\"\\s*\\]\\s*\\}\\s*"))throw new IOException();
-        return name;
+        return id;
+    }
+    private static final String LATEST="latest-account.json";
+    static String current(String token,String parent)throws IOException{
+        if(!parent.matches("[A-Za-z0-9_-]{1,200}"))throw new IOException();
+        String q="trashed = false and '"+parent+"' in parents and name = '"+LATEST+"'";
+        String result=lookup("?spaces=drive&pageSize=2&fields=nextPageToken,files(id)&q="+
+            java.net.URLEncoder.encode(q,"UTF-8"),token).replaceAll("\\s","");
+        if(result.equals("{\"files\":[]}"))return "";
+        Matcher m=Pattern.compile("\\{\"files\":\\[\\{\"id\":\"([A-Za-z0-9_-]{1,200})\"\\}\\]\\}").matcher(result);
+        if(!m.matches())throw new IOException("ambiguous latest");
+        return m.group(1);
+    }
+    static String verifyCurrent(String token,String id,long bytes,String sha)throws IOException{
+        if(!id.matches("[A-Za-z0-9_-]{1,200}")||
+            !lookup("/"+id+"?fields=shared",token).matches("\\s*\\{\\s*\"shared\"\\s*:\\s*false\\s*\\}\\s*"))
+            throw new IOException("private latest required");
+        HttpsURLConnection c=connect(ROOT+"/drive/v3/files/"+id+"?alt=media","GET",token);
+        try{
+            success(c);
+            try(InputStream in=c.getInputStream()){R163ArchiveExport.verify(in,bytes,sha,null);}
+            return c.getHeaderField("ETag");
+        }finally{c.disconnect();}
+    }
+    static String publishLatest(R210VerifiedExport file,String token,String parent,String prior,String tag)throws Exception{
+        if(!current(token,parent).equals(prior))throw new IOException("latest changed");
+        String id=prior;
+        if(prior.isEmpty()){
+            id=upload(file,token,parent,LATEST);
+        }else{
+            if(tag==null||!tag.matches("\"[A-Za-z0-9_./+=:-]{1,256}\""))throw new IOException("strong validator required");
+            HttpsURLConnection c=connect(ROOT+"/upload/drive/v3/files/"+id+"?uploadType=media&fields=id","POST",token);
+            try{
+                c.setRequestProperty("X-HTTP-Method-Override","PATCH");
+                c.setRequestProperty("If-Match",tag);
+                c.setRequestProperty("Content-Type","application/json");
+                c.setDoOutput(true);
+                c.setFixedLengthStreamingMode(file.bytes);
+                try(InputStream in=new FileInputStream(file.file);OutputStream out=c.getOutputStream()){
+                    R163ArchiveExport.verify(in,file.bytes,file.sha256,out);
+                }
+                success(c);
+            }finally{c.disconnect();}
+            verifyCurrent(token,id,file.bytes,file.sha256);
+        }
+        if(!id.equals(current(token,parent)))throw new IOException("latest readback");
+        return id;
     }
 }

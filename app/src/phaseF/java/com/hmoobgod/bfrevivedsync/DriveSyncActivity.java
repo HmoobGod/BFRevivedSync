@@ -10,13 +10,13 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
     private static final int AUTH=255;
     private static final String FILE="https://www.googleapis.com/auth/drive.file";
     private R210VerifiedExport staged;
-    private int copies;
+    private ProvisionalUnitSnapshot pendingSnapshot;
 
     @Override protected boolean driveMode(){return true;}
 
-    @Override protected void publish(R210VerifiedExport file,int count){
+    @Override protected void publish(R210VerifiedExport file,ProvisionalUnitSnapshot snapshot){
         resolving=false;staged=file;
-        copies=count;
+        pendingSnapshot=snapshot;
         status.setText("Connecting to Google Drive…");
         try {
             AuthorizationRequest request=AuthorizationRequest.builder()
@@ -30,7 +30,7 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
 
     private void cancel(){
         if(staged==null)return;
-        staged.discard();
+        staged.discard();pendingSnapshot=null;
         staged=null;
         busy=false;
         if(!destroyed)status.setText("Drive disconnected. Retry Sync All and approve Google access. No upload started.");
@@ -62,15 +62,14 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
             cancel();return;
         }
         R210VerifiedExport file=staged;
+        ProvisionalUnitSnapshot snapshot=pendingSnapshot;pendingSnapshot=null;
+        int copies=snapshot.details;
         staged=null;
         status.setText("Uploading and verifying "+copies+" owned copies…");
         worker.execute(()->{
             String message;
             try{
-                String folder=DriveSnapshot.destination(token);
-                String name=DriveSnapshot.create(file,token,folder);
-                String location=folder==null?"My Drive (project folder unavailable)":"03 - Account Data";
-                message="Verified "+copies+" copies in "+location+" • "+name;
+                message=DrivePublication.sync(new java.io.File(getNoBackupFilesDir(),"sync-v1"),file,token,snapshot);
             } catch(Exception e){
                 message="Drive upload unverified. A new file may exist. Check My Drive before retrying Sync All.";
             } finally {file.discard();}

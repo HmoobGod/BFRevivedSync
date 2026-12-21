@@ -19,7 +19,7 @@ public class CaptureOnlyActivity extends Activity {
     protected final ExecutorService worker=Executors.newSingleThreadExecutor();
     private WebView web;
     protected boolean driveMode(){return false;}
-    protected void publish(R210VerifiedExport file,int count){file.discard();}
+    protected void publish(R210VerifiedExport file,ProvisionalUnitSnapshot snapshot){file.discard();}
     protected TextView status;
     private R73BulkCapture capture;
     private R210VerifiedExport pending;
@@ -106,7 +106,7 @@ public class CaptureOnlyActivity extends Activity {
             R210VerifiedExport staged=null;try{staged=R211CaptureExport.stage(getCacheDir(),snapshot);}catch(IOException|RuntimeException ignored){}
             final R210VerifiedExport file=staged;runOnUiThread(()->{busy=false;
                 if(file==null||destroyed||!foreground||ticket!=navigation){if(file!=null)file.discard();if(!destroyed)status.setText("Capture export unavailable. Capture again.");return;}
-                if(driveMode()){busy=true;publish(file,snapshot.details);return;}
+                if(driveMode()){busy=true;publish(file,snapshot);return;}
                 pending=file;try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE,"BF Revived local capture.json"),SAVE);}
                 catch(android.content.ActivityNotFoundException e){pending=null;file.discard();status.setText("Document picker unavailable.");}
             });
@@ -123,6 +123,6 @@ public class CaptureOnlyActivity extends Activity {
     }
     private void clearSession(){if(busy||pending!=null||clearing)return;new AlertDialog.Builder(this).setTitle("Clear capture app session?").setMessage("Only this separate app’s cookies and local web storage are removed.").setNegativeButton("Cancel",null).setPositiveButton("Clear",(d,w)->{clearing=true;loaded=false;capture.stop();web.stopLoading();web.loadUrl("about:blank");web.clearHistory();web.clearCache(true);WebStorage.getInstance().deleteAllData();CookieManager.getInstance().removeAllCookies(ok->{CookieManager.getInstance().flush();clearing=false;if(!destroyed)status.setText("Local capture session cleared.");});}).show();}
     @Override protected void onResume(){super.onResume();foreground=true;}
-    @Override protected void onPause(){foreground=false;if(capture!=null)capture.fail("Capture stopped outside foreground.");super.onPause();}
+    @Override protected void onPause(){foreground=false;if(driveMode()&&!clearing)CookieManager.getInstance().flush();if(capture!=null)capture.fail("Capture stopped outside foreground.");super.onPause();}
     @Override protected void onDestroy(){destroyed=true;if(capture!=null)capture.stop();if(pending!=null)pending.discard();worker.shutdown();if(web!=null)web.destroy();super.onDestroy();}
 }

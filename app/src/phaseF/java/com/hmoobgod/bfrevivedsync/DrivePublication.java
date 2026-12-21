@@ -1,0 +1,42 @@
+package com.hmoobgod.bfrevivedsync;
+
+import java.io.*;
+
+final class DrivePublication {
+    static synchronized String sync(File receipt,R210VerifiedExport file,String token,
+                                    ProvisionalUnitSnapshot snapshot)throws Exception{
+        String parent=DriveSnapshot.destination(token);
+        if(parent==null)return "Project folder unavailable. Verified My Drive snapshot only • "+
+            DriveSnapshot.create(file,token);
+        String history=DriveSnapshot.history(token,parent);
+        String archive=history==null?parent:history;
+        SyncReceipt now,old;
+        int changes;
+        try{
+            now=SyncReceipt.capture(snapshot);
+            old=SyncReceipt.read(receipt);
+            changes=old==null?now.hashes.size():now.changes(old);
+        }catch(IOException incomplete){
+            return "Coverage or baseline needs review. Latest preserved. Verified snapshot • "+
+                DriveSnapshot.create(file,token,archive);
+        }
+        String prior=old==null?"":old.id;
+        String tag=null;
+        boolean eligible=false;
+        try{
+            eligible=prior.equals(DriveSnapshot.current(token,parent));
+            if(eligible&&old!=null)tag=DriveSnapshot.verifyCurrent(token,prior,old.bytes,old.sha);
+        }catch(IOException unavailable){eligible=false;}
+        if(eligible&&changes==0)return "Verified unchanged • "+snapshot.details+" copies • no upload";
+        String name=DriveSnapshot.create(file,token,archive);
+        String saved="Verified "+(history==null?"Account Data":"Historical Snapshots")+" • "+name;
+        if(!eligible)return saved+" • latest conflict, update skipped";
+        try{
+            now.id=DriveSnapshot.publishLatest(file,token,parent,prior,tag);
+            now.sha=file.sha256;now.bytes=file.bytes;
+            now.save(receipt);
+            return "Verified latest-account.json • "+snapshot.details+" copies • "+
+                (old==null?"initial publication":changes+" changed records")+" • "+saved;
+        }catch(Exception failed){return saved+" • latest update unverified";}
+    }
+}
