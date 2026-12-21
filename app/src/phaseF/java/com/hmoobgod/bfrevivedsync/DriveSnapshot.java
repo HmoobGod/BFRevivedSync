@@ -22,9 +22,33 @@ final class DriveSnapshot {
         c.setRequestProperty("Accept-Encoding","identity");
         return c;
     }
+    private static final ThreadLocal<String> phase=new ThreadLocal<>();
+    private static final class HttpFailure extends IOException {
+        final int code;
+        HttpFailure(int code){this.code=code;}
+    }
+    static String reason(Exception e){
+        if(e instanceof HttpFailure)return "HTTP "+((HttpFailure)e).code;
+        if(e instanceof java.net.SocketTimeoutException)return "timeout";
+        if(e instanceof java.net.UnknownHostException)return "network unavailable";
+        if(e instanceof javax.net.ssl.SSLException)return "secure connection failed";
+        return e.getClass().getSimpleName();
+    }
+    static String failure(Exception e){
+        String stage=phase.get();
+        return "R257 "+(stage==null?"Drive":stage)+" • "+reason(e)+
+            ("folder lookup".equals(stage)||"upload setup".equals(stage)?" • No file sent.":" • Check Drive before retrying.");
+    }
+    static void begin(){phase.set("folder lookup");}
+    static void clear(){phase.remove();}
+    static boolean canFallback(Exception e){
+        if(!(e instanceof HttpFailure))return false;
+        int code=((HttpFailure)e).code;
+        return code==400||code==403||code==404;
+    }
     private static void success(HttpsURLConnection c)throws IOException{
         int code=c.getResponseCode();
-        if(code!=200&&code!=201)throw new IOException();
+        if(code!=200&&code!=201)throw new HttpFailure(code);
     }
     private static String lookup(String path,String token)throws IOException{
         HttpsURLConnection c=connect(ROOT+"/drive/v3/files"+path,"GET",token);
@@ -54,7 +78,7 @@ final class DriveSnapshot {
         String query="trashed = false and 'me' in owners and name = '"+name+"' "+
             "and mimeType = 'application/vnd.google-apps.folder'"+extra;
         String result=lookup("?spaces=drive&pageSize=2&fields=nextPageToken,files(id)&q="+
-            java.net.URLEncoder.encode(query,"UTF-8"),token);
+            java.net.URLEncoder.encode(query,"UTF-8").replace("+","%20"),token);
         Matcher m=Pattern.compile("\\s*\\{\\s*\"files\"\\s*:\\s*\\[\\s*\\{\\s*\"id\"\\s*:\\s*\"([A-Za-z0-9_-]{1,200})\"\\s*\\}\\s*\\]\\s*\\}\\s*").matcher(result);
         if(!m.matches())return null;
         String id=m.group(1);
@@ -67,10 +91,17 @@ final class DriveSnapshot {
     static String create(R210VerifiedExport file,String token,String parent)throws Exception{
         if(parent!=null&&!parent.matches("[A-Za-z0-9_-]{1,200}"))throw new IOException();
         String name="BF-Revived-"+System.currentTimeMillis()+"-"+file.sha256.substring(0,12)+".json";
-        upload(file,token,parent,name);
+        try{upload(file,token,parent,name);}
+        catch(IOException e){
+            // Only a rejected initiation may fall back. Never repeat a media PUT.
+            if(parent==null||!"upload setup".equals(phase.get())||!canFallback(e))throw e;
+            upload(file,token,null,name);
+            return "My Drive fallback • "+name;
+        }
         return name;
     }
     private static String upload(R210VerifiedExport file,String token,String parent,String name)throws Exception{
+        phase.set("upload setup");
         java.util.Map<String,Object> attributes=new java.util.TreeMap<>();
         attributes.put("name",name);
         attributes.put("mimeType","application/json");
@@ -89,6 +120,7 @@ final class DriveSnapshot {
             location=start.getHeaderField("Location");
             if(location==null||!location.startsWith(ROOT+"/upload/drive/v3/files?"))throw new IOException();
         }finally{start.disconnect();}
+        phase.set("file transfer");
         HttpsURLConnection upload=connect(location,"PUT",token);
         String id;
         try{
@@ -99,6 +131,7 @@ final class DriveSnapshot {
                 R163ArchiveExport.verify(in,file.bytes,file.sha256,out);
             }
             success(upload);
+            phase.set("file ID verification");
             try(InputStream in=upload.getInputStream();ByteArrayOutputStream data=new ByteArrayOutputStream()){
                 byte[] b=new byte[4096];
                 for(int n;(n=in.read(b))!=-1;){
@@ -112,11 +145,13 @@ final class DriveSnapshot {
                 id=match.group(1);
             }
         }finally{upload.disconnect();}
+        phase.set("file readback");
         HttpsURLConnection read=connect(ROOT+"/drive/v3/files/"+id+"?alt=media","GET",token);
         try{
             success(read);
             try(InputStream in=read.getInputStream()){R163ArchiveExport.verify(in,file.bytes,file.sha256,null);}
         }finally{read.disconnect();}
+        phase.set("folder verification");
         if(parent!=null&&!lookup("/"+id+"?fields=parents",token).matches(
             "\\s*\\{\\s*\"parents\"\\s*:\\s*\\[\\s*\""+parent+"\"\\s*\\]\\s*\\}\\s*"))throw new IOException();
         return id;
@@ -126,7 +161,7 @@ final class DriveSnapshot {
         if(!parent.matches("[A-Za-z0-9_-]{1,200}"))throw new IOException();
         String q="trashed = false and '"+parent+"' in parents and name = '"+LATEST+"'";
         String result=lookup("?spaces=drive&pageSize=2&fields=nextPageToken,files(id)&q="+
-            java.net.URLEncoder.encode(q,"UTF-8"),token).replaceAll("\\s","");
+            java.net.URLEncoder.encode(q,"UTF-8").replace("+","%20"),token).replaceAll("\\s","");
         if(result.equals("{\"files\":[]}"))return "";
         Matcher m=Pattern.compile("\\{\"files\":\\[\\{\"id\":\"([A-Za-z0-9_-]{1,200})\"\\}\\]\\}").matcher(result);
         if(!m.matches())throw new IOException("ambiguous latest");

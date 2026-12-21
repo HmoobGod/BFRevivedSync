@@ -5,10 +5,22 @@ import java.io.*;
 final class DrivePublication {
     static synchronized String sync(File receipt,R210VerifiedExport file,String token,
                                     ProvisionalUnitSnapshot snapshot)throws Exception{
-        String parent=DriveSnapshot.destination(token);
+        DriveSnapshot.begin();
+        String parent;
+        try{parent=DriveSnapshot.destination(token);}
+        catch(IOException e){
+            if(!DriveSnapshot.canFallback(e))throw e;
+            return "Verified My Drive snapshot • folder lookup "+DriveSnapshot.reason(e)+" • "+
+                DriveSnapshot.create(file,token);
+        }
         if(parent==null)return "Project folder unavailable. Verified My Drive snapshot only • "+
             DriveSnapshot.create(file,token);
-        String history=DriveSnapshot.history(token,parent);
+        String history;
+        try{history=DriveSnapshot.history(token,parent);}
+        catch(IOException e){
+            if(!DriveSnapshot.canFallback(e))throw e;
+            history=null;
+        }
         String archive=history==null?parent:history;
         SyncReceipt now,old;
         int changes;
@@ -29,6 +41,7 @@ final class DrivePublication {
         }catch(IOException unavailable){eligible=false;}
         if(eligible&&changes==0)return "Verified unchanged • "+snapshot.details+" copies • no upload";
         String name=DriveSnapshot.create(file,token,archive);
+        if(name.startsWith("My Drive fallback"))return "Verified "+name+" • latest skipped";
         String saved="Verified "+(history==null?"Account Data":"Historical Snapshots")+" • "+name;
         if(!eligible)return saved+" • latest conflict, update skipped";
         try{
@@ -37,6 +50,6 @@ final class DrivePublication {
             now.save(receipt);
             return "Verified latest-account.json • "+snapshot.details+" copies • "+
                 (old==null?"initial publication":changes+" changed records")+" • "+saved;
-        }catch(Exception failed){return saved+" • latest update unverified";}
+        }catch(Exception failed){return saved+" • latest update unverified • "+DriveSnapshot.reason(failed);}
     }
 }

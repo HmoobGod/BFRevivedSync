@@ -24,6 +24,10 @@ public final class DriveSnapshotTest {
             require(!getInstanceFollowRedirects()&&"Bearer dummy".equals(getRequestProperty("Authorization")));
             require(url.getHost().equals("www.googleapis.com"));
             calls.add(method);
+            if(method.equals("GET")&&url.getQuery().contains("fields=")&&fault.startsWith("lookup"))
+                return Integer.parseInt(fault.substring(6));
+            if(method.equals("POST")&&fault.equals("parentDenied")&&out.toString().contains("parents"))return 403;
+
             if(url.getPath().endsWith("/file_1")&&method.equals("POST")){
                 require("PATCH".equals(getRequestProperty("X-HTTP-Method-Override")));
                 require("\"tag\"".equals(getRequestProperty("If-Match")));
@@ -104,6 +108,22 @@ public final class DriveSnapshotTest {
         R210VerifiedExport file=R210VerifiedExport.stage(new File(System.getProperty("java.io.tmpdir")),false,o->o.write(payload));
         try{
             restart();
+            for(int code:new int[]{400,401,403,404,429,503}){
+                calls.clear();fault="lookup"+code;
+                boolean fallback=code==400||code==403||code==404;
+                try{
+                    String status=DrivePublication.sync(null,file,"dummy",null);
+                    require(fallback&&status.contains("HTTP "+code));
+                    require(calls.equals(Arrays.asList("GET","POST","PUT","GET")));
+                }catch(IOException e){
+                    require(!fallback&&calls.size()==1&&DriveSnapshot.failure(e).contains("HTTP "+code));
+                }
+            }
+            calls.clear();fault="parentDenied";
+            require(DriveSnapshot.create(file,"dummy","F_1").startsWith("My Drive fallback"));
+            require(calls.equals(Arrays.asList("POST","POST","PUT","GET")));
+            System.out.println("PASS 6 lookup responses and rejected parent fallback");
+
             for(String mode:new String[]{"latest","weak","stale"}){
                 calls.clear();fault=mode;
                 try{

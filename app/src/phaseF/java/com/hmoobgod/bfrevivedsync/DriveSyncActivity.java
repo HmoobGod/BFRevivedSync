@@ -71,8 +71,8 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
             try{
                 message=DrivePublication.sync(new java.io.File(getNoBackupFilesDir(),"sync-v1"),file,token,snapshot);
             } catch(Exception e){
-                message="Drive upload unverified. A new file may exist. Check My Drive before retrying Sync All.";
-            } finally {file.discard();}
+                message=DriveSnapshot.failure(e);
+            } finally {DriveSnapshot.clear();file.discard();}
             String label=message;
             runOnUiThread(()->{busy=false;if(!destroyed)status.setText(label);});
         });

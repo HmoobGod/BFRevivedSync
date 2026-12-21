@@ -20,8 +20,8 @@ android {
         applicationId 'com.hmoobgod.bfrevivedsync'
         minSdk 23
         targetSdk 34
-        versionCode 97
-        versionName '0.97-local-capture-rc'
+        versionCode 98
+        versionName '0.98-local-capture-rc'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         buildConfigField 'String', 'ACCEPTANCE_WORKBOOK', '""'
         buildConfigField 'boolean', 'ARCHIVE_ONLY', 'false'
@@ -41,7 +41,7 @@ android {
         }
         phaseF {
             initWith release
-            versionNameSuffix '-phase-f-r256'
+            versionNameSuffix '-phase-f-r257'
             signingConfig = null
             manifestPlaceholders = [appLabel: 'BF Revived Sync']
         }
