@@ -9,11 +9,47 @@ import java.util.UUID;
 
 public final class DriveSyncActivity extends CaptureOnlyActivity {
     private static final int PICK=259;
-    private android.widget.Button folders;
+    private android.widget.Button folders,tracker;
+    private static final int TRACKER=262;
+    private void trackerLabel(){
+        tracker.setText(HybridSheet.linked(this)?"Master tracker linked • Review":"Link master tracker");
+    }
+    private void selectTracker(){
+        if(busy||clearing||SyncService.state(this).contains("id")){render();return;}
+        busy=true;tracker.setEnabled(false);folders.setEnabled(false);
+        status.setText("Select BF Revived — Master Player Tracker");
+        try{
+            AuthorizationRequest req=AuthorizationRequest.builder()
+                .setRequestedScopes(java.util.Collections.singletonList(new com.google.android.gms.common.api.Scope(UploadWorker.FILE)))
+                .setOptOutIncludingGrantedScopes(true).setPrompt(AuthorizationRequest.Prompt.CONSENT)
+                .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_OAUTH_TRIGGER,"true")
+                .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_MIMETYPES,HybridSheet.MIME).build();
+            Identity.getAuthorizationClient(this).authorize(req).addOnSuccessListener(this::trackerPicked)
+                .addOnFailureListener(e->pickerStatus("Tracker picker unavailable."));
+        }catch(RuntimeException e){pickerStatus("Could not open tracker picker.");}
+    }
+    private void trackerPicked(AuthorizationResult result){
+        if(destroyed)return;
+        if(result.hasResolution()){
+            try{startIntentSenderForResult(result.getPendingIntent().getIntentSender(),TRACKER,null,0,0,0);}
+            catch(Exception e){pickerStatus("Cannot open tracker picker.");}
+            return;
+        }
+        if(!UploadWorker.granted(result)){pickerStatus("Tracker authorization unavailable.");return;}
+        String id=result.getTokenResponseParams()==null?null:result.getTokenResponseParams().getString("picked_file_ids");
+        status.setText("Verifying master tracker without writing…");
+        worker.execute(()->{
+            String answer;
+            try{answer=HybridSheet.link(this,id,result.getAccessToken());}
+            catch(Exception e){answer="Tracker link failed • "+HybridSheet.error(e);}
+            String message=answer;
+            runOnUiThread(()->pickerStatus(message));
+        });
+    }
     private void pickerStatus(String message){
         if(destroyed)return;
         busy=false;
-        folders.setEnabled(true);
+        folders.setEnabled(true);tracker.setEnabled(true);trackerLabel();
         folders.setText(new DriveFolders(this).ready()?"Sync folders linked • Review":"Select sync folder");
         SyncService.state(this).edit().putString("status",message).apply();
         status.setText(message);
@@ -78,6 +114,9 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
         folders.setText(new DriveFolders(this).ready()?"Sync folders linked • Review":"Select sync folder");
         folders.setOnClickListener(v->selectFolders());
         ((android.widget.LinearLayout)status.getParent()).addView(folders,2);
+        tracker=new android.widget.Button(this);tracker.setAllCaps(false);trackerLabel();
+        tracker.setOnClickListener(v->selectTracker());
+        ((android.widget.LinearLayout)status.getParent()).addView(tracker,3);
         SharedPreferences p=SyncService.state(this);
         String prior=p.getString("id",null);
         if(prior!=null&&!prior.equals(SyncService.live)&&!p.getBoolean("queued",false)){
@@ -135,6 +174,12 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==TRACKER){
+            if(result!=RESULT_OK||data==null){pickerStatus("Selection cancelled. Existing settings retained.");return;}
+            try{trackerPicked(Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data));}
+            catch(Exception e){pickerStatus("Tracker authorization failed.");}
+            return;
+        }
         if(request==PICK){
             if(result!=RESULT_OK||data==null){pickerStatus("Selection cancelled. Existing folders retained.");return;}
             try{picked(Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data));}

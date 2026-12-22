@@ -51,7 +51,7 @@ final class DriveSnapshot {
     }
     static String failure(Exception e){
         String stage=phase.get();
-        return "R261 "+(stage==null?"Drive":stage)+" • "+reason(e)+
+        return "R262 "+(stage==null?"Drive":stage)+" • "+reason(e)+
             ("folder lookup".equals(stage)||"upload setup".equals(stage)?" • No file sent.":" • Check Drive before retrying.");
     }
     static void begin(){phase.set("folder lookup");}

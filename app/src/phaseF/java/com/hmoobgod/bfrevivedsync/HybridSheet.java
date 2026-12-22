@@ -11,7 +11,7 @@ import org.json.*;
 
 /** Android counterpart of offline/ai/hybrid_sheet.py. Only after Drive readback. */
 final class HybridSheet {
-    static final boolean ENABLED=false; // Phase F live acceptance still pending
+    static final boolean ENABLED=true; // Requires explicit selection of the pinned spreadsheet.
     static final int SID=260001;
     static final String TITLE="BF JSON Summary v1",TRACKER="9d7068040fb0c4b82acf55b29d42d91871157590bbbb62614aa86164e14aac64";
     static final String[] HEADER={"Category", "Stable ID", "Name or kind", "Level", "Type", "Owned", "Stock", "Equipped", "SP spent", "Unit ID", "Cost", "Squad members", "Account totals"};
@@ -92,6 +92,43 @@ final class HybridSheet {
         }
         return req;
     }
+    static final String MIME="application/vnd.google-apps.spreadsheet";
+    static SharedPreferences prefs(Context c){return c.getSharedPreferences("hybrid-v1",Context.MODE_PRIVATE);}
+    static boolean linked(Context c){return prefs(c).contains("tracker");}
+    static boolean accepts(String id)throws IOException{return id!=null&&TRACKER.equals(hash(id));}
+    static void writable(String id,String token)throws Exception{
+        check(accepts(id));
+        JSONObject m=new JSONObject(DriveSnapshot.lookup("/"+id+"?fields=id,mimeType,ownedByMe,shared,trashed,capabilities(canEdit)",token));
+        check(id.equals(m.get("id"))&&MIME.equals(m.get("mimeType"))&&Boolean.TRUE.equals(m.get("ownedByMe"))
+            &&Boolean.FALSE.equals(m.get("shared"))&&Boolean.FALSE.equals(m.get("trashed"))
+            &&Boolean.TRUE.equals(m.getJSONObject("capabilities").get("canEdit")));
+    }
+    static String link(Context c,String id,String token)throws Exception{
+        if(!accepts(id))return "Choose BF Revived — Master Player Tracker. Existing settings retained.";
+        writable(id,token);
+        HybridSheet api=new HybridSheet(id,token);
+        List<List<String>> remote=api.read();
+        SharedPreferences prefs=prefs(c);
+        if(!trusted(prefs,remote))return "Summary tab differs from saved copy. No changes made.";
+        check(prefs.edit().putString("tracker",id).commit());
+        return "Master tracker linked. Tap Sync All.";
+    }
+    static boolean trusted(SharedPreferences p,List<List<String>> old){
+        if(old.isEmpty())return !p.contains("hash");
+        String digest=fingerprint(old);
+        return digest.equals(p.getString("hash",""))||digest.equals(p.getString("pending",""));
+    }
+    static final class SheetError extends IOException{
+        final int code;
+        SheetError(int code){this.code=code;}
+    }
+    static String error(Exception e){
+        if(e instanceof SheetError){
+            int code=((SheetError)e).code;
+            return code==403?"Sheets 403. Check Sheets API and tracker access.":"Sheets HTTP "+code;
+        }
+        return DriveSnapshot.reason(e);
+    }
     final String base,token;
     HybridSheet(String tracker,String token)throws Exception{
         check(TRACKER.equals(hash(tracker)));
@@ -109,7 +146,7 @@ final class HybridSheet {
                 c.setRequestProperty("Content-Type","application/json");
                 try(OutputStream out=c.getOutputStream()){out.write(bytes);}
             }
-            check(c.getResponseCode()==200);
+            int code=c.getResponseCode();if(code!=200)throw new SheetError(code);
             try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
                 byte[] buf=new byte[8192];int n;
                 while((n=in.read(buf))!=-1){check(out.size()+n<=8000000);out.write(buf,0,n);}
@@ -150,21 +187,34 @@ final class HybridSheet {
         return result;
     }
     static String fingerprint(List<List<String>> rows){return AiStageJson.digest(AiStageJson.encode(rows));}
-    static void publish(Context c,String token,R210VerifiedExport file,SyncReceipt receipt)throws Exception{
-        check(ENABLED&&receipt!=null&&receipt.sha.equals(file.sha256));
-        SharedPreferences prefs=c.getSharedPreferences("hybrid-v1",Context.MODE_PRIVATE);
-        HybridSheet api=new HybridSheet(prefs.getString("tracker",""),token);
+    static boolean sameData(SyncReceipt published,SyncReceipt staged){
+        return published!=null&&staged!=null&&published.scope.equals(staged.scope)&&published.at<=staged.at
+            &&published.hashes.equals(staged.hashes)&&published.coverage.equals(staged.coverage);
+    }
+    static String publish(Context c,String token,R210VerifiedExport file,SyncReceipt staged,SyncReceipt receipt)throws Exception{
+        check(ENABLED&&sameData(receipt,staged)&&staged.sha.equals(file.sha256)&&staged.bytes==file.bytes);
+        SharedPreferences prefs=prefs(c);
+        String tracker=prefs.getString("tracker","");
+        HybridSheet api=new HybridSheet(tracker,token);
+        writable(tracker,token);
         List<List<String>> old=api.read();
-        check(old.isEmpty()?!prefs.contains("hash"):fingerprint(old).equals(prefs.getString("hash",""))&&
-            hash(receipt.scope).equals(prefs.getString("scope",""))&&receipt.at>=prefs.getLong("at",0));
-        List<List<String>> rows=target(old,parse(file.file,receipt),receipt.sha,receipt.at);
+        if(!trusted(prefs,old))return "Tracker changed outside sync. No rows overwritten.";
+        String scope=hash(receipt.scope);
+        if(!old.isEmpty())check(scope.equals(prefs.getString("scope",""))&&receipt.at>=Long.parseLong(old.get(0).get(2)));
+        // A fresh no-change capture has a new timestamp. Keep the published Drive identity.
+        List<List<String>> rows=target(old,parse(file.file,staged),receipt.sha,receipt.at);
         JSONArray req=plan(old,rows,api.cells);
-        if(req.length()==0)return;
-        DriveSnapshot.verifyCurrent(token,receipt.id,receipt.bytes,receipt.sha);
-        check(old.equals(api.read()));
-        DriveSnapshot.step("Updating tracker summary",98,true);
-        api.call(":batchUpdate",req);
-        check(rows.equals(api.read()));
-        check(prefs.edit().putString("hash",fingerprint(rows)).putString("scope",hash(receipt.scope)).putLong("at",receipt.at).commit());
+        String digest=fingerprint(rows);
+        if(req.length()!=0){
+            DriveSnapshot.verifyCurrent(token,receipt.id,receipt.bytes,receipt.sha);
+            writable(tracker,token);
+            check(old.equals(api.read()));
+            DriveSnapshot.step("Updating tracker summary",98,true);
+            check(prefs.edit().putString("scope",scope).putString("pending",digest).commit());
+            api.call(":batchUpdate",req);
+            check(rows.equals(api.read()));
+        }
+        check(prefs.edit().putString("hash",digest).putString("scope",scope).remove("pending").commit());
+        return req.length()==0?"Tracker verified unchanged":"Tracker verified • "+(rows.size()-2)+" records";
     }
 }
