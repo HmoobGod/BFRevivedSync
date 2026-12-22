@@ -1,0 +1,36 @@
+name: Public field references
+on:
+  push:
+    branches: [r267-public-check]
+    paths: ['.github/workflows/public-fields.yml']
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          python - <<'PY'
+          from html.parser import HTMLParser
+          import urllib.request as req, urllib.parse as url, re, hashlib
+          base='https://bfrevive.net/my-summoner/'
+          def read(u):
+              with req.urlopen(u,timeout=15) as r:
+                  assert url.urlsplit(r.url).hostname=='bfrevive.net'
+                  data=r.read(5000001)
+                  assert len(data)<=5000000
+                  return data.decode()
+          class Scripts(HTMLParser):
+              paths=[]
+              def handle_starttag(self,t,a):
+                  if t=='script' and 'src' in dict(a):
+                      u=url.urljoin(base,dict(a)['src'])
+                      if u.startswith('https://bfrevive.net/') and url.urlsplit(u).path.endswith('.js'): self.paths.append(u)
+          h=Scripts()
+          h.feed(read(base))
+          print('scripts',len(h.paths))
+          for u in h.paths[:15]:
+              s=read(u)
+              print('asset',url.urlsplit(u).path,hashlib.sha256(s.encode()).hexdigest())
+              for m in list(re.finditer(r'(?i)dual_bb|dbb_unlocked|elgif|bonded_user_unit|extra_passive_skill|dual brave burst|\\bdbb\\b',s))[:12]:
+                  print('reference',repr(s[max(0,m.start()-58):m.end()+70]))
+          PY
