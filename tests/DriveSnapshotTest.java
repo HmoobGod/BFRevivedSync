@@ -143,6 +143,61 @@ public final class DriveSnapshotTest {
         }finally{path.delete();}
     }
 
+    static SyncReceipt roster(long at,String extra,R210VerifiedExport file)throws Exception{
+        SyncReceipt r=sample(at,"3",true);
+        String key="UNITS:bulk-"+extra;
+        r.coverage.put(key,",unit_id,");r.hashes.put(key,AiStageJson.digest(extra.getBytes("UTF-8")));
+        r.id="staged";r.bytes=file.bytes;r.sha=file.sha256;
+        return r;
+    }
+    static void review(R210VerifiedExport file)throws Exception{
+        File baseline=File.createTempFile("baseline","test"),marker=InventoryReview.path(baseline);
+        DriveSnapshot.metadata.set(new DriveSnapshot.Metadata(){
+            public String resolve(String token,String parent){return parent==null?"ROOT":"F_1";}
+            public String single(String json){return "file_1";}
+            public String note(){return "";}
+        });
+        try{
+            SyncReceipt base=roster(1,"2",file);base.id="file_1";base.save(baseline);
+            byte[] original=java.nio.file.Files.readAllBytes(baseline.toPath());
+            fault="folder";calls.clear();
+            SyncReceipt first=roster(2,"3",file);
+            String result=DrivePublication.deliver(baseline,file,"dummy",null,first,2);
+            require(result.startsWith("Absent copies 1 (0 repeated)")&&result.contains("1 new")&&
+                    Collections.frequency(calls,"PUT")==1&&marker.exists());
+            SyncReceipt saved=SyncReceipt.read(marker);
+            require(saved.at==2&&first.id.equals("staged"));
+            refused(()->new InventoryReview(base,first,SyncReceipt.read(marker)));
+            SyncReceipt second=roster(3,"3",file);
+            fault="folderWrong";
+            try{DrivePublication.deliver(baseline,file,"dummy",null,second,2);throw new AssertionError();}
+            catch(IOException expected){require(SyncReceipt.read(marker).at==2);}
+            fault="folder";calls.clear();
+            result=DrivePublication.deliver(baseline,file,"dummy",null,second,2);
+            require(result.startsWith("Absent copies 1 (1 repeated)")&&Collections.frequency(calls,"PUT")==1);
+            require(Arrays.equals(original,java.nio.file.Files.readAllBytes(baseline.toPath())));
+            saved=SyncReceipt.read(marker);
+            SyncReceipt other=roster(4,"3",file);
+            other.scope="other";final SyncReceipt previous=saved;
+            refused(()->new InventoryReview(base,other,previous));
+            other.scope=base.scope;
+            other.coverage.remove("ITEMS:bulk-2");other.hashes.remove("ITEMS:bulk-2");
+            other.coverage.put("UNITS:bulk-1",",unit_id,");
+            InventoryReview gaps=new InventoryReview(base,other,saved);
+            require(gaps.absent==1&&gaps.otherMissing==1&&gaps.lostFields==1);
+            SyncReceipt restored=roster(4,"2",file);
+            InventoryReview back=new InventoryReview(base,restored,saved);
+            require(!back.incomplete()&&back.returned==1);
+            calls.clear();
+            result=DrivePublication.deliver(baseline,file,"dummy",null,restored,2);
+            require(result.startsWith("Verified unchanged")&&result.contains("returned IDs 1")&&!calls.contains("PUT"));
+            require(new InventoryReview(base,roster(5,"3",file),SyncReceipt.read(marker)).repeated==0);
+            saved.id="review_wrong";
+            require(new InventoryReview(base,roster(5,"3",file),saved).repeated==0);
+            require(Arrays.equals(original,java.nio.file.Files.readAllBytes(baseline.toPath())));
+            System.out.println("PASS equal count replacement, failed history, restart, repeated absence, restore, scope, baseline binding");
+        }finally{DriveSnapshot.metadata.remove();baseline.delete();marker.delete();}
+    }
     static void restart()throws Exception{
         File path=File.createTempFile("receipt","test");
         try{
@@ -168,7 +223,7 @@ public final class DriveSnapshotTest {
         new Random(255).nextBytes(payload);
         R210VerifiedExport file=R210VerifiedExport.stage(new File(System.getProperty("java.io.tmpdir")),false,o->o.write(payload));
         try{
-            restart();integrity(file);
+            restart();integrity(file);review(file);
             for(String f:new String[]{"latest","race","missing","stale"}){
                 fault=f;calls.clear();
                 try{

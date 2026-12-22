@@ -31,15 +31,32 @@ final class DrivePublication {
         String archive=history==null?parent:history;
         SyncReceipt now,old;
         int changes;
+        File reviewPath=InventoryReview.path(receipt);
+        InventoryReview review=null;
         try{
             if(snapshot==null&&captured==null)throw new IOException("incomplete capture");
             now=captured==null?SyncReceipt.capture(snapshot):captured;
             if(captured!=null)now.checkStaged(copies,file);
             old=SyncReceipt.read(receipt);
+            if(old!=null){
+                // Optional evidence cannot relax or permanently block the baseline guard.
+                SyncReceipt priorReview=null;
+                try{priorReview=SyncReceipt.read(reviewPath);}catch(IOException damaged){/* restart observation */}
+                review=new InventoryReview(old,now,priorReview);
+            }
             changes=old==null?now.hashes.size():now.changes(old);
         }catch(IOException incomplete){
             String reason=incomplete.getMessage();
-            if(!java.util.Arrays.asList("missing field","missing record","scope or freshness","partner conflict","SP count conflict","receipt checksum","staged mismatch").contains(reason))
+            if(review!=null&&review.incomplete()){
+                String saved=DriveSnapshot.create(file,token,archive);
+                String status=review.summary()+" • latest preserved • verified snapshot • "+saved;
+                if(history!=null&&!saved.startsWith("My Drive fallback")){
+                    try{review.remember(reviewPath,file);}
+                    catch(IOException local){status+=" • review not saved";}
+                }
+                return status;
+            }
+            if(!java.util.Arrays.asList("missing field","missing record","scope or freshness","partner conflict","SP count conflict","receipt checksum","staged mismatch","stale review").contains(reason))
                 reason="coverage or baseline";
             return "Review "+reason+". Latest preserved. Verified snapshot • "+
                 DriveSnapshot.create(file,token,archive);
@@ -51,7 +68,15 @@ final class DrivePublication {
             eligible=prior.equals(DriveSnapshot.current(token,parent));
             if(eligible&&old!=null)tag=DriveSnapshot.verifyCurrent(token,prior,old.bytes,old.sha);
         }catch(IOException unavailable){eligible=false;}
-        if(eligible&&changes==0)return "Verified unchanged • "+copies+" copies • no upload";
+        String recovered=review!=null&&review.returned>0?" • returned IDs "+review.returned:"";
+        if(eligible&&changes==0){
+            String status="Verified unchanged • "+copies+" copies • no upload"+recovered;
+            if(review!=null&&reviewPath.exists()){
+                try{review.remember(reviewPath,file);}
+                catch(IOException local){status+=" • review not saved";}
+            }
+            return status;
+        }
         String name=DriveSnapshot.create(file,token,archive);
         if(name.startsWith("My Drive fallback"))return "Verified "+name+" • latest skipped";
         String saved="Verified "+(history==null?"Account Data":"Historical Snapshots")+" • "+name;
@@ -63,7 +88,7 @@ final class DrivePublication {
             now.sha=file.sha256;now.bytes=file.bytes;
             try{now.save(receipt);}catch(IOException local){return saved+" • latest verified, local receipt failed";}
             return "Verified latest-account.json • "+copies+" copies • "+
-                (old==null?"initial publication":changes+" changed records ("+now.breakdown(old,changes)+") • "+now.changedCategories(old))+" • "+saved;
+                (old==null?"initial publication":changes+" changed records ("+now.breakdown(old,changes)+") • "+now.changedCategories(old))+recovered+" • "+saved;
         }catch(Exception failed){return saved+" • latest update unverified • "+DriveSnapshot.latestReason(failed);}
     }
 }

@@ -1,7 +1,7 @@
 name: Sync integrity
 on:
   push:
-    branches: [r269-sync-integrity]
+    branches: [r269-sync-integrity, r270-inventory-reconciliation]
     paths: ['app/**', 'tests/**', '.github/workflows/sync-integrity.yml']
 permissions:
   contents: read
