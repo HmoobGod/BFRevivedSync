@@ -1,0 +1,22 @@
+name: Catalog
+on:
+  push:
+    branches: [r264-reference-check]
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          for n in units elgifs items; do
+            curl -fsS --max-time 30 --max-filesize 6000000 https://bfcompanion.app/data/$n.json -o "$n"
+          done
+          python - <<'PY'
+          import json,hashlib
+          for n in ('units','elgifs','items'):
+              b=open(n,'rb').read()
+              d=json.loads(b)
+              print(n,len(b),hashlib.sha256(b).hexdigest(),len(d))
+              if n=='units':print('UNIT',str(d.get('990006'))[:200])
+              if n=='elgifs':print('ELGIF',str(d[0])[:300])
+          PY
