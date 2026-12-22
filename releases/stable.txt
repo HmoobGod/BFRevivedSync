@@ -1,7 +1,7 @@
 com.hmoobgod.bfrevivedsync
 stable
-112
-1.0.0
-276
+113
+1.0.1
+277
 2026-12-22
-First stable release. Adds update checks, release notes and private sync diagnostics. Keeps automatic sync recovery and the Selena header.
+New Omni Selena launcher icon for adaptive and legacy launchers. Sync and account settings are unchanged.
