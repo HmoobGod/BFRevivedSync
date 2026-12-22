@@ -27,7 +27,7 @@ jobs:
         run: python3 -B -m unittest test_capture_reader test_capture_compare test_hybrid_sheet test_hybrid_audit test_classified_changes
       - run: gradle --no-daemon :app:assemblePhaseF :app:testPhaseFUnitTest --tests '*DriveFoldersTest' --tests '*HybridSheetTest'
       - name: Seal unsigned build and verification tools
-        if: github.ref == 'refs/heads/r272-delivery'
+        if: github.ref == 'refs/heads/r272-delivery' && startsWith(github.event.head_commit.message, 'R272 Seal')
         run: |
           cat > "$RUNNER_TEMP/transport.crt" <<'CERT'
           -----BEGIN CERTIFICATE-----
@@ -63,7 +63,7 @@ jobs:
           zip -j "$RUNNER_TEMP/payload.zip" "$apk" "$bt/lib/apksigner.jar"
           openssl cms -encrypt -binary -aes-256-cbc -in "$RUNNER_TEMP/payload.zip" -outform DER -out "$RUNNER_TEMP/r272.cms" "$RUNNER_TEMP/transport.crt"
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/r272-delivery'
+        if: github.ref == 'refs/heads/r272-delivery' && startsWith(github.event.head_commit.message, 'R272 Seal')
         with:
           name: sealed-r272
           path: ${{ runner.temp }}/r272.cms
