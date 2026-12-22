@@ -1,0 +1,20 @@
+name: Check public item schema
+on:
+  push:
+    branches: [r263-catalog-check]
+permissions: {}
+jobs:
+  schema:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -fsS --max-time 25 --max-filesize 5000000 https://bfcompanion.app/data/items.json -o items
+          python - <<'PY'
+          import json,hashlib
+          b=open("items","rb").read()
+          d=json.loads(b)
+          print(len(b),hashlib.sha256(b).hexdigest(),len(d))
+          i=d["99000010"]
+          print(list(i),str(i.get('id')),i.get('name'),i.get('type'),str(i.get('desc'))[:200])
+          print(sum(bool(v.get("type") and v.get("desc")) for v in d.values()))
+          PY
