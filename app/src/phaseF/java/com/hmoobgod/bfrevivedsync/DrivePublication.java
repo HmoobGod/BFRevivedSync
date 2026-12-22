@@ -34,11 +34,12 @@ final class DrivePublication {
         try{
             if(snapshot==null&&captured==null)throw new IOException("incomplete capture");
             now=captured==null?SyncReceipt.capture(snapshot):captured;
+            if(captured!=null)now.checkStaged(copies,file);
             old=SyncReceipt.read(receipt);
             changes=old==null?now.hashes.size():now.changes(old);
         }catch(IOException incomplete){
             String reason=incomplete.getMessage();
-            if(!java.util.Arrays.asList("missing field","missing record","scope or freshness","partner conflict","SP count conflict").contains(reason))
+            if(!java.util.Arrays.asList("missing field","missing record","scope or freshness","partner conflict","SP count conflict","receipt checksum","staged mismatch").contains(reason))
                 reason="coverage or baseline";
             return "Review "+reason+". Latest preserved. Verified snapshot • "+
                 DriveSnapshot.create(file,token,archive);
@@ -62,7 +63,7 @@ final class DrivePublication {
             now.sha=file.sha256;now.bytes=file.bytes;
             try{now.save(receipt);}catch(IOException local){return saved+" • latest verified, local receipt failed";}
             return "Verified latest-account.json • "+copies+" copies • "+
-                (old==null?"initial publication":changes+" changed records ("+now.breakdown(old,changes)+")")+" • "+saved;
+                (old==null?"initial publication":changes+" changed records ("+now.breakdown(old,changes)+") • "+now.changedCategories(old))+" • "+saved;
         }catch(Exception failed){return saved+" • latest update unverified • "+DriveSnapshot.latestReason(failed);}
     }
 }

@@ -2,6 +2,10 @@ package com.hmoobgod.bfrevivedsync;
 
 import java.io.*;
 import java.util.*;
+import java.security.DigestInputStream;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
+import java.util.regex.Pattern;
 
 /** Private installation-local coverage and fingerprints. No session credentials. */
 final class SyncReceipt {
@@ -72,31 +76,104 @@ final class SyncReceipt {
         for(String k:hashes.keySet())if(!prior.hashes.containsKey(k))added++;
         return added+" new, "+(changed-added)+" updated";
     }
+    String changedCategories(SyncReceipt prior){
+        Map<String,Integer> totals=new TreeMap<>();
+        for(Map.Entry<String,String> entry:hashes.entrySet()){
+            String key=entry.getKey();
+            if(entry.getValue().equals(prior.hashes.get(key)))continue;
+            String category=key.substring(0,key.indexOf(':'));
+            totals.put(category,totals.getOrDefault(category,0)+1);
+        }
+        StringBuilder out=new StringBuilder();
+        for(Map.Entry<String,Integer> e:totals.entrySet()){
+            if(out.length()>0)out.append(", ");
+            out.append(e.getKey().toLowerCase(Locale.ROOT)).append(' ').append(e.getValue());
+        }
+        return out.toString();
+    }
+
+    // Legacy R266 starts with the scope. Versioned files require a complete trailer.
+    private static final String FORMAT="BF-SYNC-2";
+    private static final Pattern KEY=Pattern.compile(
+        "(?:UNITS|ITEMS|SPHERES):bulk-[1-9][0-9]{0,31}|SQUADS:bulk-[0-9]{1,16}-[0-9]{1,16}|ACCOUNT:bulk-current");
+    private static final Pattern FIELD=Pattern.compile("[a-z][a-z0-9_]{0,63}");
+    private static final Pattern HASH=Pattern.compile("[0-9a-f]{64}");
+
+    private void validate()throws IOException{
+        if(scope==null||!R74BulkDelta.validScope(scope)||at<=0||bytes<=0||bytes>AiExport.MAX_BYTES||
+           id==null||!id.matches("[A-Za-z0-9_-]{1,200}")||!AiStageJson.validHash(sha)||
+           hashes.size()<5||hashes.size()>7601||!hashes.keySet().equals(coverage.keySet()))
+            throw new IOException("receipt metadata");
+        Set<String> categories=new HashSet<>();
+        for(Map.Entry<String,String> e:coverage.entrySet()){
+            String k=e.getKey(),v=e.getValue(),hash=hashes.get(k);
+            if(!KEY.matcher(k).matches()||hash==null||!HASH.matcher(hash).matches()||
+               v==null||v.length()>3251||!v.startsWith(",")||!v.endsWith(","))
+                throw new IOException("receipt record");
+            String category=k.substring(0,k.indexOf(':'));
+            categories.add(category);
+            String[] fields=v.split(",");
+            if(fields.length<2||fields.length>51||v.endsWith(",,"))throw new IOException("receipt coverage");
+            for(int i=1;i<fields.length;i++)
+                if(!FIELD.matcher(fields[i]).matches()||fields[i-1].compareTo(fields[i])>=0)
+                    throw new IOException("receipt coverage");
+            if(category.equals("UNITS")&&!v.contains(",unit_id,")||
+               category.equals("ACCOUNT")&&!v.contains(",unit_box_used,")||
+               category.equals("SQUADS")&&(!v.contains(",deck_type,")||!v.contains(",number,"))||
+               (category.equals("ITEMS")||category.equals("SPHERES"))&&
+                  !(v.contains(",stock,")||v.contains(",owned,")||v.contains(",worn,")))
+                throw new IOException("receipt coverage");
+        }
+        if(categories.size()!=5)throw new IOException("receipt categories");
+    }
+    void checkStaged(int copies,R210VerifiedExport file)throws IOException{
+        int units=0;
+        for(String key:hashes.keySet())if(key.startsWith("UNITS:"))units++;
+        if(!"staged".equals(id)||copies!=units||bytes!=file.bytes||!file.sha256.equals(sha))
+            throw new IOException("staged mismatch");
+    }
     static SyncReceipt read(File path)throws IOException{
         if(!path.exists())return null;
         SyncReceipt r=new SyncReceipt();
-        try(DataInputStream in=new DataInputStream(new BufferedInputStream(new FileInputStream(path)))){
-            r.scope=in.readUTF();r.at=in.readLong();r.id=in.readUTF();r.sha=in.readUTF();r.bytes=in.readLong();
+        if(path.length()>32L*1024*1024)throw new IOException("receipt size");
+        try(DigestInputStream stream=new DigestInputStream(new BufferedInputStream(new FileInputStream(path)),AiStageJson.sha256());
+            DataInputStream in=new DataInputStream(stream)){
+            String first=in.readUTF();
+            boolean sealed=FORMAT.equals(first);
+            r.scope=sealed?in.readUTF():first;r.at=in.readLong();r.id=in.readUTF();r.sha=in.readUTF();r.bytes=in.readLong();
             int n=in.readInt();
             if(n<5||n>7601||!r.id.matches("[A-Za-z0-9_-]{1,200}")||!AiStageJson.validHash(r.sha))throw new IOException();
             for(int i=0;i<n;i++){
                 String key=in.readUTF();
                 r.coverage.put(key,in.readUTF());r.hashes.put(key,in.readUTF());
             }
+            if(sealed){
+                stream.on(false);
+                byte[] stored=new byte[32];
+                in.readFully(stored);
+                if(!MessageDigest.isEqual(stored,stream.getMessageDigest().digest()))
+                    throw new IOException("receipt checksum");
+            }
             if(r.hashes.size()!=n||in.read()!=-1)throw new IOException();
         }
+        r.validate();
         return r;
     }
     void save(File path)throws IOException{
+        validate();
         File tmp=File.createTempFile("sync",".tmp",path.getParentFile());
         try{
             try(FileOutputStream raw=new FileOutputStream(tmp);
-                DataOutputStream out=new DataOutputStream(new BufferedOutputStream(raw))){
+                DigestOutputStream stream=new DigestOutputStream(new BufferedOutputStream(raw),AiStageJson.sha256());
+                DataOutputStream out=new DataOutputStream(stream)){
+                out.writeUTF(FORMAT);
                 out.writeUTF(scope);out.writeLong(at);out.writeUTF(id);out.writeUTF(sha);out.writeLong(bytes);
                 out.writeInt(hashes.size());
                 for(String k:hashes.keySet()){
                     out.writeUTF(k);out.writeUTF(coverage.get(k));out.writeUTF(hashes.get(k));
                 }
+                stream.on(false);
+                out.write(stream.getMessageDigest().digest());
                 out.flush();raw.getFD().sync();
             }
             if(!tmp.renameTo(path))throw new IOException("receipt");

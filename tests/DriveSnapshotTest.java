@@ -93,6 +93,56 @@ public final class DriveSnapshotTest {
         squad.put("slot_1_copy_id","1");rows.add(new R73BulkData.Record("SQUADS","1-1",squad));
         return SyncReceipt.capture(ProvisionalUnitSnapshot.createBulk(at,1,R80BulkIndexTest.scope(),rows));
     }
+    static void legacy(File path,SyncReceipt receipt)throws IOException{
+        try(DataOutputStream out=new DataOutputStream(new FileOutputStream(path))){
+            out.writeUTF(receipt.scope);out.writeLong(receipt.at);out.writeUTF(receipt.id);
+            out.writeUTF(receipt.sha);out.writeLong(receipt.bytes);out.writeInt(receipt.hashes.size());
+            for(String k:receipt.hashes.keySet()){
+                out.writeUTF(k);out.writeUTF(receipt.coverage.get(k));out.writeUTF(receipt.hashes.get(k));
+            }
+        }
+    }
+    interface Attempt {void run()throws IOException;}
+    static void refused(Attempt task)throws IOException{
+        try{task.run();throw new AssertionError("accepted invalid receipt");}catch(IOException expected){}
+    }
+    static void integrity(R210VerifiedExport file)throws Exception{
+        File path=File.createTempFile("receipt","test");
+        try{
+            SyncReceipt r=sample(1,"3",true);
+            r.id="staged";r.sha=file.sha256;r.bytes=file.bytes;
+            legacy(path,r);
+            SyncReceipt old=SyncReceipt.read(path);
+            require(sample(2,"3",true).changes(old)==0);
+            require(sample(2,"4",true).changedCategories(old).equals("items 1, spheres 1"));
+            r.checkStaged(1,file);
+            refused(()->r.checkStaged(2,file));
+            r.id="file_1";
+            refused(()->r.checkStaged(1,file));
+            r.save(path);
+            byte[] original=java.nio.file.Files.readAllBytes(path.toPath());
+            for(int pos:new int[]{20,original.length-33,original.length-1}){
+                byte[] bad=original.clone();bad[pos]^=1;
+                java.nio.file.Files.write(path.toPath(),bad);
+                refused(()->SyncReceipt.read(path));
+            }
+            for(int size:new int[]{0,original.length-32,original.length-1,original.length+1}){
+                java.nio.file.Files.write(path.toPath(),Arrays.copyOf(original,size));
+                refused(()->SyncReceipt.read(path));
+            }
+            r.save(path);
+            for(String fields:new String[]{",name,",",unit_id,unit_id,",",unit_id,,",",unit_id,name,"}){
+                r.coverage.put("UNITS:bulk-1",fields);
+                refused(()->r.save(path));
+                require(Arrays.equals(original,java.nio.file.Files.readAllBytes(path.toPath())));
+                require(sample(2,"3",true).changes(SyncReceipt.read(path))==0);
+            }
+            legacy(path,r);
+            refused(()->SyncReceipt.read(path));
+            System.out.println("PASS legacy migration, category counts, staging, checksum, truncation and baseline preservation");
+        }finally{path.delete();}
+    }
+
     static void restart()throws Exception{
         File path=File.createTempFile("receipt","test");
         try{
@@ -118,7 +168,7 @@ public final class DriveSnapshotTest {
         new Random(255).nextBytes(payload);
         R210VerifiedExport file=R210VerifiedExport.stage(new File(System.getProperty("java.io.tmpdir")),false,o->o.write(payload));
         try{
-            restart();
+            restart();integrity(file);
             for(String f:new String[]{"latest","race","missing","stale"}){
                 fault=f;calls.clear();
                 try{
