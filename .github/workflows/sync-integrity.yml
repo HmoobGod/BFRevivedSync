@@ -1,7 +1,7 @@
 name: Sync integrity
 on:
   push:
-    branches: [r269-sync-integrity, r270-inventory-reconciliation, r271-current-inventory, r272-selena]
+    branches: [r269-sync-integrity, r270-inventory-reconciliation, r271-current-inventory, r272-selena, r272-delivery]
     paths: ['app/**', 'tests/**', '.github/workflows/sync-integrity.yml']
 permissions:
   contents: read
@@ -24,3 +24,61 @@ jobs:
       - working-directory: offline/ai
         run: python3 -B -m unittest test_capture_reader test_capture_compare test_hybrid_sheet test_hybrid_audit test_classified_changes
       - run: gradle --no-daemon :app:assemblePhaseF :app:testPhaseFUnitTest --tests '*DriveFoldersTest' --tests '*HybridSheetTest'
+      - name: Seal unsigned build and verification tools
+        if: github.ref == 'refs/heads/r272-delivery'
+        run: |
+          cat > "$RUNNER_TEMP/transport.crt" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEITCCAomgAwIBAgIUccYjzuJFcczpuHTMtbNQWXk23O4wDQYJKoZIhvcNAQEL
+          BQAwIDEeMBwGA1UEAwwVQXJ0aWZhY3RUcmFuc3BvcnRPbmx5MB4XDTI2MTIyMjEy
+          NTE0OVoXDTI2MTIyNDEyNTE0OVowIDEeMBwGA1UEAwwVQXJ0aWZhY3RUcmFuc3Bv
+          cnRPbmx5MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAncZKUFrhbk8z
+          VKU+JyMlZih2pJE1CAkxgP1o6/mQyzeGaebOgXbjI3uN8A8hZeuL83RTxOgZnrUI
+          o7m9pyZCvPnYW4YAhmOutSVLZuN6IIwBa6Emolo+RVh/xLKA2uKy1ZNbTTEiZJsr
+          Xa42JrRs6mXXiAj25zOKzFO58dzRnUq61Qk6vAzrx19O/z7Kf/ii305eLpRvhtTJ
+          /TuZ1TUNp5KjL4o40Txa8rBUjA5wrcRoQ2MD7vQQPlVZqbiaY4xNzVfvK4PnxEeP
+          Nv87gi0xr4I0r5K/+3c/Aqq5MUg97ssWDN4KEHppfW5mbuHguSGeHT+mXtTvdiKB
+          VQILbUO7fVWUuN0l8nlHXlFgkyKxGCvQGk0zBFldLSSFGxsQ++CmiDOAPBtsQTKj
+          rJqsrV0m43punHoahr9a+Nrn8gG9cpfuQaf4NoVW0eEVxFOsQs8TPrbucQc5zDcj
+          Zd6bSzuGqC2AnvHaN45rkOjwsnZQEL9Ue8X7pfC07v2quDdoJLH5AgMBAAGjUzBR
+          MB0GA1UdDgQWBBSIhm5A2Vy0q6xG+V1jmkjHb9FoHjAfBgNVHSMEGDAWgBSIhm5A
+          2Vy0q6xG+V1jmkjHb9FoHjAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUA
+          A4IBgQBnG7+cTv3pgDYz2rNsWX3QI60DabL7EWdKiZxHb35+4kAwDsoyuBqd805+
+          F6m/01HWAQXefilOK+l8z2TcwvPHRwZyO+0aikyalhNUoa2AJmv/D9kfTKuXTIf0
+          2Qxwr3ex5z29S9q4+WZv+1JrljkYqwqj587n6dK4PdNSq+b+38odce3FBwX5wN+f
+          Q/6BM+Enju7iNWgJACe+dSp3KmORb5s00n8sbYuLxo90r/y1yjVUFCOZDVJfmbVm
+          UnlPHesoS7cowYYihWvBJOrPUAYOf0aTdUfdsrk0LYX/RZONqlfaB6quWD7SK3IH
+          C8SFZp5awnSYepgfu/Wzdr1mru6twvvQ4j/jClvmuqDzpDQV466f3wd8Bj2VNak7
+          5+d9ZrU7fjZ2Y2222AiqPtOVULHP0Qw9FBSskqW1u+RQntfATsjWdRrTuJCKX9Ed
+          IjX2eT5IyeGbxfnXrxF5hOGKLYb7qPthL/jVnGc0yBR5udSopybBTwyaJJUA8QCI
+          nBbk/ok=
+          -----END CERTIFICATE-----
+          CERT
+          apk=$(find app/build/outputs/apk/phaseF -name '*unsigned.apk' -print -quit)
+          bt="$ANDROID_HOME/build-tools/34.0.0"
+          "$bt/aapt" dump badging "$apk" | grep '^package:'
+          sha256sum "$apk" "$bt/lib/apksigner.jar"
+          zip -j "$RUNNER_TEMP/payload.zip" "$apk" "$bt/lib/apksigner.jar"
+          openssl cms -encrypt -binary -aes-256-cbc -in "$RUNNER_TEMP/payload.zip" -outform DER -out "$RUNNER_TEMP/r272.cms" "$RUNNER_TEMP/transport.crt"
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/r272-delivery'
+        with:
+          name: sealed-r272
+          path: ${{ runner.temp }}/r272.cms
+          retention-days: 1
+      - name: Prepare disposable emulator fixture
+        run: |
+          gradle --no-daemon -PselenaEmulatorOnly :app:assemblePhaseF
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          arch: x86_64
+          disable-animations: true
+          script: |
+            adb shell svc wifi disable
+            adb shell svc data disable
+            adb install app/build/outputs/apk/phaseF/app-phaseF.apk
+            python3 tests/selena-header.py
