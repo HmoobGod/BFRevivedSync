@@ -50,3 +50,23 @@ class EquipmentTest(unittest.TestCase):
     def test_count_equipment(self):
         r=summarize(sample(dict(elgif_id='7'),dict(elgif_id='7'),{}))
         self.assertEqual((r['copies_with_elgif_id'],r['distinct_elgif_ids']),(2,1))
+
+    def test_tablets_use_species_not_labels_equipment_or_copy_id(self):
+        result=summarize(sample(dict(unit_id='50792'),dict(unit_id='50792',name='Tablet'),
+                                dict(unit_id='60812'),dict(name='Imbued Tablet Elgif',elgif_id='50792')))
+        self.assertEqual(result['tablet_inventory'],{'imbued_elgif':{'observed':2},
+                                                     'void_emgif':{'observed':1}})
+        self.assertEqual(result['copies_with_elgif_id'],1)
+        self.assertEqual(result['unlock_counts'],{'unknown':4})
+
+    def test_equal_counts_do_not_prove_same_copies(self):
+        old=sample(dict(unit_id='50792'),{},dict(unit_id='60812'))
+        new=sample({},dict(unit_id='50792'),dict(unit_id='60812'),at='1796710000001')
+        t=summarize(new,old)['tablet_inventory']
+        self.assertEqual(t['imbued_elgif'],dict(observed=1,matched=0,earlier_only=1,later_only=1))
+        self.assertEqual(t['void_emgif'],dict(observed=1,matched=1,earlier_only=0,later_only=0))
+
+    def test_missing_tablets_do_not_establish_consumption(self):
+        old=sample(dict(unit_id='50792'),{})
+        t=summarize(sample({},at='1796710000001'),old)['tablet_inventory']
+        self.assertEqual(t['imbued_elgif'],dict(observed=0,matched=0,earlier_only=1,later_only=0))

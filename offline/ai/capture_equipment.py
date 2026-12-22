@@ -13,6 +13,26 @@ from staged import require
 FIELDS = ('dual_bb','dbb_unlocked','dbb_partner_copy_id','elgif_id')
 
 
+# joppe2001/bf-private-server f9d0b5a324ecb517e257d8d0c39413840caa851b
+# server/gimuserver/gme/common/ExtraSkills.hpp. These are unit IDs.
+# A tablet's carried skill and a recipient's equipped skill are separate.
+TABLETS = {'imbued_elgif':'50792', 'void_emgif':'60812'}
+
+
+def tablet_inventory(rows, previous=None):
+    """Count only observed unit copies. Never infer skill, consumption or deletion."""
+    result = {}
+    for kind, species in TABLETS.items():
+        copies = {key for key,u in rows.items() if u['unit_id']==species}
+        counts = {'observed':len(copies)}
+        if previous is not None:
+            prior = {key for key,u in previous.items() if u['unit_id']==species}
+            counts.update(matched=len(copies & prior), earlier_only=len(prior-copies),
+                          later_only=len(copies-prior))
+        result[kind] = counts
+    return result
+
+
 def units(capture):
     report, scope, records = capture
     require(report['scope_status']=='INSTALLATION_LOCAL_OPAQUE_SCOPE', 'unverified scope')
@@ -43,6 +63,7 @@ def summarize(current, previous=None):
                   copies_with_elgif_id=sum('elgif_id' in u for u in rows.values()),
                   distinct_elgif_ids=len({u['elgif_id'] for u in rows.values() if 'elgif_id' in u}),
                   limitation='Flags do not establish unlocks. Missing bonds and equipment remain unknown.')
+    old = None
     if previous is not None:
         old = units(previous)
         require(current[1]==previous[1] and
@@ -64,6 +85,7 @@ def summarize(current, previous=None):
                 counts[key]+=1
             delta[field]=dict(counts)
         report['comparison']=delta
+    report['tablet_inventory'] = tablet_inventory(rows,old)
     return report
 
 

@@ -1,7 +1,7 @@
 name: Offline equipment evidence
 on:
   push:
-    branches: [r267-field-evidence]
+    branches: [r267-field-evidence, r268-tablet-inventory]
     paths: ['offline/ai/**', '.github/workflows/field-evidence.yml']
 permissions:
   contents: read
