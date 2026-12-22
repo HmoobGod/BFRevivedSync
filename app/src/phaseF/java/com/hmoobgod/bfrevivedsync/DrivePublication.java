@@ -53,7 +53,9 @@ final class DrivePublication {
         String saved="Verified "+(history==null?"Account Data":"Historical Snapshots")+" • "+name;
         if(!eligible)return saved+" • latest conflict, update skipped";
         try{
-            now.id=DriveSnapshot.publishLatest(file,token,parent,prior,tag);
+            boolean v2=old!=null&&!DriveSnapshot.strong(tag);
+            if(v2)tag=DriveSnapshot.stableRevision(token,prior,old.bytes,old.sha);
+            now.id=DriveSnapshot.publishLatest(file,token,parent,prior,tag,v2);
             now.sha=file.sha256;now.bytes=file.bytes;
             try{now.save(receipt);}catch(IOException local){return saved+" • latest verified, local receipt failed";}
             return "Verified latest-account.json • "+copies+" copies • "+

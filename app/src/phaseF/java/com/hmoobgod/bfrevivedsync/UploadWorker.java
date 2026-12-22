@@ -96,6 +96,10 @@ public final class UploadWorker extends Worker {
             DriveSnapshot.metadata.set(new DriveFolders(c));
             String result=DrivePublication.deliver(new File(c.getNoBackupFilesDir(),"sync-v1"),
                 file,token,null,index,d.getInt("copies",0));
+            if(HybridSheet.ENABLED&&result.startsWith("Verified latest-account.json")){
+                try{HybridSheet.publish(c,token,file,SyncReceipt.read(new File(c.getNoBackupFilesDir(),"sync-v1")));result+=" • tracker verified";}
+                catch(Exception pending){result+=" • tracker pending review";}
+            }
             SyncService.finish(c,id,result);
             return Result.success();
         }catch(Exception e){

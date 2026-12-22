@@ -24,6 +24,11 @@ public final class DriveSnapshotTest {
             require(!getInstanceFollowRedirects()&&"Bearer dummy".equals(getRequestProperty("Authorization")));
             require(url.getHost().equals("www.googleapis.com"));
             calls.add(method);
+            if(method.equals("PUT")&&url.getPath().contains("/v2/")){
+                require(url.getQuery().contains("newRevision=true")&&"\"tag\"".equals(getRequestProperty("If-Match")));
+                require(Arrays.equals(payload,out.toByteArray()));
+                return fault.equals("stale")?412:200;
+            }
             if(method.equals("GET")&&url.getQuery().contains("fields=")&&fault.startsWith("lookup"))
                 return Integer.parseInt(fault.substring(6));
             if(method.equals("POST")&&fault.equals("parentDenied")&&out.toString().contains("parents"))return 403;
@@ -49,6 +54,11 @@ public final class DriveSnapshotTest {
             return fault.equals("foreign")?"https://example.invalid/upload":"https://www.googleapis.com/upload/drive/v3/files?upload_id=example";
         }
         public InputStream getInputStream(){
+            if(url.getPath().contains("/v2/")){
+                String tag=fault.equals("missing")?"{}":fault.equals("race")&&calls.size()>1?
+                    "{\"etag\":\"\\\"new\\\"\"}":"{\n \"etag\": \"\\\"tag\\\"\"\n}";
+                return new ByteArrayInputStream(tag.getBytes());
+            }
             if(method.equals("PUT"))return new ByteArrayInputStream((fault.equals("id")?"{\"id\":\"../\"}":"{ \"id\": \"file_1\" }\n").getBytes());
             if(url.getQuery().contains("fields=")){
                 String reply;
@@ -109,6 +119,16 @@ public final class DriveSnapshotTest {
         R210VerifiedExport file=R210VerifiedExport.stage(new File(System.getProperty("java.io.tmpdir")),false,o->o.write(payload));
         try{
             restart();
+            for(String f:new String[]{"latest","race","missing","stale"}){
+                fault=f;calls.clear();
+                try{
+                    String t=DriveSnapshot.stableRevision("dummy","file_1",file.bytes,file.sha256);
+                    DriveSnapshot.publishLatest(file,"dummy","F_1","file_1",t,true);
+                    require(f.equals("latest"));
+                }catch(IOException e){require(!f.equals("latest"));}
+                require(Collections.frequency(calls,"PUT")==((f.equals("latest")||f.equals("stale"))?1:0));
+            }
+            System.out.println("PASS conditional v2 update, missing, race and precondition failure");
             for(String f:new String[]{"meta","metaChanged"}){fault=f;calls.clear();String t=DriveSnapshot.verifyCurrent("dummy","file_1",file.bytes,file.sha256);require(f.equals("meta")?"\"meta\"".equals(t):t==null);}
             require(DriveSnapshot.strong("\"opaque~:v1\"")&&!DriveSnapshot.strong("W/\"weak\"")&&!DriveSnapshot.strong("\"x\ny\""));
             require(DriveSnapshot.retryAllowed(false,0,new SocketTimeoutException()));

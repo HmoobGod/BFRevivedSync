@@ -51,7 +51,7 @@ final class DriveSnapshot {
     }
     static String failure(Exception e){
         String stage=phase.get();
-        return "R260 "+(stage==null?"Drive":stage)+" • "+reason(e)+
+        return "R261 "+(stage==null?"Drive":stage)+" • "+reason(e)+
             ("folder lookup".equals(stage)||"upload setup".equals(stage)?" • No file sent.":" • Check Drive before retrying.");
     }
     static void begin(){phase.set("folder lookup");}
@@ -92,7 +92,10 @@ final class DriveSnapshot {
         return lookup(path,token,null);
     }
     private static String lookup(String path,String token,String[] tag)throws IOException{
-        HttpsURLConnection c=connect(ROOT+"/drive/v3/files"+path,"GET",token);
+        return readMetadata(ROOT+"/drive/v3/files"+path,token,tag);
+    }
+    private static String readMetadata(String url,String token,String[] tag)throws IOException{
+        HttpsURLConnection c=connect(url,"GET",token);
         try{
             success(c);
             if(tag!=null)tag[0]=c.getHeaderField("ETag");
@@ -246,7 +249,28 @@ final class DriveSnapshot {
             return null;
         }finally{c.disconnect();}
     }
+    private static String revision(String token,String id)throws IOException{
+        if(!id.matches("[A-Za-z0-9_-]{1,200}"))throw new IOException();
+        String raw=readMetadata(ROOT+"/drive/v2/files/"+id+"?fields=etag",token,null);
+        Matcher m=Pattern.compile("\\s*\\{\\s*\"etag\"\\s*:\\s*\"\\\\\"([^\"\\\\\\s]{1,510})\\\\\"\"\\s*\\}\\s*").matcher(raw);
+        if(!m.matches())throw new IOException("missing strong file ETag");
+        String tag="\""+m.group(1)+"\"";
+        if(!strong(tag))throw new IOException();
+        return tag;
+    }
+    static String stableRevision(String token,String id,long bytes,String sha)throws IOException{
+        phase.set("Drive v2 file ETag");
+        String first=revision(token,id);
+        phase.set("prior file byte check");
+        verifyCurrent(token,id,bytes,sha);
+        phase.set("Drive revision changed or unavailable");
+        if(!first.equals(revision(token,id)))throw new IOException("stale revision");
+        return first;
+    }
     static String publishLatest(R210VerifiedExport file,String token,String parent,String prior,String tag)throws Exception{
+        return publishLatest(file,token,parent,prior,tag,false);
+    }
+    static String publishLatest(R210VerifiedExport file,String token,String parent,String prior,String tag,boolean v2)throws Exception{
         phase.set("latest identity recheck");
         if(!current(token,parent).equals(prior))throw new IOException("latest changed");
         step("Updating latest file",92,false);
@@ -257,9 +281,10 @@ final class DriveSnapshot {
             phase.set("no stable Drive ETag, original preserved");
             if(!strong(tag))throw new IOException("strong validator required");
             phase.set("conditional media upload");
-            HttpsURLConnection c=connect(ROOT+"/upload/drive/v3/files/"+id+"?uploadType=media&fields=id","POST",token);
+            HttpsURLConnection c=v2?connect(ROOT+"/upload/drive/v2/files/"+id+
+                "?uploadType=media&newRevision=true&fields=id","PUT",token):connect(ROOT+"/upload/drive/v3/files/"+id+"?uploadType=media&fields=id","POST",token);
             try{
-                c.setRequestProperty("X-HTTP-Method-Override","PATCH");
+                if(!v2)c.setRequestProperty("X-HTTP-Method-Override","PATCH");
                 c.setRequestProperty("If-Match",tag);
                 c.setRequestProperty("Content-Type","application/json");
                 c.setDoOutput(true);

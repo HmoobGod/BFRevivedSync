@@ -27,9 +27,9 @@ check_input() {
     sha256sum "$file" > "$evidence/$label-sha256.txt"
 }
 check_input "$old" 95 v95
-check_input "$new" 101 v101
+check_input "$new" 102 v102
 if [[ $1 == check ]]; then
-    echo 'PASS unsigned canonical V95/V101 package, launcher and upgrade version checks' | tee "$evidence/input-check.txt"
+    echo 'PASS unsigned canonical V95/V102 package, launcher and upgrade version checks' | tee "$evidence/input-check.txt"
     exit 0
 fi
 # This fails before touching a non-emulator; the firewall rejects all non-loopback
@@ -53,9 +53,9 @@ sign_fixture() {
     "$bt/zipalign" -c 4 "$work/$label.apk"
 }
 sign_fixture "$old" v95
-sign_fixture "$new" v101
+sign_fixture "$new" v102
 cert() { sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$evidence/$1-fixture-signature.txt"; }
-[[ $(cert v95) =~ ^[0-9a-f]{64}$ && $(cert v95) == "$(cert v101)" ]]
+[[ $(cert v95) =~ ^[0-9a-f]{64}$ && $(cert v95) == "$(cert v102)" ]]
 adb install "$work/v95.apk"
 adb shell am start -W -n "$activity"
 python3 tests/android/canonical_upgrade_ui.py baseline
@@ -68,12 +68,12 @@ marker="$data/no_backup/bf-ci-upgrade-sentinel"
 # Root belongs only to the isolated disposable emulator. The app never reads this file.
 adb shell "mkdir -p '$data/no_backup' && printf 'synthetic-v95-upgrade-marker' > '$marker' && chown '$uid:$uid' '$marker' && chmod 600 '$marker'"
 [[ $(adb shell cat "$marker" | tr -d '\r') == synthetic-v95-upgrade-marker ]]
-adb install -r "$work/v101.apk"
+adb install -r "$work/v102.apk"
 [[ $(adb shell stat -c %u "$data" | tr -d '\r') == "$uid" ]]
 [[ $(adb shell cat "$marker" | tr -d '\r') == synthetic-v95-upgrade-marker ]]
-adb shell dumpsys package "$package" > "$evidence/installed-v101-package.txt"
-grep -Eq 'versionCode=101([[:space:]]|$)' "$evidence/installed-v101-package.txt"
+adb shell dumpsys package "$package" > "$evidence/installed-v102-package.txt"
+grep -Eq 'versionCode=102([[:space:]]|$)' "$evidence/installed-v102-package.txt"
 adb shell am start -W -n "$activity"
 python3 tests/android/canonical_upgrade_ui.py candidate
 # Preserve the original unsigned artifacts; only fixture logs enter CI evidence.
-echo 'PASS canonical V95 to V101 in-place upgrade, same fixture cert and UID, private sentinel retained, offline UI launched'
+echo 'PASS canonical V95 to V102 in-place upgrade, same fixture cert and UID, private sentinel retained, offline UI launched'
