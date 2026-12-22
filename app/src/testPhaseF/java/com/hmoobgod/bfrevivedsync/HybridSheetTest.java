@@ -102,7 +102,7 @@ public class HybridSheetTest {
         List<String> b=HybridSheet.project("UNITS","bulk-2",Collections.singletonMap("name","Other"));
         data.put("UNITS:bulk-1",a);data.put("UNITS:bulk-2",b);
         List<List<String>> old=HybridSheet.target(Collections.emptyList(),data,"a",1);
-        data.put("UNITS:bulk-2",b);
+        data.clear();data.put("UNITS:bulk-2",b);
         List<List<String>> archived=HybridSheet.target(old,data,"b",2,true);
         assertEquals("UNITS_HISTORY",archived.get(2).get(0));
         assertEquals("UNITS",old.get(2).get(0));
