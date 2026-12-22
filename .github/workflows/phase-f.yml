@@ -1,7 +1,7 @@
 name: Phase F Android
 on:
   push:
-    branches: [r222-repeated-capacity]
+    branches: [r222-repeated-capacity, r260-hybrid]
     paths: ['app/**', '.github/workflows/phase-f.yml', 'tests/phase_f*']
 permissions:
   contents: read

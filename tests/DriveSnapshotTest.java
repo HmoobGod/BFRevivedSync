@@ -45,6 +45,7 @@ public final class DriveSnapshotTest {
             return fault.equals("redirect")?302:200;
         }
         public String getHeaderField(String key){
+            if(key.equals("ETag")&&fault.startsWith("meta"))return url.getQuery().equals("fields=shared")?(fault.equals("metaChanged")&&calls.size()>2?"\"other\"":"\"meta\""):null;
             return fault.equals("foreign")?"https://example.invalid/upload":"https://www.googleapis.com/upload/drive/v3/files?upload_id=example";
         }
         public InputStream getInputStream(){
@@ -108,6 +109,8 @@ public final class DriveSnapshotTest {
         R210VerifiedExport file=R210VerifiedExport.stage(new File(System.getProperty("java.io.tmpdir")),false,o->o.write(payload));
         try{
             restart();
+            for(String f:new String[]{"meta","metaChanged"}){fault=f;calls.clear();String t=DriveSnapshot.verifyCurrent("dummy","file_1",file.bytes,file.sha256);require(f.equals("meta")?"\"meta\"".equals(t):t==null);}
+            require(DriveSnapshot.strong("\"opaque~:v1\"")&&!DriveSnapshot.strong("W/\"weak\"")&&!DriveSnapshot.strong("\"x\ny\""));
             require(DriveSnapshot.retryAllowed(false,0,new SocketTimeoutException()));
             require(DriveSnapshot.retryAllowed(false,3,new UnknownHostException()));
             require(!DriveSnapshot.retryAllowed(true,0,new SocketTimeoutException()));

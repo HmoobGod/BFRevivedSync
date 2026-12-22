@@ -39,6 +39,9 @@ final class DriveSnapshot {
         final int code;
         HttpFailure(int code){this.code=code;}
     }
+    static String latestReason(Exception e){
+        return phase.get()+" • "+reason(e);
+    }
     static String reason(Exception e){
         if(e instanceof HttpFailure)return "HTTP "+((HttpFailure)e).code;
         if(e instanceof java.net.SocketTimeoutException)return "timeout";
@@ -48,7 +51,7 @@ final class DriveSnapshot {
     }
     static String failure(Exception e){
         String stage=phase.get();
-        return "R259 "+(stage==null?"Drive":stage)+" • "+reason(e)+
+        return "R260 "+(stage==null?"Drive":stage)+" • "+reason(e)+
             ("folder lookup".equals(stage)||"upload setup".equals(stage)?" • No file sent.":" • Check Drive before retrying.");
     }
     static void begin(){phase.set("folder lookup");}
@@ -86,9 +89,13 @@ final class DriveSnapshot {
         if(code!=200&&code!=201)throw new HttpFailure(code);
     }
     static String lookup(String path,String token)throws IOException{
+        return lookup(path,token,null);
+    }
+    private static String lookup(String path,String token,String[] tag)throws IOException{
         HttpsURLConnection c=connect(ROOT+"/drive/v3/files"+path,"GET",token);
         try{
             success(c);
+            if(tag!=null)tag[0]=c.getHeaderField("ETag");
             try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
                 byte[] buf=new byte[1024];
                 for(int n;(n=in.read(buf))!=-1;){
@@ -211,25 +218,45 @@ final class DriveSnapshot {
         if(!m.matches())throw new IOException("ambiguous latest");
         return m.group(1);
     }
+    static boolean strong(String tag){
+        if(tag==null||tag.length()<3||tag.length()>512||tag.charAt(0)!='"'||tag.charAt(tag.length()-1)!='"')return false;
+        for(int i=1;i<tag.length()-1;i++){
+            char c=tag.charAt(i);
+            if(c<33||c>126||c=='"')return false;
+        }
+        return true;
+    }
     static String verifyCurrent(String token,String id,long bytes,String sha)throws IOException{
+        String[] meta=new String[1];
         if(!id.matches("[A-Za-z0-9_-]{1,200}")||
-            !lookup("/"+id+"?fields=shared",token).matches("\\s*\\{\\s*\"shared\"\\s*:\\s*false\\s*\\}\\s*"))
+            !lookup("/"+id+"?fields=shared",token,meta).matches("\\s*\\{\\s*\"shared\"\\s*:\\s*false\\s*\\}\\s*"))
             throw new IOException("private latest required");
         HttpsURLConnection c=connect(ROOT+"/drive/v3/files/"+id+"?alt=media","GET",token);
         try{
             success(c);
+            String media=c.getHeaderField("ETag");
             try(InputStream in=c.getInputStream()){R163ArchiveExport.verify(in,bytes,sha,null);}
-            return c.getHeaderField("ETag");
+            if(strong(media))return media;
+            // A metadata validator is usable only when stable across byte verification.
+            if(strong(meta[0])){
+                String[] after=new String[1];
+                lookup("/"+id+"?fields=shared",token,after);
+                if(meta[0].equals(after[0]))return meta[0];
+            }
+            return null;
         }finally{c.disconnect();}
     }
     static String publishLatest(R210VerifiedExport file,String token,String parent,String prior,String tag)throws Exception{
+        phase.set("latest identity recheck");
         if(!current(token,parent).equals(prior))throw new IOException("latest changed");
         step("Updating latest file",92,false);
         String id=prior;
         if(prior.isEmpty()){
             id=upload(file,token,parent,LATEST);
         }else{
-            if(tag==null||!tag.matches("\"[A-Za-z0-9_./+=:-]{1,256}\""))throw new IOException("strong validator required");
+            phase.set("no stable Drive ETag, original preserved");
+            if(!strong(tag))throw new IOException("strong validator required");
+            phase.set("conditional media upload");
             HttpsURLConnection c=connect(ROOT+"/upload/drive/v3/files/"+id+"?uploadType=media&fields=id","POST",token);
             try{
                 c.setRequestProperty("X-HTTP-Method-Override","PATCH");
@@ -247,8 +274,10 @@ final class DriveSnapshot {
                 }
                 success(c);
             }finally{c.disconnect();}
+            phase.set("latest byte verification");
             verifyCurrent(token,id,file.bytes,file.sha256);
         }
+        phase.set("latest ID verification");
         if(!id.equals(current(token,parent)))throw new IOException("latest readback");
         return id;
     }

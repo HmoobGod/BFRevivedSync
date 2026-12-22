@@ -55,9 +55,9 @@ final class DrivePublication {
         try{
             now.id=DriveSnapshot.publishLatest(file,token,parent,prior,tag);
             now.sha=file.sha256;now.bytes=file.bytes;
-            now.save(receipt);
+            try{now.save(receipt);}catch(IOException local){return saved+" • latest verified, local receipt failed";}
             return "Verified latest-account.json • "+copies+" copies • "+
                 (old==null?"initial publication":changes+" changed records")+" • "+saved;
-        }catch(Exception failed){return saved+" • latest update unverified • "+DriveSnapshot.reason(failed);}
+        }catch(Exception failed){return saved+" • latest update unverified • "+DriveSnapshot.latestReason(failed);}
     }
 }
