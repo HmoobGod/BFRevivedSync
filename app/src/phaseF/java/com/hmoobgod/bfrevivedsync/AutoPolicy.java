@@ -4,6 +4,13 @@ package com.hmoobgod.bfrevivedsync;
 final class AutoPolicy {
     static final long PERIOD=300_000L;
     private long next;
+    void restore(long elapsed,long wall,long verified){
+        long age=verified>0&&wall>=verified?wall-verified:PERIOD;
+        next=elapsed+Math.max(0,PERIOD-age);
+    }
+    boolean ready(long now,boolean occupied,boolean online){
+        return online&&!occupied&&now>=next;
+    }
     void defer(long now){next=now+PERIOD;}
     long remaining(long now){return Math.max(0,next-now);}
     boolean due(long now,boolean occupied){

@@ -3,6 +3,7 @@ package com.hmoobgod.bfrevivedsync;
 import android.app.*;
 import android.content.*;
 import android.os.*;
+import android.net.*;
 import androidx.core.app.NotificationCompat;
 import androidx.work.WorkManager;
 import java.util.UUID;
@@ -18,15 +19,60 @@ public final class SyncService extends Service {
     static java.lang.ref.WeakReference<DriveSyncActivity> page=new java.lang.ref.WeakReference<>(null);
     final AutoPolicy cadence=new AutoPolicy();
     private final Runnable tick=this::check;
+    static boolean enabled(Context c){return state(c).getBoolean("autoEnabled",false);}
+    static void disable(Context c){
+        state(c).edit().putBoolean("autoEnabled",false).apply();
+        if(session!=null)session.stopAuto();
+    }
+    boolean offline;
+    private ConnectivityManager.NetworkCallback network;
+    private BroadcastReceiver wake;
+    private boolean online(){
+        ConnectivityManager cm=getSystemService(ConnectivityManager.class);
+        NetworkCapabilities caps=cm.getNetworkCapabilities(cm.getActiveNetwork());
+        return caps!=null&&caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+    }
+    void recheck(){
+        if(session!=this)return;
+        handler.removeCallbacks(tick);
+        handler.postDelayed(tick,750);
+    }
+    private void watch(){
+        if(network==null){
+            network=new ConnectivityManager.NetworkCallback(){
+                @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities caps){handler.post(SyncService.this::recheck);}
+                @Override public void onLost(Network n){handler.post(SyncService.this::recheck);}
+            };
+            try{getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(network);}
+            catch(RuntimeException unavailable){network=null;}
+        }
+        if(wake==null){
+            wake=new BroadcastReceiver(){
+                @Override public void onReceive(Context c,Intent intent){recheck();}
+            };
+            try{registerReceiver(wake,new IntentFilter(Intent.ACTION_SCREEN_ON));}
+            catch(RuntimeException unavailable){wake=null;}
+        }
+    }
     private void check(){
         if(session!=this)return;
         DriveSyncActivity a=page.get();
-        if(a==null||a.isFinishing()||a.isDestroyed()){stopAuto();return;}
+        if(!enabled(this)||a==null||a.isFinishing()||a.isDestroyed()){stopAuto();return;}
         long now=SystemClock.elapsedRealtime();
         boolean occupied=state(this).contains("id");
-        if(cadence.due(now,occupied))a.autoCapture();
+        offline=!online();
+        long delay=60000;
+        if(cadence.ready(now,occupied,!offline)){
+            if(a.readyForCheck()){
+                cadence.defer(now);
+                a.autoCapture();
+            }else delay=10000;
+        }
         a.render();
-        if(session==this)handler.postDelayed(tick,occupied?30000:Math.max(1000,Math.min(30000,cadence.remaining(now))));
+        if(session==this){
+            long left=cadence.remaining(now);
+            handler.postDelayed(tick,left>0?Math.min(left,delay):delay);
+        }
     }
     void stopAuto(){
         if(session!=this)return;
@@ -44,11 +90,12 @@ public final class SyncService extends Service {
         if(session!=this||state(this).contains("id"))return;
         unlock();
         if(AutoPolicy.requiresAction(result)){
-            stopAuto();
+            disable(this);
             getSystemService(NotificationManager.class).notify(ID+1,notice(this,"",AutoPolicy.summary(result),100));
             return;
         }
-        startForeground(ID,notice(this,"auto","Auto sync on • About every 5 minutes",-1));
+        recheck();
+        getSystemService(NotificationManager.class).notify(ID,notice(this,"auto","Auto sync on • About every 5 minutes",-1));
     }
     private void unlock(){
         if(lock!=null&&lock.isHeld())lock.release();
@@ -87,6 +134,7 @@ public final class SyncService extends Service {
         if(!owns(c,id))return;
         SharedPreferences.Editor edit=state(c).edit().remove("id").remove("queued").putInt("pct",100).putString("status",label);
         if(AutoPolicy.verified(label))edit.putLong("lastVerified",System.currentTimeMillis());
+        if(AutoPolicy.requiresAction(label))edit.putBoolean("autoEnabled",false);
         live=null;
         edit.commit();
         SyncService active=session;
@@ -107,16 +155,25 @@ public final class SyncService extends Service {
     }
     public static final class Cancel extends BroadcastReceiver {
         @Override public void onReceive(Context c,Intent i){String id=i.getStringExtra("id");
-            if(session!=null&&("auto".equals(id)||owns(c,id)))session.stopAuto();
+            if("auto".equals(id)||owns(c,id))disable(c);
             if(!"auto".equals(id))cancel(c,id);}
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         String id=intent==null?null:intent.getStringExtra("id");
-        if(!owns(this,id)){stopSelf(startId);return START_NOT_STICKY;}
-        if(intent.getBooleanExtra("auto",false)&&page.get()!=null){
+        if(intent!=null&&intent.getBooleanExtra("restore",false)){
+            if(session==this){recheck();return START_NOT_STICKY;}
+            if(!enabled(this)||page.get()==null||state(this).contains("id")){
+                if(!state(this).contains("id"))stopSelf(startId);
+                return START_NOT_STICKY;
+            }
+            startForeground(ID,notice(this,"auto","Auto sync on • About every 5 minutes",-1));
             session=this;
-            handler.postDelayed(tick,30000);
+            cadence.restore(SystemClock.elapsedRealtime(),System.currentTimeMillis(),state(this).getLong("lastVerified",0));
+            watch();
+            recheck();
+            return START_NOT_STICKY;
         }
+        if(!owns(this,id)){if(session!=this)stopSelf(startId);return START_NOT_STICKY;}
         track(id);
         if(session!=this)handler.postDelayed(()->stopSelf(startId),10*60*1000L);
         return START_NOT_STICKY;
@@ -124,7 +181,7 @@ public final class SyncService extends Service {
     void track(String id){
         cadence.defer(SystemClock.elapsedRealtime());
         if(session!=this)startForeground(ID,notice(this,id,"Reading My Summoner",5));
-        else startForeground(ID,notice(this,id,"Auto sync • Reading My Summoner",5));
+        else getSystemService(NotificationManager.class).notify(ID,notice(this,id,"Auto sync • Reading My Summoner",5));
         unlock();
         lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"BF:AccountSync");
         lock.acquire(10*60*1000L);
@@ -135,6 +192,8 @@ public final class SyncService extends Service {
     @Override public IBinder onBind(Intent i){return null;}
     @Override public void onDestroy(){
         if(session==this)session=null;
+        if(network!=null)getSystemService(ConnectivityManager.class).unregisterNetworkCallback(network);
+        if(wake!=null)unregisterReceiver(wake);
         handler.removeCallbacksAndMessages(null);
         if(lock!=null&&lock.isHeld())lock.release();
         super.onDestroy();

@@ -3,6 +3,18 @@ public class AutoPolicyTest {
     static void check(boolean ok){if(!ok)throw new AssertionError();}
     public static void main(String[] args){
         AutoPolicy p=new AutoPolicy();
+        p.restore(200,1200000,1100000);
+        check(p.remaining(200)==200000);
+        check(!p.ready(200199,false,true));
+        check(!p.ready(200200,false,false));
+        check(!p.ready(200200,true,true));
+        check(p.ready(200201,false,true));
+        p.restore(0,2000000,1);
+        check(p.due(0,false)&&!p.due(0,false));
+        p.restore(100,1000,5000);
+        check(p.ready(100,false,true));
+        p.restore(500,400000,0);
+        check(p.ready(500,false,true));
         p.defer(100);
         check(!p.due(300099,false));
         check(!p.due(300100,true));

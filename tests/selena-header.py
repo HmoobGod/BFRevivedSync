@@ -63,3 +63,29 @@ for width,height,density in [(705,1536,310),(1080,2200,420),(900,1800,420),(2100
     tap(find(confirm,"Cancel"))
     find(screen(),"Sync All")
     print('Header, menu, clear confirmation passed',width)
+
+# The emulator is offline. Exercise actual foreground service restoration
+# without signing in, capturing data or contacting the tracker.
+pkg='com.hmoobgod.bfrevivedsync'
+adb('wm','size','1080x2200')
+adb('pm','grant',pkg,'android.permission.POST_NOTIFICATIONS')
+def reopen():
+    adb('am','force-stop',pkg)
+    adb('am','start','-W','-n',pkg+'/.DriveSyncActivity')
+    time.sleep(4)
+def option(name):
+    tap(find(screen(),'More options'))
+    return find(screen(),name)
+reopen()
+tap(option('Start auto sync'))
+tap(find(screen(),'Start'))
+time.sleep(3)
+assert 'SyncService' in adb('dumpsys','activity','services',pkg)
+reopen()
+assert 'SyncService' in adb('dumpsys','activity','services',pkg)
+tap(option('Stop auto sync'))
+time.sleep(2)
+reopen()
+option('Start auto sync')
+assert 'SyncService' not in adb('dumpsys','activity','services',pkg)
+print('Offline service restored after reopen and stayed stopped after explicit stop')

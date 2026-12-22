@@ -83,6 +83,12 @@ public class CaptureOnlyActivity extends Activity {
         byte[] bytes=new byte[32];new java.security.SecureRandom().nextBytes(bytes);key=R90Fast.hex(bytes);
         if(!getPreferences(MODE_PRIVATE).edit().putString("capture_installation_key",key).commit())throw new IOException("local key unavailable");return key;
     }
+    protected void confirmedClear(){}
+    protected final boolean retryPage(){
+        if(!failed||capture.active()||capture.rateLimited()||clearing||busy)return false;
+        web.loadUrl(HOME);
+        return true;
+    }
     protected boolean continuing(){return false;}
     protected boolean beginSync(){return true;}
     protected void endSync(String message){}
@@ -134,7 +140,7 @@ public class CaptureOnlyActivity extends Activity {
             final boolean ok=saved;runOnUiThread(()->{busy=false;if(!destroyed)status.setText(ok?"Local capture JSON saved. Exact SHA-256 readback verified. No Sheets publication.":"Save/readback failed. Selected file may be incomplete; capture again.");});
         });
     }
-    private void clearSession(){if(busy||pending!=null||clearing||continuing())return;new AlertDialog.Builder(this).setTitle("Clear capture app session?").setMessage("Only this separate app’s cookies and local web storage are removed.").setNegativeButton("Cancel",null).setPositiveButton("Clear",(d,w)->{clearing=true;loaded=false;capture.stop();web.stopLoading();web.loadUrl("about:blank");web.clearHistory();web.clearCache(true);WebStorage.getInstance().deleteAllData();CookieManager.getInstance().removeAllCookies(ok->{CookieManager.getInstance().flush();clearing=false;if(!destroyed)status.setText("Local capture session cleared.");});}).show();}
+    private void clearSession(){if(busy||pending!=null||clearing||continuing())return;new AlertDialog.Builder(this).setTitle("Clear capture app session?").setMessage("Only this separate app’s cookies and local web storage are removed.").setNegativeButton("Cancel",null).setPositiveButton("Clear",(d,w)->{confirmedClear();clearing=true;loaded=false;capture.stop();web.stopLoading();web.loadUrl("about:blank");web.clearHistory();web.clearCache(true);WebStorage.getInstance().deleteAllData();CookieManager.getInstance().removeAllCookies(ok->{CookieManager.getInstance().flush();clearing=false;if(!destroyed)status.setText("Local capture session cleared.");});}).show();}
     @Override protected void onResume(){super.onResume();foreground=true;}
     @Override protected void onPause(){foreground=false;if(driveMode()&&!clearing)CookieManager.getInstance().flush();if(capture!=null&&!continuing())capture.fail("Capture stopped outside foreground.");super.onPause();}
     @Override protected void onDestroy(){destroyed=true;if(capture!=null)capture.stop();if(pending!=null)pending.discard();worker.shutdown();if(web!=null)web.destroy();super.onDestroy();}

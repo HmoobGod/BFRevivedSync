@@ -100,8 +100,35 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
             cancelCapture();release();busy=false;job=null;
         }
         render();
+        if("id".equals(key)&&!prefs.contains("id")&&SyncService.session==null)
+            status.postDelayed(this::restoreAuto,1700);
     };
-    private boolean enabling,automatic;
+    private boolean enabling,automatic,starting;
+    private long retryAfter,readyAt;
+    @Override protected void confirmedClear(){SyncService.disable(this);}
+    boolean readyForCheck(){
+        if(busy||clearing||destroyed)return false;
+        long now=SystemClock.elapsedRealtime();
+        if(failed&&now>=retryAfter&&retryPage()){
+            retryAfter=now+60000;
+            return false;
+        }
+        if(!loaded||failed){readyAt=0;return false;}
+        if(readyAt==0){readyAt=now+2000;return false;}
+        return now>=readyAt;
+    }
+    private void restoreAuto(){
+        if(!foreground||destroyed||starting||!SyncService.enabled(this))return;
+        if(SyncService.session!=null){SyncService.session.recheck();return;}
+        if(SyncService.state(this).contains("id"))return;
+        starting=true;
+        try{
+            ContextCompat.startForegroundService(this,new Intent(this,SyncService.class).putExtra("restore",true));
+        }catch(RuntimeException e){
+            SyncService.disable(this);
+            status.setText("Could not start auto sync. Reopen BF Sync.");
+        }finally{status.postDelayed(()->starting=false,1500);}
+    }
     void autoCapture(){
         if(destroyed||busy||clearing||SyncService.session==null||SyncService.state(this).contains("id"))return;
         automatic=true;
@@ -111,7 +138,7 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
                 String problem=status.getText().toString();
                 if(problem.startsWith("Open a loaded")||problem.startsWith("Capture engine")){
                     SyncService.state(this).edit().putString("status",problem).apply();
-                    if(SyncService.session!=null)SyncService.session.stopAuto();
+                    SyncService.disable(this);
                 }
             }
         }finally{automatic=false;}
@@ -126,9 +153,11 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
         if(last>0&&AutoPolicy.verified(value))line+=" "+android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date(last));
         if(active!=null){
             long seconds=(active.cadence.remaining(SystemClock.elapsedRealtime())+999)/1000;
+            if(active.offline){status.setText("Auto sync • Waiting for internet");return;}
+            if(line.isEmpty())line="Auto sync on";
             line+=" • Next "+(seconds<60?"<1 min":((seconds+59)/60)+" min");
         }
-        if(!line.isEmpty())status.setText(line);
+        if(!line.isEmpty())status.setText(line);else if(active==null&&!SyncService.enabled(this))status.setText("Auto sync off • Tap Sync All");
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
 
@@ -175,12 +204,12 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
         more.setOnClickListener(v->{
             PopupMenu menu=new PopupMenu(this,v);
             boolean idle=!busy&&!clearing&&!SyncService.state(this).contains("id");
-            SyncService active=SyncService.session;
-            menu.getMenu().add(active==null?"Start auto sync":"Stop auto sync")
-                .setEnabled(active!=null||idle).setOnMenuItemClickListener(item->{
-                    if(active!=null)active.stopAuto();
+            boolean enabled=SyncService.enabled(this);
+            menu.getMenu().add(enabled?"Stop auto sync":"Start auto sync")
+                .setEnabled(enabled||idle).setOnMenuItemClickListener(item->{
+                    if(enabled)SyncService.disable(this);
                     else new AlertDialog.Builder(this).setTitle("Start auto sync?")
-                        .setMessage("Check My Summoner about every 5 minutes, including while using other apps. Keep BF Sync open in recent apps. Android may delay checks. Stop from this menu or the ongoing notification.")
+                        .setMessage("Check My Summoner about every 5 minutes, including while using other apps. Resume automatically when you reopen BF Sync. Android may delay checks or close the app. Stop from this menu or the ongoing notification.")
                         .setNegativeButton("Cancel",null).setPositiveButton("Start",(d,w)->{enabling=true;startCapture();}).show();
                     return true;
                 });
@@ -190,7 +219,7 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
                 .setEnabled(idle).setOnMenuItemClickListener(item->{selectFolders();return true;});
             menu.getMenu().add(HybridSheet.linked(this)?"Master tracker linked • Review":"Link master tracker")
                 .setEnabled(idle).setOnMenuItemClickListener(item->{selectTracker();return true;});
-            menu.getMenu().add("Clear session").setEnabled(idle).setOnMenuItemClickListener(item->{if(active!=null)active.stopAuto();clear.run();return true;});
+            menu.getMenu().add("Clear session").setEnabled(idle).setOnMenuItemClickListener(item->{clear.run();return true;});
             menu.show();
         });
         banner.addView(more,new FrameLayout.LayoutParams(dp(52),dp(52),Gravity.RIGHT|Gravity.CENTER_VERTICAL));
@@ -224,7 +253,13 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
             asked=true;
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},NOTIFY);return;
         }
-        try{super.startCapture();}finally{enabling=false;}
+        if(enabling){
+            enabling=false;
+            SyncService.state(this).edit().putBoolean("autoEnabled",true).apply();
+            restoreAuto();
+            return;
+        }
+        super.startCapture();
     }
     @Override public void onRequestPermissionsResult(int request,String[] names,int[] grants){
         super.onRequestPermissionsResult(request,names,grants);
@@ -239,7 +274,7 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
             SyncService active=SyncService.session;
             if(active!=null)active.track(job);
             else if(automatic){endSync("Auto sync stopped");return false;}
-            else ContextCompat.startForegroundService(this,new Intent(this,SyncService.class).putExtra("id",job).putExtra("auto",enabling));
+            else ContextCompat.startForegroundService(this,new Intent(this,SyncService.class).putExtra("id",job));
             return true;
         }catch(RuntimeException e){endSync("Cannot start background sync. Reopen and retry.");return false;}
     }
@@ -302,7 +337,7 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
         worker.execute(()->UploadWorker.queue(app,id,file,snapshot,result.getAccessToken()));
     }
     @Override protected void onResume(){
-        super.onResume();render();
+        super.onResume();render();restoreAuto();
         if(afterPermission){afterPermission=false;startCapture();}
         if(prompt!=null){AuthorizationResult p=prompt;prompt=null;authorized(p);}
     }

@@ -1,7 +1,7 @@
 name: Sync integrity
 on:
   push:
-    branches: [r269-sync-integrity, r270-inventory-reconciliation, r271-current-inventory, r272-selena, r272-delivery, r273-header-fit, r274-auto-sync]
+    branches: [r269-sync-integrity, r270-inventory-reconciliation, r271-current-inventory, r272-selena, r272-delivery, r273-header-fit, r274-auto-sync, r275-recovery]
     paths: ['app/**', 'tests/**', '.github/workflows/sync-integrity.yml']
 permissions:
   contents: read
@@ -27,33 +27,33 @@ jobs:
         run: python3 -B -m unittest test_capture_reader test_capture_compare test_hybrid_sheet test_hybrid_audit test_classified_changes
       - run: gradle --no-daemon :app:assemblePhaseF :app:testPhaseFUnitTest --tests '*DriveFoldersTest' --tests '*HybridSheetTest'
       - name: Seal unsigned build and verification tools
-        if: github.ref == 'refs/heads/r274-auto-sync' && startsWith(github.event.head_commit.message, 'R274 Seal')
+        if: github.ref == 'refs/heads/r275-recovery' && startsWith(github.event.head_commit.message, 'R275 Seal')
         run: |
           cat > "$RUNNER_TEMP/transport.crt" <<'CERT'
           -----BEGIN CERTIFICATE-----
-          MIIEITCCAomgAwIBAgIUezpgTsUMszDPrFo1pNtzgGozh8cwDQYJKoZIhvcNAQEL
-          BQAwIDEeMBwGA1UEAwwVQXJ0aWZhY3RUcmFuc3BvcnRPbmx5MB4XDTI2MTIyMjE1
-          MzQ0M1oXDTI2MTIyNDE1MzQ0M1owIDEeMBwGA1UEAwwVQXJ0aWZhY3RUcmFuc3Bv
-          cnRPbmx5MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAwwbiMgX3e/bE
-          QXYG5Vc2w65ckxWUETtktZla3tGiZRMH2gZoR7C4KmTtiaV54hnCGbnOzA6nUbWM
-          LkA02m5bMo3GMi9voadwY5BRDxmbnfU8/Z0gTwYLN/9W6G0jmRNgX8O7bP7F4Ojs
-          MU83Ra2gVAzbNpEl5NR/GyWNGHQYylo0ndZbasjPAxDQ3baOy416n5+FPmCL1SiS
-          JjjKpG3pomyxg3PWesFB8qCePWRt/fNRCjDWoffZmOiKWSY6YP2dPHczd4J30jYG
-          g16Mrz1xxDhEoiBl+4eAoXymSMbcA/V4eoVYmzldX61PvFG9WO30s38b5xZ0lJpo
-          mPv1xoXh8zypIHshocBk1FoX3DBhj37wyvcqD1qtTp8/SE11Z2QAI9tZ7gNHpcO7
-          MXaxx45UzOvdMm8djrtIJnR/d5eFXy+iIe79+JiKIduGd0Qv0ZUpla11sFx5woEw
-          Cd/6NbMMx5shwr8J1i22wmO+S/X2vHEgsJ0u/UO6xT7ox4IB8Hb9AgMBAAGjUzBR
-          MB0GA1UdDgQWBBSy1JfyrbAjUGYgIhO9z4647T9kHDAfBgNVHSMEGDAWgBSy1Jfy
-          rbAjUGYgIhO9z4647T9kHDAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUA
-          A4IBgQBoxPNQg3GWzmWFmHGdfAFxON/ZVAHhbXs8qezjEy/jBT0TfPBKAjKy6Tu8
-          sore0vBuPZ3/7cEt6/Ulegn4ufYl5QaQ/bZwgEslPvYB7ydJf0QORdNSwVYfaVVu
-          Fp3E9pkx5xS1pKb5zN2fEhTb2pgnlGB0GRa/K2jVu6biW9tPoUepBrmBst6IujNs
-          rlVB/sjNllZrcr2yz/ZjlFloQo7H3/EneILYLOobcxcnmyG29GCfL7oszazVzn37
-          NPf0OIyk8dtSO0t/1eTYE13E+fgPZSW0U+RwAsEOmZIjSjdUfNwy76BBCBi7Wa32
-          tZctp1AKlqguvMn2PX4oqJXHBwg9GWxRcNlWWhreJBLCCoiVDI7zC3OjwgGXbsQ1
-          B61GGBuFJbpaYYH0lA6bLlPTwb2SXkucSUD2QNz8COTjmXy+9qT6UWxOYDKg0l1c
-          IbMUWsXvmk55Wei2ak1BPfsTrJDxCQTA8brIhy2aadZnNnxUjAgGxG+dMfZoVapp
-          HQ/UIRM=
+          MIIEITCCAomgAwIBAgIUOU8P0UTvXwwh4PsJnD3yivxFAzswDQYJKoZIhvcNAQEL
+          BQAwIDEeMBwGA1UEAwwVQXJ0aWZhY3RUcmFuc3BvcnRPbmx5MB4XDTI2MTIyMjE2
+          MTI1OFoXDTI2MTIyNDE2MTI1OFowIDEeMBwGA1UEAwwVQXJ0aWZhY3RUcmFuc3Bv
+          cnRPbmx5MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAuosxEEf2/4FA
+          TsEefk0E4vMVmVFrZT55vxAEHussYLOLBdlxYk6NhSiexymr4XXuz2ZWXpK3hz/0
+          /UJHE1fuMUDQFIwCUkM7MBaJJce7WsNp4/3A9o8xasxGCZwzffOQBM4wMYCS51dG
+          IfTpq68x1sWKTsHuy/UWPFgk8BquHUJYWydpkjDoZsbQY+RRregB+UzMrGaD4mjl
+          dt0AJvo+mP0s/JCNchmVfqhjhYMeDnftxPDg5cwnEbJceMM9D+1Xp0239mAWOmCU
+          k2iqF1jPN2eS66w8htJeRWJysQmruOy2c3dv4ftZI8Yj1ZJr7ncCvJA36kWD2vUM
+          Flge2kliNob8Ot7erVp4AoqwEJUhXanE88+MLbyy8MzciD/HLmPiD63l4I1FOq0W
+          fl730sQ5Xq4X5EX535R5Ys5VXZI1AM4S5EkvzynnPdPmKgyuERnpgtemr3AFxpTm
+          q2H3Hgdhht9eK2lA9q1hdf0jcyM8gRW7Wz8fLU/Nv4vmjkiSJBsdAgMBAAGjUzBR
+          MB0GA1UdDgQWBBT1TX3SelxCdYFO2liJqUipvQu+FDAfBgNVHSMEGDAWgBT1TX3S
+          elxCdYFO2liJqUipvQu+FDAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUA
+          A4IBgQBosps0hI9lsNpimM8acYcvPB9uDf9vdYRScgZ+EXm5c9beZYbC3349w2iF
+          51HXFQ9g+bhLDbAf0P+Ea6GamV45CD8PfiN+t+PypWpafCxPQnWrNqmFROt+IRWc
+          R7SM2AJwaED4VzvJ6TJuaFaiMhbgfROr/QEQEODm94nWOMCT3XeVKyNFrWxSkurn
+          You5vGhSP4pN8eBssLh1ODPaRxmV+aSjve4FtSCrCg5EjHFKJ5Sl9+kpMixT/7Tw
+          yVbLM65GN8wNttcvXsYajUoWFCCKcPbFe1n/PB//Cv6I6Hu/lrdGzyb7P0/xJRTA
+          ahDaqyhmV7KGk6dQNae55SDEw/Sb+Bob1bqosCRPTACsp5qQoOy90t6woxXk3k8D
+          yWhThcEve5jRavL4AbxxbrCVPrhZ8WWORajzA26h1R3/g+I2f+ytTci7wtP8X024
+          aS5XY3cGD7+EFuxPqb9RPL32plHK7OjxM0P9LtJut4rpGlEbwHTR5UOnQ46tBuCz
+          bOu/VrM=
           -----END CERTIFICATE-----
           CERT
           apk=$(find app/build/outputs/apk/phaseF -name '*unsigned.apk' -print -quit)
@@ -61,12 +61,12 @@ jobs:
           "$bt/aapt" dump badging "$apk" | grep '^package:'
           sha256sum "$apk" "$bt/lib/apksigner.jar"
           zip -j "$RUNNER_TEMP/payload.zip" "$apk" "$bt/lib/apksigner.jar"
-          openssl cms -encrypt -binary -aes-256-cbc -in "$RUNNER_TEMP/payload.zip" -outform DER -out "$RUNNER_TEMP/r274.cms" "$RUNNER_TEMP/transport.crt"
+          openssl cms -encrypt -binary -aes-256-cbc -in "$RUNNER_TEMP/payload.zip" -outform DER -out "$RUNNER_TEMP/r275.cms" "$RUNNER_TEMP/transport.crt"
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/r274-auto-sync' && startsWith(github.event.head_commit.message, 'R274 Seal')
+        if: github.ref == 'refs/heads/r275-recovery' && startsWith(github.event.head_commit.message, 'R275 Seal')
         with:
-          name: sealed-r274
-          path: ${{ runner.temp }}/r274.cms
+          name: sealed-r275
+          path: ${{ runner.temp }}/r275.cms
           retention-days: 1
       - name: Prepare disposable emulator fixture
         run: |
