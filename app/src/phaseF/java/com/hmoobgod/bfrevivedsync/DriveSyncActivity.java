@@ -113,8 +113,13 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
         banner.setBackgroundColor(0xff030928);
         ImageView art=new ImageView(this);
         art.setImageResource(R.drawable.selena);
-        art.setScaleType(ImageView.ScaleType.FIT_XY);
-        banner.addView(art,new FrameLayout.LayoutParams(-1,-1));
+        // Preserve the original 6:1 frame. The controls can require more height
+        // on compact displays, but must never stretch the artwork to fill it.
+        art.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        art.setAdjustViewBounds(true);
+        art.setMaxHeight(dp(76));
+        art.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        banner.addView(art,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER));
 
         Button sync=new Button(this);
         sync.setAllCaps(false);

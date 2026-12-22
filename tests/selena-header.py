@@ -15,9 +15,28 @@ def tap(n):
     x,y,r,b=bounds(n)
     adb('input','tap',(x+r)//2,(y+b)//2)
     time.sleep(.7)
-for width,height in [(1080,2200),(900,1800),(2100,1080)]:
+def check_frame(left,right,center_y,density):
+    # Sample the actual gold rails on a fresh offline emulator, away from buttons.
+    import struct
+    raw=sp.check_output(['adb','exec-out','screencap'])
+    w,h,fmt=struct.unpack_from('<III',raw)
+    assert fmt in (1,2) and len(raw)-4*w*h in (12,16)
+    pixels=memoryview(raw)[-4*w*h:]
+    target=min((right-left)/6,76*density/160)
+    gold=[]
+    for row in range(max(0,int(center_y-target*.6)),min(h,int(center_y+target*.6))):
+        count=0
+        for pct in range(69,82):
+            col=left+(right-left)*pct//100
+            offset=(w*row+col)*4
+            r,g,b=pixels[offset:offset+3]
+            if r>110 and g>80 and r>b+30: count+=1
+        if count>=6: gold.append(row)
+    assert gold and abs((gold[-1]-gold[0])-target*.9)<target*.065, (target,gold)
+    print('Rendered gold rail spacing',gold[-1]-gold[0],'art height',target)
+for width,height,density in [(705,1536,310),(1080,2200,420),(900,1800,420),(2100,1080,420)]:
     adb('wm','size',f'{width}x{height}')
-    adb('wm','density',420)
+    adb('wm','density',density)
     adb('am','start','-W','-S','-n','com.hmoobgod.bfrevivedsync/.DriveSyncActivity')
     time.sleep(3)
     root=screen()
@@ -26,6 +45,7 @@ for width,height in [(1080,2200),(900,1800),(2100,1080)]:
     x,y,r,b=bounds(sync)
     left,_,right,_=bounds(root.find("node"))
     assert abs(x+r-left-right)<6 and r<=bounds(more)[0] and sync.get('clickable')=='true', (width,bounds(sync),bounds(more))
+    if width<height: check_frame(left,right,(y+b)//2,density)
     tap(more)
     popup=screen()
     for label in ['My Summoner','Units & gear','Select sync folder','Link master tracker','Clear session']:
