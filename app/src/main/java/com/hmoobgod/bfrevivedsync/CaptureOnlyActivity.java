@@ -32,10 +32,7 @@ public class CaptureOnlyActivity extends Activity {
         if(abandoned!=null)for(File file:abandoned)file.delete();
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         status=new TextView(this);status.setText(driveMode()?"Sign in to My Summoner. Sync All creates a new private JSON snapshot in My Drive.":"Capture only — no Google Sheets access. Sign in to My Summoner.");root.addView(status);
-        LinearLayout controls=new LinearLayout(this);root.addView(controls);
-        button(controls,"My Summoner",()->{if(!busy&&!clearing&&!continuing())web.loadUrl(HOME);});
-        button(controls,driveMode()?"Sync All":"Capture profile",this::startCapture);
-        button(controls,"Clear session",this::clearSession);
+        addControls(root,()->{if(!busy&&!clearing&&!continuing())web.loadUrl(HOME);},this::clearSession);
         web=new WebView(this);root.addView(web,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         capture=new R73BulkCapture(web,worker,new R73BulkCapture.Listener(){
             public void complete(ProvisionalUnitSnapshot snapshot,String summary){review(snapshot,summary);}
@@ -67,6 +64,12 @@ public class CaptureOnlyActivity extends Activity {
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame()){failed=true;loaded=false;capture.fail("Page failed to load.");status.setText("Page failed to load. Retry My Summoner.");}}
         });
         web.loadUrl(HOME);
+    }
+    protected void addControls(LinearLayout root,Runnable home,Runnable clear){
+        LinearLayout controls=new LinearLayout(this);root.addView(controls);
+        button(controls,"My Summoner",home);
+        button(controls,driveMode()?"Sync All":"Capture profile",this::startCapture);
+        button(controls,"Clear session",clear);
     }
     private void button(LinearLayout row,String text,Runnable action){Button b=new Button(this);b.setAllCaps(false);b.setText(text);b.setOnClickListener(v->action.run());row.addView(b,new LinearLayout.LayoutParams(0,-2,1));}
     private boolean route(Uri uri,boolean main){

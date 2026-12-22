@@ -1,7 +1,7 @@
 name: Sync integrity
 on:
   push:
-    branches: [r269-sync-integrity, r270-inventory-reconciliation, r271-current-inventory]
+    branches: [r269-sync-integrity, r270-inventory-reconciliation, r271-current-inventory, r272-selena]
     paths: ['app/**', 'tests/**', '.github/workflows/sync-integrity.yml']
 permissions:
   contents: read
@@ -23,4 +23,4 @@ jobs:
       - run: bash tests/phase_f.sh
       - working-directory: offline/ai
         run: python3 -B -m unittest test_capture_reader test_capture_compare test_hybrid_sheet test_hybrid_audit test_classified_changes
-      - run: gradle --no-daemon :app:testPhaseFUnitTest --tests '*DriveFoldersTest' --tests '*HybridSheetTest'
+      - run: gradle --no-daemon :app:assemblePhaseF :app:testPhaseFUnitTest --tests '*DriveFoldersTest' --tests '*HybridSheetTest'
