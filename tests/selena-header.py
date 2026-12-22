@@ -48,8 +48,15 @@ for width,height,density in [(705,1536,310),(1080,2200,420),(900,1800,420),(2100
     if width<height: check_frame(left,right,(y+b)//2,density)
     tap(more)
     popup=screen()
-    for label in ['My Summoner','Units & gear','Select sync folder','Link master tracker','Clear session']:
+    for label in ['Start auto sync','My Summoner','Units & gear','Select sync folder','Link master tracker','Clear session']:
         find(popup,label)
+    if width==705:
+        tap(find(popup,'Start auto sync'))
+        dialog=screen()
+        find(dialog,'Start auto sync?')
+        tap(find(dialog,'Cancel'))
+        tap(find(screen(),'More options'))
+        popup=screen()
     tap(find(popup,'Clear session'))
     confirm=screen()
     find(confirm,"Clear capture app session?")

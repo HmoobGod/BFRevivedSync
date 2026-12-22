@@ -88,8 +88,9 @@ public class CaptureOnlyActivity extends Activity {
     protected void endSync(String message){}
     protected void preparing(){}
     protected void cancelCapture(){if(capture!=null)capture.stop();}
-    protected void startCapture(){
-        if(!foreground||busy||clearing||capture.active()||pending!=null)return;
+    protected void startCapture(){captureFromPage(false);}
+    protected final void captureFromPage(boolean activeSession){
+        if(destroyed||(!foreground&&!activeSession)||busy||clearing||capture.active()||pending!=null)return;
         if(capture.rateLimited()){status.setText("My Summoner is rate limiting requests. Wait for Retry-After.");return;}
         if(!loaded||web.getUrl()==null||!MainActivity.trusted(Uri.parse(web.getUrl()))||!Uri.parse(web.getUrl()).getPath().startsWith("/my-summoner/")){status.setText("Open a loaded My Summoner page first.");return;}
         final String source;try(InputStream in=getAssets().open("r73_bulk_capture.js");ByteArrayOutputStream out=new ByteArrayOutputStream()){
