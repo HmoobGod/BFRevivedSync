@@ -1,0 +1,21 @@
+name: Verify stable release feed
+on:
+  push:
+    branches: [stable-releases]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify public feed against reviewed release
+        run: |
+          for attempt in {1..12}; do
+            if curl -fsS --max-time 8 https://raw.githubusercontent.com/HmoobGod/BFRevivedSync/stable-releases/releases/stable.txt -o /tmp/feed && cmp releases/stable.txt /tmp/feed; then exit 0; fi
+            sleep 15
+          done
+          exit 1
