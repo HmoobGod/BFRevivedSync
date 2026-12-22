@@ -219,6 +219,8 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
                 .setEnabled(idle).setOnMenuItemClickListener(item->{selectFolders();return true;});
             menu.getMenu().add(HybridSheet.linked(this)?"Master tracker linked • Review":"Link master tracker")
                 .setEnabled(idle).setOnMenuItemClickListener(item->{selectTracker();return true;});
+            menu.getMenu().add(ReleaseCenter.available(this)?"About & Updates • New version":"About & Updates")
+                .setOnMenuItemClickListener(item->{ReleaseCenter.show(this);return true;});
             menu.getMenu().add("Clear session").setEnabled(idle).setOnMenuItemClickListener(item->{clear.run();return true;});
             menu.show();
         });
@@ -337,7 +339,7 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
         worker.execute(()->UploadWorker.queue(app,id,file,snapshot,result.getAccessToken()));
     }
     @Override protected void onResume(){
-        super.onResume();render();restoreAuto();
+        super.onResume();render();restoreAuto();ReleaseCenter.check(this,null);
         if(afterPermission){afterPermission=false;startCapture();}
         if(prompt!=null){AuthorizationResult p=prompt;prompt=null;authorized(p);}
     }

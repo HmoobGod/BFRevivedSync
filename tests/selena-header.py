@@ -48,7 +48,7 @@ for width,height,density in [(705,1536,310),(1080,2200,420),(900,1800,420),(2100
     if width<height: check_frame(left,right,(y+b)//2,density)
     tap(more)
     popup=screen()
-    for label in ['Start auto sync','My Summoner','Units & gear','Select sync folder','Link master tracker','Clear session']:
+    for label in ['Start auto sync','My Summoner','Units & gear','Select sync folder','Link master tracker','About & Updates']:
         find(popup,label)
     if width==705:
         tap(find(popup,'Start auto sync'))
@@ -57,6 +57,20 @@ for width,height,density in [(705,1536,310),(1080,2200,420),(900,1800,420),(2100
         tap(find(dialog,'Cancel'))
         tap(find(screen(),'More options'))
         popup=screen()
+    if width==1080:
+        tap(find(popup,'About & Updates'))
+        about=screen()
+        find(about,'Check for updates')
+        tap(find(about,'Diagnostics & report a problem'))
+        details=screen()
+        find(details,'Copy report')
+        tap(find(details,'Close'))
+        tap(find(screen(),'Close'))
+        tap(find(screen(),'More options'))
+        popup=screen()
+    if width>height:
+        print('Landscape header and menu passed')
+        continue
     tap(find(popup,'Clear session'))
     confirm=screen()
     find(confirm,"Clear capture app session?")

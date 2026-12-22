@@ -20,8 +20,8 @@ android {
         applicationId 'com.hmoobgod.bfrevivedsync'
         minSdk 24
         targetSdk 34
-        versionCode 111
-        versionName '1.07-local-capture-rc'
+        versionCode 112
+        versionName '1.0.0'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         buildConfigField 'String', 'ACCEPTANCE_WORKBOOK', '""'
         buildConfigField 'boolean', 'ARCHIVE_ONLY', 'false'
@@ -41,7 +41,6 @@ android {
         }
         phaseF {
             initWith release
-            versionNameSuffix '-phase-f-r275'
             signingConfig = project.hasProperty("selenaEmulatorOnly") ? signingConfigs.debug : null
             manifestPlaceholders = [appLabel: 'BF Revived Sync']
         }

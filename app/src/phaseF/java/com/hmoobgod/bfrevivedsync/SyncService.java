@@ -61,6 +61,7 @@ public final class SyncService extends Service {
         long now=SystemClock.elapsedRealtime();
         boolean occupied=state(this).contains("id");
         offline=!online();
+        if(!offline)ReleaseCenter.check(this,null);
         long delay=60000;
         if(cadence.ready(now,occupied,!offline)){
             if(a.readyForCheck()){
@@ -135,6 +136,7 @@ public final class SyncService extends Service {
         SharedPreferences.Editor edit=state(c).edit().remove("id").remove("queued").putInt("pct",100).putString("status",label);
         if(AutoPolicy.verified(label))edit.putLong("lastVerified",System.currentTimeMillis());
         if(AutoPolicy.requiresAction(label))edit.putBoolean("autoEnabled",false);
+        ReleaseCenter.record(state(c),edit,label);
         live=null;
         edit.commit();
         SyncService active=session;
