@@ -26,7 +26,7 @@ public final class UploadWorker extends Worker {
     }
     static void remove(Context c,String id){
         tokens.remove(id);
-        for(String s:new String[]{".json",".index",".sent"})part(c,id,s).delete();
+        for(String s:new String[]{".json",".index",".sent",".guide"})part(c,id,s).delete();
     }
     public UploadWorker(Context c,WorkerParameters p){super(c,p);}
 
