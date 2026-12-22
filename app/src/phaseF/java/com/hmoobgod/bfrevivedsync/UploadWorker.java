@@ -44,6 +44,11 @@ public final class UploadWorker extends Worker {
                 index.id="staged";index.sha=file.sha256;index.bytes=file.bytes;
                 index.save(part(c,id,".index"));
             }
+            if(index!=null)try{
+                byte[] view=AccountGuide.collect(snapshot.rows()).put("staged",file.sha256).toString().getBytes("UTF-8");
+                HybridSheet.check(view.length<=2097152);
+                try(FileOutputStream out=new FileOutputStream(part(c,id,".guide"))){out.write(view);out.getFD().sync();}
+            }catch(Exception ignored){part(c,id,".guide").delete();}
             String owner="";
             try{owner=DriveSnapshot.account(token);}catch(IOException unavailable){/* in-memory authorization only */}
             Data data=new Data.Builder().putString("owner",owner).putString("sha",file.sha256)
@@ -96,6 +101,10 @@ public final class UploadWorker extends Worker {
             DriveSnapshot.metadata.set(new DriveFolders(c));
             String result=DrivePublication.deliver(new File(c.getNoBackupFilesDir(),"sync-v1"),
                 file,token,null,index,d.getInt("copies",0));
+            if(result.startsWith("Verified latest-account.json")||result.startsWith("Verified unchanged")){
+                try{GuideView.promote(c,part(c,id,".guide"),SyncReceipt.read(new File(c.getNoBackupFilesDir(),"sync-v1")),index);}
+                catch(Exception e){result+=" • Guide pending";}
+            }
             if(HybridSheet.ENABLED&&HybridSheet.linked(c)&&(result.startsWith("Verified latest-account.json")||result.startsWith("Verified unchanged"))){
                 try{result=HybridSheet.publish(c,token,file,index,SyncReceipt.read(new File(c.getNoBackupFilesDir(),"sync-v1")))+" • "+result;}
                 catch(Exception pending){result="Tracker pending • "+HybridSheet.error(pending)+" • "+result;}

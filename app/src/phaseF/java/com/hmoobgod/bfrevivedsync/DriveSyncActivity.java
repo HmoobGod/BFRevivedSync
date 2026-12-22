@@ -116,7 +116,12 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
         ((android.widget.LinearLayout)status.getParent()).addView(folders,2);
         tracker=new android.widget.Button(this);tracker.setAllCaps(false);trackerLabel();
         tracker.setOnClickListener(v->selectTracker());
-        ((android.widget.LinearLayout)status.getParent()).addView(tracker,3);
+        android.widget.LinearLayout root=(android.widget.LinearLayout)status.getParent();
+        root.addView(tracker,3);
+        android.widget.Button guide=new android.widget.Button(this);
+        guide.setText("Squads & spheres");guide.setAllCaps(false);
+        guide.setOnClickListener(v->GuideView.open(this,false));
+        root.addView(guide,4);
         SharedPreferences p=SyncService.state(this);
         String prior=p.getString("id",null);
         if(prior!=null&&!prior.equals(SyncService.live)&&!p.getBoolean("queued",false)){

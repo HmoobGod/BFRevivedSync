@@ -36,4 +36,36 @@ public class HybridSheetTest {
         assertFalse(HybridSheet.accepts(null));
         assertTrue(HybridSheet.error(new HybridSheet.SheetError(403)).contains("403"));
     }
+    static void record(List<List<String>> rows,String cat,String id,String... fields){
+        for(int i=-2;i<fields.length;i+=2){
+            List<String> r=new ArrayList<>(Collections.nCopies(12,""));
+            r.set(2,cat);r.set(5,"bulk-"+id);r.set(11,i<0?"PROVISIONAL_RECORD":"PROVISIONAL_FIELD");
+            if(i>=0){r.set(7,fields[i]);r.set(8,fields[i+1]);}rows.add(r);
+        }
+    }
+    @Test public void guide()throws Exception{
+        List<List<String>> rows=new ArrayList<>();
+        record(rows,"UNITS","1","name","Twin","type","Lord","sphere_by_slot","empty");
+        record(rows,"UNITS","2","name","Twin","type","Guardian","sphere_by_slot","7,99000010","sp_spent","120");
+        record(rows,"ITEMS","99000010","owned","1","stock","0","worn","1");
+        record(rows,"SPHERES","7","name","Reef","owned","2","stock","1","worn","1");
+        record(rows,"SQUADS","1-3","deck_type","1","number","3","slot_1_copy_id","2","slot_1_leader","true");
+        JSONObject data=AccountGuide.collect(rows);
+        JSONObject entry=new JSONObject().put("name","Reef").put("id","7").put("type","Special").put("desc","test boost");
+        JSONObject ref=new JSONObject().put("7",entry);
+        AccountGuide g=new AccountGuide(data,ref);
+        String text=g.decks.get(0).body;
+        assertTrue(text.contains("Guardian")&&!text.contains("Lord")&&text.contains("Leader")&&text.contains("120"));
+        assertTrue(text.contains(AccountGuide.NAME)&&text.contains("130,000")&&text.contains("test boost"));
+        assertEquals(2,g.gear.size());
+        assertEquals(1,g.gear.stream().filter(card->card.available).count());
+        assertEquals("",AccountGuide.description(entry,"8","Reef"));
+        assertEquals("",AccountGuide.description(entry,"7","other"));
+        data.getJSONObject("SPHERES").getJSONObject("7").put("worn","0");
+        assertFalse(new AccountGuide(data,ref).gear.stream().anyMatch(card->card.available));
+        data.getJSONObject("ITEMS").getJSONObject("99000010").put("name","different");
+        assertFalse(new AccountGuide(data,ref).decks.get(0).body.contains(AccountGuide.EFFECT));
+        record(rows,"SQUADS","2-1","slot_1_copy_id","5");
+        try{AccountGuide.collect(rows);fail();}catch(java.io.IOException expected){}
+    }
 }
