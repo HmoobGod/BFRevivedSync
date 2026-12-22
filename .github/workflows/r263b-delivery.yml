@@ -1,0 +1,74 @@
+name: R263 private delivery
+on:
+  push:
+    branches: [r263b-private-delivery]
+    paths: ['.github/workflows/r263b-delivery.yml']
+permissions:
+  contents: read
+jobs:
+  delivery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 33fa23e7f5a646c8292c70569fcb1da70132a28c
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "33fa23e7f5a646c8292c70569fcb1da70132a28c"
+          bash tests/phase_f.sh
+          gradle --no-daemon :app:testPhaseFUnitTest --tests '*DriveFoldersTest' --tests '*HybridSheetTest' :app:assemblePhaseF
+          bt="$ANDROID_HOME/build-tools/34.0.0"
+          apk=app/build/outputs/apk/phaseF/app-phaseF-unsigned.apk
+          "$bt/aapt" dump badging "$apk" | grep -E '^package:|^launchable-activity:|^uses-permission:'
+          "$bt/zipalign" -c 4 "$apk"
+          cd "$RUNNER_TEMP"
+          cp "$GITHUB_WORKSPACE/$apk" unsigned.apk
+          cp "$bt/lib/apksigner.jar" .
+          cp "$bt/aapt" .
+          cp "$(find "$HOME/.gradle/caches" -name json-20240303.jar -print -quit)" json.jar
+          sha256sum json.jar
+          sha256sum unsigned.apk apksigner.jar aapt
+          cat > transport.crt <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEETCCAnmgAwIBAgIUO70uo63zps78kQxMKYqx77VS//4wDQYJKoZIhvcNAQEL
+          BQAwGDEWMBQGA1UEAwwNVHJhbnNwb3J0T25seTAeFw0yNjEyMjIwMTU1MTdaFw0y
+          NjEyMjQwMTU1MTdaMBgxFjAUBgNVBAMMDVRyYW5zcG9ydE9ubHkwggGiMA0GCSqG
+          SIb3DQEBAQUAA4IBjwAwggGKAoIBgQCykuukptKxlW1+v8hIvS7WVaku3JN1eMR0
+          rLUl2RZBcz6BxIEaffFyqU1KDgx0DKn2VHvFLEC4IUciqObzgGAuBJg/gavkev0t
+          91kbrra3Uy89bl32E26T+G9xxVBYQEUHz24Zae2+KF5I/rQaXSexkbbsxELE4ijO
+          4EA42rfNqYofzHiyDugGZW/hx2x0AYb0w1JI9RGQ3MnkPwnyDXyRYDWS2WdqBRwV
+          6u4Ap9ga3MI21ooNm5GdEX/1FbZPsl9g2SPVjp3MvVcaguZduW60E0AjIR4xjjyq
+          oo0YFDipQnhdK6k3x5qghRxs2+PTCQza2+3UtsNYvYJ+6/gjV/CH8XyFjNANQ/if
+          GI1pX4BaEo3gCBIX8qNkrw4FlFMPe1WUShZ5SxQHsSj6f+Ev6WbozYxHLc1RYATa
+          yACOTVqpTqAbn68n259jOThNdMf12HRXPXSN8MJjinenYCxPgSbMssEY0G5xuk4j
+          tuL+MFxV/kMrEreaA676xZ52bQWt1JsCAwEAAaNTMFEwHQYDVR0OBBYEFK4q6IL3
+          khHWR8IhsOf15hBXW3KBMB8GA1UdIwQYMBaAFK4q6IL3khHWR8IhsOf15hBXW3KB
+          MA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggGBAIDkH4K1IYAykJGg
+          nSkIIY0Qjqi5KUA4fh1IEvlzCZKo9K38Lhy0bG3lGp5hQcX3EOt7gTino66EqELk
+          Vc73keFD0aXpxcjgw0hucSxjVUZi6sIYvZcDXjLlrL9M6XwFn6C7YVOy1hqO9J1h
+          m8aYpdlJdGDEbQisKwIYGVv6QqygKvtwqOPI1gwti80RxTM+TxyinKHcfEE7L1Qk
+          +o7h+Zwo4q1qRMn4bygdmhD6+Pmea4c5OrrjW28ZSP9NXv25fXdGnk+OVjVK6oYE
+          iFK/7PNIi+4YFyCNUtcVXOr1+ZUgXSn/CTwkB2gvuGk6C177XnFAcTNTszjVySgr
+          6B3bLdQ1dMxM76XYtu+bc3dLXVREb7bUGVQTp1gYBvZnPaUDWeoEPhjglEkB5pu/
+          i2bwViku03k0qpP1fVWy6j7mR5RvuRZMG6HwPD8IlkGZ6PBvxHWsQSpmlMdTe++O
+          Mz8k4HyfxplbHYdZfBVuLhtRVMCw9Q0eeGA23xGZ7WhPweCz9Q==
+          -----END CERTIFICATE-----
+          CERT
+          tar -cf payload.tar json.jar unsigned.apk apksigner.jar aapt
+          openssl cms -encrypt -binary -aes-256-cbc -in payload.tar -outform DER -out delivery.cms transport.crt
+          sha256sum delivery.cms
+      - uses: actions/upload-artifact@v4
+        with:
+          name: r263b-private
+          path: ${{ runner.temp }}/delivery.cms
+          retention-days: 1
+          if-no-files-found: error
