@@ -8,6 +8,8 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    env:
+      BF_CI_CENTRAL_MIRROR: "true"
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -80,5 +82,5 @@ jobs:
           script: |
             adb shell svc wifi disable
             adb shell svc data disable
-            adb install app/build/outputs/apk/phaseF/app-phaseF.apk
+            adb install $(find app/build/outputs/apk/phaseF -name "*.apk" ! -name "*unsigned*" -print -quit)
             python3 tests/selena-header.py

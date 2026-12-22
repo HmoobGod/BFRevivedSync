@@ -6,7 +6,9 @@ def screen():
     adb('uiautomator','dump','/sdcard/screen.xml')
     return ET.fromstring(adb('cat','/sdcard/screen.xml'))
 def find(root,label):
-    return next(n for n in root.iter('node') if label in (n.get('text'),n.get('content-desc')))
+    for n in root.iter("node"):
+        if label in (n.get("text"),n.get("content-desc")): return n
+    raise AssertionError((label,[n.get("text","")[:48] for n in root.iter("node")][:15]))
 def bounds(n):
     return list(map(int,re.findall(r'\d+',n.get('bounds'))))
 def tap(n):
