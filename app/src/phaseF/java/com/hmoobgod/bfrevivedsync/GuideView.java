@@ -34,7 +34,7 @@ final class GuideView {
         HybridSheet.check(HybridSheet.sameData(receipt,index));
         JSONObject data=new JSONObject(new String(read(new FileInputStream(staged)),"UTF-8"));
         HybridSheet.check(index.sha.equals(data.getString("staged")));
-        data.remove("staged");data.put("sha",receipt.sha).put("at",receipt.at);
+        data.put("checkedAt",System.currentTimeMillis());data.remove("staged");data.put("sha",receipt.sha).put("at",receipt.at);
         save(local(c,"guide-v1"),data.toString().getBytes("UTF-8"));
     }
     private static synchronized JSONObject snapshot(Context c)throws Exception{
@@ -100,8 +100,10 @@ final class GuideView {
                 String source="BF Companion • "+loaded+"/3 verified catalogs"+(stale?" • refresh incomplete":"");
                 guide=new AccountGuide(data,refs[0],refs[1],refs[2]);
                 if(guide.roster.isEmpty())source+=" • Sync All for units";
-                info=source+"\nLast verified capture • "+java.text.DateFormat.getDateTimeInstance(
-                    java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(new Date(data.getLong("at")));
+                java.text.DateFormat fmt=java.text.DateFormat.getDateTimeInstance(
+                    java.text.DateFormat.SHORT,java.text.DateFormat.SHORT);
+                info=source+"\nLast verified sync • "+(data.has("checkedAt")?fmt.format(new Date(data.getLong("checkedAt"))):"Run Sync All")+
+                     "\nPublished capture • "+fmt.format(new Date(data.getLong("at")));
             }catch(Exception missing){}
             final AccountGuide result=guide;final String message=info;
             a.runOnUiThread(()->{
@@ -127,7 +129,7 @@ final class GuideView {
         Runnable render=()->{
             String q=query.getText().toString().trim().toLowerCase(Locale.ROOT);
             adapter.setNotifyOnChange(false);adapter.clear();
-            for(AccountGuide.Card card:selected[0]==0?guide.decks:selected[0]==3?guide.roster:guide.gear){
+            for(AccountGuide.Card card:selected[0]==0?guide.decks:selected[0]==4?guide.account:selected[0]==3?guide.roster:guide.gear){
                 if(selected[0]==2&&!card.available)continue;
                 if(q.isEmpty()||(card.title+" "+card.body).toLowerCase(Locale.ROOT).contains(q))adapter.add(card);
             }
@@ -135,9 +137,9 @@ final class GuideView {
             for(int i=0;i<tabs.getChildCount();i++)tabs.getChildAt(i).setEnabled(i!=selected[0]);
             info.setText(message+"  •  "+adapter.getCount()+" results");
         };
-        for(String title:new String[]{"Squads","Spheres","Free","Units"}){
+        for(String title:new String[]{"Squads","Spheres","Free","Units","Account"}){
             int index=tabs.getChildCount();
-            Button tab=new Button(a);tab.setText(title);tab.setTextSize(12);tab.setPadding(2,0,2,0);tab.setAllCaps(false);
+            Button tab=new Button(a);tab.setText(title);tab.setTextSize(11);tab.setPadding(2,0,2,0);tab.setAllCaps(false);
             tab.setOnClickListener(v->{selected[0]=index;render.run();});
             tabs.addView(tab,new LinearLayout.LayoutParams(0,-2,1));
         }

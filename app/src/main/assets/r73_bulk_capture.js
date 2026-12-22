@@ -37,6 +37,10 @@
     return result.join(',');
   }
 
+  function agreed(pairs,parse) {
+    const values=pairs.filter(([o,k])=>obj(o)&&own(o,k)).map(([o,k])=>parse(o[k]));
+    return values.length && values[0]!=null && values.every(x=>x===values[0]) ? values[0] : null;
+  }
   function project(body) {
     const profile = obj(body) && body.ok === true ? body.data : null;
     if (!obj(profile) || !obj(profile.player) || !Array.isArray(profile.units)) return {code:'PROFILE_SHAPE'};
@@ -82,7 +86,9 @@
       }
       for (const key of candidates) if (own(row,key) && row[key] !== null && row[key] !== undefined) candidateCounts[key]++;
       const out = fields(row,['level','max_level','rarity','cost','bb_level','sbb_level','exp','sphere_slots'],
-        ['name','type','element'],['locked','maxed','dual_bb','dbb_unlocked']);
+        ['name','type','element'],['locked','maxed','dual_bb']);
+      const unlocked=agreed([[row,'dbb_unlocked'],[row.dbb,'unlocked']],v=>typeof v==='boolean'?String(v):null);
+      if(unlocked!==null) out.dbb_unlocked=unlocked;
       // Accept only integer numbers or exact canonical decimal strings.
       // A conflicting or malformed present alias leaves the field unknown.
       const boost = value => (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 3) ||
@@ -95,6 +101,7 @@
       else if (hasAlias && alias !== null) out.omni_boost = alias;
       // Generic extra skills can be innate. Only accept a named Elgif identity.
       const aliases=[];
+      if(own(row,'equipped_elgif_id'))aliases.push(id(row.equipped_elgif_id));
       if (own(row,'elgif_id')) aliases.push(id(row.elgif_id));
       if (obj(row.elgif)) for (const k of ['elgif_id','id']) {
         if (own(row.elgif,k)) aliases.push(id(row.elgif[k]));
@@ -118,6 +125,17 @@
         }),128,false);
         if (selected && own(out,"sp_selected_count")) out.sp_skill_ids = selected;
       }
+      if(obj(row.sp)&&own(row.sp,'selected_skill_ids')){
+        const direct=ids(row.sp.selected_skill_ids,128,false);
+        if (!own(row.sp,'options') && direct!==null){
+          out.sp_selected_count=String(row.sp.selected_skill_ids.length);
+          if(direct)out.sp_skill_ids=direct;
+        } else if (direct===null || direct!==(out.sp_skill_ids||'') ||
+                   String(row.sp.selected_skill_ids.length)!==out.sp_selected_count){
+          delete out.sp_skill_ids;
+          delete out.sp_selected_count;
+        }
+      }
       for (const key of ['sphere_by_slot','spheres']) {
         if (!own(row,key)) continue;
         const values = ids(row[key],8,key === 'sphere_by_slot');
@@ -129,7 +147,8 @@
 
     // A bond references another owned copy, never a species or arbitrary profile value.
     for (let i=0;i<units.length;i++) {
-      const partner=id(profile.units[i].bonded_user_unit_id);
+      const row=profile.units[i];
+      const partner=agreed([[row,'bonded_user_unit_id'],[row.dbb,'bonded_user_unit_id']],id);
       if (partner && partner!==units[i].id && unique.has(partner) && units[i].fields.dbb_unlocked==='true')
         units[i].fields.dbb_partner_copy_id=partner;
     }
@@ -169,6 +188,12 @@
     for (const key of ['energy','arena_orbs']) nested(account,key,player[key],['now','max']);
     Object.assign(account,fields(profile.currencies,['gems','zel','karma','merit_points','merit_points_lifetime',
       'friend_points','hunter_orbs','guild_tokens','brave_medals','brave_insignia']));
+    for(const k of ['gems','zel','karma','merit_points','friend_points']){
+      if(!own(player,k))continue;
+      const value=agreed([[player,k],[profile.currencies,k]],v=>whole(v)?String(v):null);
+      if(value!==null)account[k]=value;
+      else delete account[k];
+    }
     if (obj(profile.currencies)) {
       nested(account,'brave_points',profile.currencies.brave_points,['available','total']);
       for (const key of ['vortex_keys','event_tokens','summon_tickets','selector_tickets']) {

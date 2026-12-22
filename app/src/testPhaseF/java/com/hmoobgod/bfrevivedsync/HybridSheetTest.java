@@ -81,4 +81,15 @@ public class HybridSheetTest {
         a.coverage.put("1",",sp_skill_ids,");b.coverage.put("1",",unit_id,");
         try{b.changes(a);fail();}catch(java.io.IOException expected){assertEquals("missing field",expected.getMessage());}
     }
+    @Test public void accountCoverage()throws Exception{
+        List<List<String>> rows=new ArrayList<>();
+        record(rows,"ACCOUNT","current","gems","0","secret","999");
+        record(rows,"UNITS","1","dbb_unlocked","false","sp_selected_count","0");
+        AccountGuide g=new AccountGuide(AccountGuide.collect(rows),new JSONObject());
+        assertEquals(2,g.account.size());
+        assertTrue(g.account.get(0).body.contains("gems   0"));
+        assertFalse(g.account.get(0).body.contains("secret"));
+        assertTrue(g.account.get(1).body.contains("dbb unlocked   1"));
+        assertTrue(g.account.get(1).body.contains("elgif id   0"));
+    }
 }

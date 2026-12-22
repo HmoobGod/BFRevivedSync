@@ -12,7 +12,7 @@ final class AccountGuide {
 
     static JSONObject collect(List<List<String>> rows)throws Exception{
         JSONObject data=new JSONObject();
-        for(String c:new String[]{"UNITS","SPHERES","ITEMS","SQUADS"})data.put(c,new JSONObject());
+        for(String c:new String[]{"UNITS","SPHERES","ITEMS","SQUADS","ACCOUNT"})data.put(c,new JSONObject());
         JSONObject f=null;
         for(List<String> r:rows){
             if("PROVISIONAL_RECORD".equals(r.get(11))){
@@ -23,7 +23,7 @@ final class AccountGuide {
                 f=new JSONObject();group.put(id,f);
             }else if(f!=null&&"PROVISIONAL_FIELD".equals(r.get(11))){
                 String key=r.get(7);
-                if(key.startsWith("slot_")||KEEP.contains(key))f.put(key,r.get(8));
+                if(("ACCOUNT".equals(r.get(2))&&R73BulkData.validField("ACCOUNT",key,r.get(8)))||key.startsWith("slot_")||KEEP.contains(key))f.put(key,r.get(8));
             }
         }
         data.put("fullRoster",true);
@@ -80,7 +80,7 @@ final class AccountGuide {
         Card(String t,String b,boolean a){title=t;body=b;available=a;}
         public String toString(){return title;}
     }
-    final List<Card> decks=new ArrayList<>(),gear=new ArrayList<>(),roster=new ArrayList<>();
+    final List<Card> decks=new ArrayList<>(),gear=new ArrayList<>(),roster=new ArrayList<>(),account=new ArrayList<>();
     static String unitName(JSONObject u,JSONObject refs){
         String observed=u.optString("name","").trim();
         if(!observed.isEmpty())return observed;
@@ -143,6 +143,20 @@ final class AccountGuide {
         }
         Collections.sort(gear,(a,b)->a.title.compareToIgnoreCase(b.title));
         if(data.optBoolean("fullRoster",false)){
+            JSONObject accounts=data.optJSONObject("ACCOUNT");
+            JSONObject stats=accounts==null?null:accounts.optJSONObject("current");
+            if(stats!=null){
+                StringBuilder values=new StringBuilder();
+                for(String k:keys(stats))values.append(k.replace('_',' ')).append("   ").append(stats.getString(k)).append("\n");
+                account.add(new Card("Account • "+stats.length()+" fields",values.toString(),false));
+            }
+            StringBuilder coverage=new StringBuilder("Copies with explicit data out of "+units.length()+"\n");
+            for(String field:new String[]{"sp_spent","sp_selected_count","sp_skill_ids","elgif_id","dbb_unlocked","dbb_partner_copy_id"}){
+                int count=0;
+                for(Iterator<String> it=units.keys();it.hasNext();)if(units.getJSONObject(it.next()).has(field))count++;
+                coverage.append("\n").append(field.replace('_',' ')).append("   ").append(count);
+            }
+            account.add(new Card("Unit field coverage",coverage+"\n\nMissing values remain unknown. Counts include explicit zero and false.",false));
             for(String copy:keys(units)){
                 JSONObject u=units.getJSONObject(copy);
                 StringBuilder body=new StringBuilder("Copy "+copy+"\n"+details(u,elgifs));

@@ -222,3 +222,20 @@ test('R264 explicit detail IDs preserve copy identity and reject conflicting or 
   assert.equal(result.units[2].fields.dbb_unlocked,undefined);
   assert.doesNotMatch(JSON.stringify(result),/private/);
 });
+
+test('R265 explicit selections, nested bonds and account aliases require agreement',async()=>{
+  const {root,Response}=setup();
+  const body=profile([
+    {user_unit_id:1,unit_id:7,sp:{selected_skill_ids:[2,3]},dbb:{unlocked:true,bonded_user_unit_id:2},equipped_elgif_id:42},
+    {user_unit_id:2,unit_id:7,sp:{selected_skill_ids:[4],options:[{skills:[3]}]},dbb:{unlocked:false},dbb_unlocked:true,equipped_elgif_id:8,elgif_id:9},
+    {user_unit_id:3,unit_id:7,sp:{selected_skill_ids:[]},dbb:{unlocked:true,bonded_user_unit_id:4}},
+    {user_unit_id:4,unit_id:7,sp:{selected_skill_ids:[3,null]},dbb:{unlocked:true,bonded_user_unit_id:3},bonded_user_unit_id:1}
+  ]);
+  Object.assign(body.data.player,{gems:9,zel:0});
+  await new Response(url,body).json();await settled();
+  const r=root.__bfBulkCapture.take(),[a,b,c,d]=r.units.map(u=>u.fields);
+  assert.equal(a.sp_skill_ids,'2,3');assert.equal(a.dbb_partner_copy_id,'2');assert.equal(a.elgif_id,'42');
+  for(const k of ['sp_skill_ids','sp_selected_count','dbb_unlocked','elgif_id'])assert.equal(b[k],undefined);
+  assert.equal(c.sp_selected_count,'0');assert.equal(d.sp_selected_count,undefined);assert.equal(d.dbb_partner_copy_id,undefined);
+  assert.equal(r.account.gems,undefined);assert.equal(r.account.zel,'0');
+});
