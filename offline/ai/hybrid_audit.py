@@ -1,0 +1,96 @@
+"""Read-only verification of the Android summary against published captures.
+
+Use verify_live with existing authorized Sheets/Drive clients and the pinned IDs
+from the private project checkpoint. Retain the returned baseline privately.
+A readback can prove resulting values and version stability, not HTTP call counts.
+"""
+from collections import Counter
+from dataclasses import dataclass, field
+
+from hybrid_sheet import HEADER, ROOT, HISTORY, TRACKER, digest, projection, plan, read
+from capture_reader import _verify_capture, MAX_BYTES
+from staged import require, hash_ok
+
+
+@dataclass(repr=False)
+class Baseline:
+    capture: tuple = field(repr=False)
+    rows: list = field(repr=False)
+    latest: str
+    history: str
+    versions: tuple
+    cells: int
+
+
+def normalize(values):
+    """Range connectors can return null for blank cells and omit trailing blanks."""
+    require(isinstance(values,list) and 7<=len(values)<=7603,'summary length')
+    result=[]
+    for i,source in enumerate(values):
+        require(isinstance(source,list) and len(source)<=len(HEADER),'summary width')
+        require(all(x is None or isinstance(x,str) for x in source),'nonliteral value')
+        width=3 if i==0 else len(HEADER)
+        row=['' if x is None else x for x in source]
+        require(not any(row[width:]),'unexpected data')
+        result.append(row[:width]+['']*max(0,width-len(row)))
+    return result
+
+
+def audit(capture, values, latest, history, versions, cells, prior=None):
+    rows=normalize(values)
+    versions=tuple(versions)
+    report,_,records=capture
+    require(latest and history and latest!=history and len(versions)==3,'source identity')
+    require(rows==projection(capture,[tuple(r[:2]) for r in rows[2:]]),'summary mismatch')
+    result={'records':len(records),'categories':dict(Counter(k[0] for k in records)),
+            'grid_rows':len(rows),'status':'matched'}
+    if prior is not None:
+        require(prior.latest==latest,'latest replaced')
+        requests,target=plan(prior.capture,capture,prior.rows,prior.cells)
+        require(target==rows,'unexpected order or delta')
+        changed=Counter(k[0] for k,v in records.items() if prior.capture[2].get(k)!=v)
+        updates=sum(len(r.get('updateCells',{}).get('rows',[])) for r in requests)
+        result.update(changed_records=sum(changed.values()),changed_by_category=dict(changed),
+                      expected_rows_written=updates)
+        if requests:
+            require(history!=prior.history and versions[0]!=prior.versions[0]
+                    and versions[2]!=prior.versions[2],'missing publication revision')
+            result['status']='incremental result matched'
+        else:
+            require(history==prior.history and versions==prior.versions,'revision drift')
+            result['status']='unchanged versions'
+    return result,Baseline(capture,rows,latest,history,tuple(versions),cells)
+
+
+def verify_live(sheets,drive,tracker,latest,history,prior=None):
+    """Verify supplied latest and matching archive IDs. No mutation, no credentials saved."""
+    require(digest(tracker)==TRACKER,'wrong tracker')
+    files=drive.files()
+    def meta(fid):
+        return files.get(fileId=fid,fields='id,name,parents,trashed,shared,ownedByMe,size,sha256Checksum,version').execute()
+    ids=[latest,history,tracker]
+    if prior and prior.history!=history:
+        ids.append(prior.history)
+    before=[meta(fid) for fid in ids]
+    for fid,m in zip(ids,before):
+        require(m['id']==fid and m['ownedByMe'] is True and m['trashed'] is False and
+                m['shared'] is False and m['version'],'private source required')
+    for i,m in enumerate(before):
+        if i==2:
+            continue
+        require(len(m['parents'])==1 and digest(m['parents'][0])==(ROOT if i==0 else HISTORY),
+                'wrong parent')
+        expected=before[0]['sha256Checksum'] if i<2 else prior.capture[0]['file_sha256']
+        require(hash_ok(expected) and m['sha256Checksum']==expected and 0<int(m['size'])<=MAX_BYTES,
+                'source checksum')
+        if i==0:
+            require(m['name']=='latest-account.json','wrong latest')
+        else:
+            require(m['name'].startswith('BF-Revived-') and m['name'].endswith('-'+expected[:12]+'.json'),
+                    'wrong archive')
+    raw=files.get_media(fileId=latest).execute()
+    require(len(raw)==int(before[0]['size'])==int(before[1]['size']),'size mismatch')
+    capture=_verify_capture(raw,before[0]['sha256Checksum'],collect=True)
+    values,cells=read(sheets.spreadsheets(),tracker)
+    require(before==[meta(fid) for fid in ids],'changed during read')
+    return audit(capture,values,latest,history,[m['version'] for m in before[:3]],cells,prior)
