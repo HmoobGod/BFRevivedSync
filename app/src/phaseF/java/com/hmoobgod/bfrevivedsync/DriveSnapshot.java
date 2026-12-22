@@ -230,6 +230,9 @@ final class DriveSnapshot {
         return true;
     }
     static String verifyCurrent(String token,String id,long bytes,String sha)throws IOException{
+        return verifyCurrent(token,id,bytes,sha,null);
+    }
+    private static String verifyCurrent(String token,String id,long bytes,String sha,OutputStream copy)throws IOException{
         String[] meta=new String[1];
         if(!id.matches("[A-Za-z0-9_-]{1,200}")||
             !lookup("/"+id+"?fields=shared",token,meta).matches("\\s*\\{\\s*\"shared\"\\s*:\\s*false\\s*\\}\\s*"))
@@ -238,7 +241,7 @@ final class DriveSnapshot {
         try{
             success(c);
             String media=c.getHeaderField("ETag");
-            try(InputStream in=c.getInputStream()){R163ArchiveExport.verify(in,bytes,sha,null);}
+            try(InputStream in=c.getInputStream()){R163ArchiveExport.verify(in,bytes,sha,copy);}
             if(strong(media))return media;
             // A metadata validator is usable only when stable across byte verification.
             if(strong(meta[0])){
@@ -248,6 +251,18 @@ final class DriveSnapshot {
             }
             return null;
         }finally{c.disconnect();}
+    }
+    // A current file may advance only after its exact previous bytes have
+    // been independently reread from the pinned historical folder.
+    static void archivePrior(File dir,String token,String history,SyncReceipt prior)throws Exception{
+        if(history==null||!history.matches("[A-Za-z0-9_-]{1,200}"))throw new IOException("history required");
+        R210VerifiedExport backup=R210VerifiedExport.stage(dir,false,
+            out->verifyCurrent(token,prior.id,prior.bytes,prior.sha,out));
+        try{
+            if(backup.bytes!=prior.bytes||!backup.sha256.equals(prior.sha))throw new IOException("backup mismatch");
+            String archived=upload(backup,token,history,"BF-Revived-"+prior.at+"-"+prior.sha.substring(0,12)+"-prior.json");
+            if(prior.id.equals(archived))throw new IOException("archive identity");
+        }finally{backup.discard();}
     }
     private static String revision(String token,String id)throws IOException{
         if(!id.matches("[A-Za-z0-9_-]{1,200}"))throw new IOException();

@@ -36,23 +36,62 @@ def normalize(values):
     return result
 
 
+HISTORICAL = 'UNITS_HISTORY'
+
+
+def history_target(prior, capture):
+    """Readback expectation only. Never grants permission to write or remove."""
+    old, scope, before = prior.capture
+    report, current_scope, records = capture
+    require(scope == current_scope and scope != 'UNVERIFIED', 'different scope')
+    require(report['file_sha256']==old['file_sha256'] or
+            int(report['observed_at'])>int(old['observed_at']), 'stale capture')
+    require(all((k[0]=='UNITS' if k not in records else fields.keys()<=records[k].keys())
+                for k,fields in before.items()), 'coverage loss')
+    active=[r for r in prior.rows if r[0]!=HISTORICAL]
+    require(active==projection(prior.capture,[tuple(r[:2]) for r in active[2:]]),'baseline drift')
+    ordered=projection(capture,sorted(records))
+    pending={tuple(r[:2]):r for r in ordered[2:]}
+    target=ordered[:2]
+    seen=set()
+    for row in prior.rows[2:]:
+        key=('UNITS' if row[0]==HISTORICAL else row[0],row[1])
+        require(key not in seen,'duplicate historical key')
+        seen.add(key)
+        if key in pending:
+            target.append(pending.pop(key))
+        else:
+            require(key[0]=='UNITS','missing non-unit')
+            target.append([HISTORICAL]+row[1:])
+    target.extend(pending.values())
+    require(len(target)<=7603,'summary length')
+    return target
+
+
 def audit(capture, values, latest, history, versions, cells, prior=None):
     rows=normalize(values)
     versions=tuple(versions)
     report,_,records=capture
     require(latest and history and latest!=history and len(versions)==3,'source identity')
-    require(rows==projection(capture,[tuple(r[:2]) for r in rows[2:]]),'summary mismatch')
+    active=[r for r in rows if r[0]!=HISTORICAL]
+    require(prior is not None or len(active)==len(rows),'history requires prior evidence')
+    require(active==projection(capture,[tuple(r[:2]) for r in active[2:]]),'summary mismatch')
     result={'records':len(records),'categories':dict(Counter(k[0] for k in records)),
             'grid_rows':len(rows),'status':'matched'}
     if prior is not None:
         require(prior.latest==latest,'latest replaced')
-        requests,target=plan(prior.capture,capture,prior.rows,prior.cells)
+        if len(active)!=len(rows) or any(r[0]==HISTORICAL for r in prior.rows):
+            target=history_target(prior,capture)
+            updates=sum(i>=len(prior.rows) or r!=prior.rows[i] for i,r in enumerate(target))
+            result['historical_units']=len(rows)-len(active)
+        else:
+            requests,target=plan(prior.capture,capture,prior.rows,prior.cells)
+            updates=sum(len(r.get("updateCells",{}).get("rows",[])) for r in requests)
         require(target==rows,'unexpected order or delta')
         changed=Counter(k[0] for k,v in records.items() if prior.capture[2].get(k)!=v)
-        updates=sum(len(r.get('updateCells',{}).get('rows',[])) for r in requests)
         result.update(changed_records=sum(changed.values()),changed_by_category=dict(changed),
                       expected_rows_written=updates)
-        if requests:
+        if updates:
             require(history!=prior.history and versions[0]!=prior.versions[0]
                     and versions[2]!=prior.versions[2],'missing publication revision')
             result['status']='incremental result matched'

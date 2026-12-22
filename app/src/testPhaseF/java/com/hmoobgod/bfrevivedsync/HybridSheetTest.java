@@ -96,4 +96,23 @@ public class HybridSheetTest {
         assertTrue(g.account.get(2).body.contains("dbb unlocked   1"));
         assertTrue(g.account.get(2).body.contains("elgif id   0"));
     }
+    @Test public void historicalRowsKeepPositionAndValues()throws Exception{
+        Map<String,List<String>> data=new TreeMap<>();
+        List<String> a=HybridSheet.project("UNITS","bulk-1",Collections.singletonMap("name","First"));
+        List<String> b=HybridSheet.project("UNITS","bulk-2",Collections.singletonMap("name","Other"));
+        data.put("UNITS:bulk-1",a);data.put("UNITS:bulk-2",b);
+        List<List<String>> old=HybridSheet.target(Collections.emptyList(),data,"a",1);
+        data.put("UNITS:bulk-2",b);
+        List<List<String>> archived=HybridSheet.target(old,data,"b",2,true);
+        assertEquals("UNITS_HISTORY",archived.get(2).get(0));
+        assertEquals("UNITS",old.get(2).get(0));
+        assertEquals(a.subList(1,13),archived.get(2).subList(1,13));
+        assertEquals(b,archived.get(3));
+        data.put("UNITS:bulk-2",b);
+        assertEquals(0,HybridSheet.plan(archived,HybridSheet.target(archived,data,"b",2,true),100).length());
+        data.put("UNITS:bulk-1",a);data.put("UNITS:bulk-2",b);
+        assertEquals(a,HybridSheet.target(archived,data,"c",3,true).get(2));
+        archived.add(a);
+        try{HybridSheet.target(archived,data,"c",3,true);fail();}catch(java.io.IOException expected){}
+    }
 }

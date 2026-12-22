@@ -7,6 +7,8 @@ import java.security.cert.Certificate;
 
 public final class DriveSnapshotTest {
     static String fault;
+    static int archiveWrites,latestWrites;
+    static byte[] originalPayload;
     static List<String> calls=new ArrayList<>();
     static byte[] payload=new byte[7595876];
     static void require(boolean b){if(!b)throw new AssertionError(fault);}
@@ -24,6 +26,15 @@ public final class DriveSnapshotTest {
             require(!getInstanceFollowRedirects()&&"Bearer dummy".equals(getRequestProperty("Authorization")));
             require(url.getHost().equals("www.googleapis.com"));
             calls.add(method);
+            if(fault.startsWith("folderHistory")){
+                if(method.equals("GET")&&url.getQuery().equals("alt=media"))return 200;
+                if(method.equals("PUT")&&!url.getPath().contains("/v2/")){
+                    archiveWrites++;
+                    require(Arrays.equals(archiveWrites==1?payload:originalPayload,out.toByteArray()));
+                    return 200;
+                }
+                if(method.equals("PUT")){require(archiveWrites==2);latestWrites++;}
+            }
             if(method.equals("PUT")&&url.getPath().contains("/v2/")){
                 require(url.getQuery().contains("newRevision=true")&&"\"tag\"".equals(getRequestProperty("If-Match")));
                 require(Arrays.equals(payload,out.toByteArray()));
@@ -54,6 +65,15 @@ public final class DriveSnapshotTest {
             return fault.equals("foreign")?"https://example.invalid/upload":"https://www.googleapis.com/upload/drive/v3/files?upload_id=example";
         }
         public InputStream getInputStream(){
+            if(fault.startsWith("folderHistory")){
+                if(method.equals("PUT"))return new ByteArrayInputStream(("{\"id\":\"archive_"+archiveWrites+"\"}").getBytes());
+                if(url.getQuery().equals("alt=media")){
+                    boolean backup=url.getPath().endsWith("archive_2");
+                    boolean old=url.getPath().endsWith("file_1")&&latestWrites==0;
+                    if(backup&&fault.endsWith("Bad"))return new ByteArrayInputStream(new byte[0]);
+                    return new ByteArrayInputStream(backup||old?originalPayload:payload);
+                }
+            }
             if(url.getPath().contains("/v2/")){
                 String tag=fault.equals("missing")?"{}":fault.equals("race")&&calls.size()>1?
                     "{\"etag\":\"\\\"new\\\"\"}":"{\n \"etag\": \"\\\"tag\\\"\"\n}";
@@ -198,6 +218,37 @@ public final class DriveSnapshotTest {
             System.out.println("PASS equal count replacement, failed history, restart, repeated absence, restore, scope, baseline binding");
         }finally{DriveSnapshot.metadata.remove();baseline.delete();marker.delete();}
     }
+    static void reconcile(R210VerifiedExport file)throws Exception{
+        File baseline=File.createTempFile("published","test"),marker=InventoryReview.path(baseline);
+        originalPayload="previous verified JSON fixture".getBytes("UTF-8");
+        DriveSnapshot.metadata.set(new DriveSnapshot.Metadata(){
+            public String resolve(String token,String parent){return parent==null?"ROOT":"F_1";}
+            public String single(String json){return "file_1";}
+            public String note(){return "";}
+        });
+        try{
+            SyncReceipt base=roster(1,"2",file);
+            base.sha=AiStageJson.digest(originalPayload);base.bytes=originalPayload.length;base.id="file_1";base.save(baseline);
+            SyncReceipt earlier=roster(2,"3",file);
+            earlier.id="review_"+base.sha;earlier.sha=AiStageJson.digest(new byte[]{7});earlier.save(marker);
+            SyncReceipt next=roster(3,"3",file);
+            require(new InventoryReview(base,next,earlier).ready(base,file.sha256));
+            require(!new InventoryReview(base,next,null).ready(base,file.sha256));
+            require(!new InventoryReview(base,next,earlier).ready(base,earlier.sha));
+            require(!new InventoryReview(base,roster(3,"4",file),earlier).ready(base,file.sha256));
+            next.coverage.put("UNITS:bulk-1",",unit_id,");
+            require(!new InventoryReview(base,next,earlier).ready(base,file.sha256));
+            for(String mode:new String[]{"folderHistoryBad","folderHistory"}){
+                fault=mode;calls.clear();archiveWrites=latestWrites=0;
+                String msg=DrivePublication.deliver(baseline,file,"dummy",null,roster(3,"3",file),2);
+                boolean bad=mode.endsWith("Bad");
+                require(archiveWrites==2&&latestWrites==(bad?0:1));
+                require(msg.startsWith("Verified latest-account.json")!=bad);
+                require(SyncReceipt.read(baseline).sha.equals(bad?base.sha:file.sha256));
+            }
+            System.out.println("PASS distinct repeated inventory, changed membership, missing field, prior archive failure and conditional publication");
+        }finally{DriveSnapshot.metadata.remove();baseline.delete();marker.delete();}
+    }
     static void restart()throws Exception{
         File path=File.createTempFile("receipt","test");
         try{
@@ -223,7 +274,7 @@ public final class DriveSnapshotTest {
         new Random(255).nextBytes(payload);
         R210VerifiedExport file=R210VerifiedExport.stage(new File(System.getProperty("java.io.tmpdir")),false,o->o.write(payload));
         try{
-            restart();integrity(file);review(file);
+            restart();integrity(file);review(file);reconcile(file);
             for(String f:new String[]{"latest","race","missing","stale"}){
                 fault=f;calls.clear();
                 try{

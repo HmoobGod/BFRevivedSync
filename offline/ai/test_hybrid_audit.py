@@ -51,6 +51,31 @@ class Audit(unittest.TestCase):
         with self.assertRaises(Refused):
             self.check(self.rows[:-1]+[self.rows[2]])
 
+    def test_history_and_return(self):
+        from hybrid_audit import history_target
+        b=deepcopy(self.a)
+        b[0].update(observed_at='2',file_sha256='b')
+        b[2]['UNITS','bulk-2']=b[2].pop(('UNITS','bulk-1'))
+        rows=history_target(self.base,b)
+        position=next(i for i,r in enumerate(rows) if r[0]=='UNITS_HISTORY')
+        self.assertEqual(rows[position][1:],self.rows[position][1:])
+        result,second=audit(b,rows,'latest','new',(2,3,4),1013,self.base)
+        self.assertEqual(result['historical_units'],1)
+        self.assertEqual(audit(b,rows,'latest','new',(2,3,4),1013,second)[0]['expected_rows_written'],0)
+        with self.assertRaises(Refused):
+            audit(b,rows,'latest','new',(2,3,4),1013)
+        wrong=deepcopy(rows)
+        wrong[position][2]='changed'
+        with self.assertRaises(Refused):
+            audit(b,wrong,'latest','new',(2,3,4),1013,self.base)
+        c=deepcopy(b)
+        c[0].update(observed_at='3',file_sha256='c')
+        c[2]['UNITS','bulk-1']={'name':'returned'}
+        restored=history_target(second,c)
+        self.assertEqual(restored[position][:3],['UNITS','bulk-1','returned'])
+        self.assertEqual(len(restored),len(rows))
+        audit(c,restored,'latest','third',(3,4,5),1013,second)
+
     def test_live_adapter(self):
         from unittest.mock import Mock,patch
         import hybrid_audit as h

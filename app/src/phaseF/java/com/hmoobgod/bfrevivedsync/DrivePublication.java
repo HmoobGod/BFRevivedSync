@@ -31,6 +31,7 @@ final class DrivePublication {
         String archive=history==null?parent:history;
         SyncReceipt now,old;
         int changes;
+        boolean reconcile=false;
         File reviewPath=InventoryReview.path(receipt);
         InventoryReview review=null;
         try{
@@ -44,7 +45,8 @@ final class DrivePublication {
                 try{priorReview=SyncReceipt.read(reviewPath);}catch(IOException damaged){/* restart observation */}
                 review=new InventoryReview(old,now,priorReview);
             }
-            changes=old==null?now.hashes.size():now.changes(old);
+            reconcile=history!=null&&review!=null&&review.ready(old,file.sha256);
+            changes=old==null?now.hashes.size():reconcile?review.added+review.updated:now.changes(old);
         }catch(IOException incomplete){
             String reason=incomplete.getMessage();
             if(review!=null&&review.incomplete()){
@@ -69,7 +71,7 @@ final class DrivePublication {
             if(eligible&&old!=null)tag=DriveSnapshot.verifyCurrent(token,prior,old.bytes,old.sha);
         }catch(IOException unavailable){eligible=false;}
         String recovered=review!=null&&review.returned>0?" • returned IDs "+review.returned:"";
-        if(eligible&&changes==0){
+        if(eligible&&!reconcile&&changes==0){
             String status="Verified unchanged • "+copies+" copies • no upload"+recovered;
             if(review!=null&&reviewPath.exists()){
                 try{review.remember(reviewPath,file);}
@@ -82,6 +84,11 @@ final class DrivePublication {
         String saved="Verified "+(history==null?"Account Data":"Historical Snapshots")+" • "+name;
         if(!eligible)return saved+" • latest conflict, update skipped";
         try{
+            if(reconcile){
+                try{DriveSnapshot.archivePrior(receipt.getParentFile(),token,history,old);}
+                catch(Exception failed){return saved+" • prior backup unverified, latest preserved";}
+                recovered+=" • "+review.absent+" historical copies";
+            }
             boolean v2=old!=null&&!DriveSnapshot.strong(tag);
             if(v2)tag=DriveSnapshot.stableRevision(token,prior,old.bytes,old.sha);
             now.id=DriveSnapshot.publishLatest(file,token,parent,prior,tag,v2);

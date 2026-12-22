@@ -8,6 +8,7 @@ final class InventoryReview {
     final int absent, repeated, returned, otherMissing, lostFields, added, updated;
     private final SyncReceipt current;
     private final String binding;
+    private final SyncReceipt earlier;
 
     static File path(File baseline){
         return new File(baseline.getParentFile(),baseline.getName()+".review");
@@ -20,6 +21,7 @@ final class InventoryReview {
         if(prior!=null&&(!binding.equals(prior.id)||!base.scope.equals(prior.scope)||prior.at<=base.at))
             prior=null;
         if(prior!=null&&now.at<=prior.at)throw new IOException("stale review");
+        earlier=prior;
         int missing=0,again=0,back=0,other=0,fields=0,newRows=0,changed=0;
         for(Map.Entry<String,String> e:base.coverage.entrySet()){
             String key=e.getKey(),seen=now.coverage.get(key);
@@ -41,6 +43,17 @@ final class InventoryReview {
     }
 
     boolean incomplete(){return absent+otherMissing+lostFields>0;}
+
+    // Scope, chronology and published digest were checked by the constructor.
+    // Require identical membership and coverage from two distinct observations.
+    boolean ready(SyncReceipt base,String nextSha){
+        if(earlier==null||absent==0||absent!=repeated||otherMissing!=0||lostFields!=0||
+           earlier.sha.equals(nextSha)||base.sha.equals(nextSha)||base.sha.equals(earlier.sha)||
+           !earlier.coverage.equals(current.coverage))return false;
+        // A repeat of the same observation time is rejected by the constructor.
+        // An unchanged unit count may still represent a swap.
+        return true;
+    }
 
     String summary(){
         return "Absent copies "+absent+" ("+repeated+" repeated), returned IDs "+returned+

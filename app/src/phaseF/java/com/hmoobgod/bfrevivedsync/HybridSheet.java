@@ -61,11 +61,27 @@ final class HybridSheet {
         check(out.keySet().equals(receipt.hashes.keySet()));return out;
     }
     static List<List<String>> target(List<List<String>> old,Map<String,List<String>> data,String sha,long at)throws IOException{
+        return target(old,data,sha,at,false);
+    }
+    static final String HISTORY="UNITS_HISTORY";
+    static List<List<String>> target(List<List<String>> old,Map<String,List<String>> data,String sha,long at,boolean published)throws IOException{
+        Set<String> seen=new HashSet<>();
         List<List<String>> rows=new ArrayList<>();
         rows.add(Arrays.asList("Provisional JSON",sha,Long.toString(at)));
         rows.add(Arrays.asList(HEADER));
         for(int i=2;i<old.size();i++){
-            List<String> r=data.remove(key(old.get(i)));check(r!=null);rows.add(r);
+            List<String> previous=old.get(i);
+            boolean historical=HISTORY.equals(previous.get(0));
+            String k=historical?"UNITS:"+previous.get(1):key(previous);
+            check(seen.add(k));
+            List<String> r=data.remove(k);
+            if(r==null){
+                check(published&&(historical||"UNITS".equals(previous.get(0)))&&
+                    previous.get(1).matches("bulk-[1-9][0-9]{0,31}"));
+                r=new ArrayList<>(previous);
+                r.set(0,HISTORY);
+            }
+            rows.add(r);
         }
         rows.addAll(data.values());return rows;
     }
@@ -202,7 +218,8 @@ final class HybridSheet {
         String scope=hash(receipt.scope);
         if(!old.isEmpty())check(scope.equals(prefs.getString("scope",""))&&receipt.at>=Long.parseLong(old.get(0).get(2)));
         // A fresh no-change capture has a new timestamp. Keep the published Drive identity.
-        List<List<String>> rows=target(old,parse(file.file,staged),receipt.sha,receipt.at);
+        List<List<String>> rows=target(old,parse(file.file,staged),receipt.sha,receipt.at,true);
+        check(rows.size()<=7603);
         JSONArray req=plan(old,rows,api.cells);
         String digest=fingerprint(rows);
         if(req.length()!=0){
@@ -215,6 +232,8 @@ final class HybridSheet {
             check(rows.equals(api.read()));
         }
         check(prefs.edit().putString("hash",digest).putString("scope",scope).remove("pending").commit());
-        return req.length()==0?"Tracker verified unchanged":"Tracker verified • "+(rows.size()-2)+" records";
+        int active=receipt.hashes.size(),historic=rows.size()-2-active;
+        return (req.length()==0?"Tracker verified unchanged":"Tracker verified • "+active+" records")+
+            (historic==0?"":" • "+historic+" historical copies");
     }
 }
