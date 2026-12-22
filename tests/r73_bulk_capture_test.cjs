@@ -239,3 +239,19 @@ test('R265 explicit selections, nested bonds and account aliases require agreeme
   assert.equal(c.sp_selected_count,'0');assert.equal(d.sp_selected_count,undefined);assert.equal(d.dbb_partner_copy_id,undefined);
   assert.equal(r.account.gems,undefined);assert.equal(r.account.zel,'0');
 });
+
+test('R266 explicit unit and raid aliases preserve zero and suppress conflicts',async()=>{
+  const {root,Response}=setup();
+  const body=profile([
+    {user_unit_id:1,unit_id:9,sp_spent:0,selected_sp_skill_ids:[7,8],equipped_elgif:{id:35},dbb:{unlocked:true,partner_user_unit_id:2}},
+    {user_unit_id:2,unit_id:9,sp_spent:1,sp:{spent:2,selected_skill_ids:[]},selected_sp_skill_ids:[7],elgif_id:1,equipped_elgif:{id:2},dbb:{unlocked:true,partner_user_unit_id:88}},
+    {user_unit_id:3,unit_id:9,selected_sp_skill_ids:[],sp_max:120,sp_available:0}
+  ]);
+  body.data.player.raid={rank:3,class:0};body.data.player.raid_rank=2;
+  await new Response(url,body).json();await settled();
+  const r=root.__bfBulkCapture.take(),[a,b,c]=r.units.map(x=>x.fields);
+  assert.equal(a.sp_spent,'0');assert.equal(a.sp_skill_ids,'7,8');assert.equal(a.elgif_id,'35');assert.equal(a.dbb_partner_copy_id,'2');
+  for(const k of ['sp_spent','sp_skill_ids','sp_selected_count','elgif_id','dbb_partner_copy_id'])assert.equal(b[k],undefined);
+  assert.equal(c.sp_selected_count,'0');assert.equal(c.sp_available,'0');assert.equal(c.sp_max,'120');
+  assert.equal(r.account.raid_rank,undefined);assert.equal(r.account.raid_class,'0');
+});

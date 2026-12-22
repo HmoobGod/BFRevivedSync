@@ -45,7 +45,7 @@ public final class UploadWorker extends Worker {
                 index.save(part(c,id,".index"));
             }
             if(index!=null)try{
-                byte[] view=AccountGuide.collect(snapshot.rows()).put("staged",file.sha256).toString().getBytes("UTF-8");
+                byte[] view=AccountGuide.collect(snapshot.rows()).put("sourceCoverage",snapshot.sourceCoverage).put("staged",file.sha256).toString().getBytes("UTF-8");
                 HybridSheet.check(view.length<=4194304);
                 try(FileOutputStream out=new FileOutputStream(part(c,id,".guide"))){out.write(view);out.getFD().sync();}
             }catch(Exception ignored){part(c,id,".guide").delete();}

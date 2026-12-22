@@ -102,7 +102,7 @@ final class GuideView {
                 if(guide.roster.isEmpty())source+=" • Sync All for units";
                 java.text.DateFormat fmt=java.text.DateFormat.getDateTimeInstance(
                     java.text.DateFormat.SHORT,java.text.DateFormat.SHORT);
-                info=source+"\nLast verified sync • "+(data.has("checkedAt")?fmt.format(new Date(data.getLong("checkedAt"))):"Run Sync All")+
+                info=source+"\nLast verified JSON check • "+(data.has("checkedAt")?fmt.format(new Date(data.getLong("checkedAt"))):"Run Sync All")+
                      "\nPublished capture • "+fmt.format(new Date(data.getLong("at")));
             }catch(Exception missing){}
             final AccountGuide result=guide;final String message=info;

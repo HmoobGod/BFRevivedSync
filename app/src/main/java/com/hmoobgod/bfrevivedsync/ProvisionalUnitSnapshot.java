@@ -14,6 +14,8 @@ public final class ProvisionalUnitSnapshot {
     }
     private final List<List<String>> rows;
     private final boolean completeBulk;
+    // Local guide only. Never part of rows, exports, or incremental hashes.
+    transient String sourceCoverage;
     public final int details,labels,listOnly;
     private ProvisionalUnitSnapshot(List<List<String>> rows,int details,int labels){this(rows,details,labels,0);}
     private ProvisionalUnitSnapshot(List<List<String>> rows,int details,int labels,int listOnly){this(rows,details,labels,listOnly,false);}

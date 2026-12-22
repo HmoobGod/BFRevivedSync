@@ -196,6 +196,7 @@ final class R73BulkCapture {
             web.post(() -> {
                 if (!active || current != generation || !ITEMS.equals(web.getUrl())) return;
                 stop();
+                snapshot.sourceCoverage=summary;
                 listener.complete(snapshot,summary);
             });
         } catch (JSONException | IOException | RuntimeException rejected) {

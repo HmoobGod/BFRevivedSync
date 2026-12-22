@@ -86,10 +86,14 @@ public class HybridSheetTest {
         record(rows,"ACCOUNT","current","gems","0","secret","999");
         record(rows,"UNITS","1","dbb_unlocked","false","sp_selected_count","0");
         AccountGuide g=new AccountGuide(AccountGuide.collect(rows),new JSONObject());
-        assertEquals(2,g.account.size());
+        assertEquals(4,g.account.size());
+        assertTrue(g.account.get(1).body.contains("raid rank   unknown"));
+        assertTrue(g.account.get(3).title.contains("Run Sync All"));
+        AccountGuide fresh=new AccountGuide(AccountGuide.collect(rows).put("sourceCoverage","SP 0"),new JSONObject());
+        assertEquals("SP 0",fresh.account.get(3).body);
         assertTrue(g.account.get(0).body.contains("gems   0"));
         assertFalse(g.account.get(0).body.contains("secret"));
-        assertTrue(g.account.get(1).body.contains("dbb unlocked   1"));
-        assertTrue(g.account.get(1).body.contains("elgif id   0"));
+        assertTrue(g.account.get(2).body.contains("dbb unlocked   1"));
+        assertTrue(g.account.get(2).body.contains("elgif id   0"));
     }
 }

@@ -103,14 +103,17 @@
       const aliases=[];
       if(own(row,'equipped_elgif_id'))aliases.push(id(row.equipped_elgif_id));
       if (own(row,'elgif_id')) aliases.push(id(row.elgif_id));
-      if (obj(row.elgif)) for (const k of ['elgif_id','id']) {
-        if (own(row.elgif,k)) aliases.push(id(row.elgif[k]));
+      for(const item of [row.elgif,row.equipped_elgif])if(obj(item))for(const k of ['elgif_id','id']) {
+        if (own(item,k)) aliases.push(id(item[k]));
       }
       if (aliases[0] && aliases.every(x=>x===aliases[0])) out.elgif_id=aliases[0];
       if (id(row.evolution_id)) out.evolution_id = id(row.evolution_id);
       out.unit_id = species;
       nested(out,'imp',row.imps,['hp','atk','def','rec']);
-      nested(out,'sp',row.sp,['spent','available','max']);
+      for(const key of ['spent','available','max']){
+        const v=agreed([[row.sp,key],[row,'sp_'+key]],x=>whole(x)?String(x):null);
+        if(v!==null)out['sp_'+key]=v;
+      }
       if (obj(row.sp) && Array.isArray(row.sp.options) && row.sp.options.length <= 32 &&
           row.sp.options.every(option => obj(option) && Array.isArray(option.skills))) {
         const rawSkills = row.sp.options.flatMap(option => option.skills);
@@ -125,15 +128,17 @@
         }),128,false);
         if (selected && own(out,"sp_selected_count")) out.sp_skill_ids = selected;
       }
-      if(obj(row.sp)&&own(row.sp,'selected_skill_ids')){
-        const direct=ids(row.sp.selected_skill_ids,128,false);
-        if (!own(row.sp,'options') && direct!==null){
-          out.sp_selected_count=String(row.sp.selected_skill_ids.length);
-          if(direct)out.sp_skill_ids=direct;
-        } else if (direct===null || direct!==(out.sp_skill_ids||'') ||
-                   String(row.sp.selected_skill_ids.length)!==out.sp_selected_count){
+      const directSources=[[row.sp,'selected_skill_ids'],[row,'selected_sp_skill_ids']];
+      if(directSources.some(([o,k])=>obj(o)&&own(o,k))){
+        const direct=agreed(directSources,v=>ids(v,128,false));
+        const count=direct?String(direct.split(',').length):'0';
+        const options=obj(row.sp)&&own(row.sp,'options');
+        if(direct===null || (options&&(count!==out.sp_selected_count||direct!==(out.sp_skill_ids||'')))){
           delete out.sp_skill_ids;
           delete out.sp_selected_count;
+        }else{
+          out.sp_selected_count=count;
+          if(direct)out.sp_skill_ids=direct;
         }
       }
       for (const key of ['sphere_by_slot','spheres']) {
@@ -148,7 +153,7 @@
     // A bond references another owned copy, never a species or arbitrary profile value.
     for (let i=0;i<units.length;i++) {
       const row=profile.units[i];
-      const partner=agreed([[row,'bonded_user_unit_id'],[row.dbb,'bonded_user_unit_id']],id);
+      const partner=agreed([[row,'bonded_user_unit_id'],[row.dbb,'bonded_user_unit_id'],[row.dbb,'partner_user_unit_id']],id);
       if (partner && partner!==units[i].id && unique.has(partner) && units[i].fields.dbb_unlocked==='true')
         units[i].fields.dbb_partner_copy_id=partner;
     }
@@ -184,6 +189,11 @@
       }
     }
     const account = fields(player,['level','raid_rank','raid_class','exp','exp_to_next','deck_cost_cap','active_squad','hunter_rank']);
+    for(const key of ['rank','class']){
+      const field='raid_'+key;
+      const value=agreed([[player,field],[player.raid,key],[profile.raid,field]],v=>whole(v)?String(v):null);
+      if(value===null)delete account[field];else account[field]=value;
+    }
     for (const key of ['unit_box','item_box']) nested(account,key,player[key],['used','capacity']);
     for (const key of ['energy','arena_orbs']) nested(account,key,player[key],['now','max']);
     Object.assign(account,fields(profile.currencies,['gems','zel','karma','merit_points','merit_points_lifetime',

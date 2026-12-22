@@ -150,6 +150,12 @@ final class AccountGuide {
                 for(String k:keys(stats))values.append(k.replace('_',' ')).append("   ").append(stats.getString(k)).append("\n");
                 account.add(new Card("Account • "+stats.length()+" fields",values.toString(),false));
             }
+            if(stats!=null){
+                StringBuilder fields=new StringBuilder();
+                for(String key:new String[]{"raid_rank","raid_class","hunter_rank","deck_cost_cap","active_squad","arena_orbs_now","arena_orbs_max"})
+                    fields.append(key.replace('_',' ')).append("   ").append(stats.optString(key,"unknown")).append("\n");
+                account.add(new Card("Raid and progression",fields.toString(),false));
+            }
             StringBuilder coverage=new StringBuilder("Copies with explicit data out of "+units.length()+"\n");
             for(String field:new String[]{"sp_spent","sp_selected_count","sp_skill_ids","elgif_id","dbb_unlocked","dbb_partner_copy_id"}){
                 int count=0;
@@ -157,6 +163,10 @@ final class AccountGuide {
                 coverage.append("\n").append(field.replace('_',' ')).append("   ").append(count);
             }
             account.add(new Card("Unit field coverage",coverage+"\n\nMissing values remain unknown. Counts include explicit zero and false.",false));
+            String evidence=data.optString("sourceCoverage","");
+            if(!evidence.isEmpty()&&evidence.length()<=8192)
+                account.add(new Card("Source field counts",evidence,false));
+            else account.add(new Card("Previous capture • Run Sync All","This saved guide predates source counts. Run Sync All and wait for verified publication or verified unchanged status.",false));
             for(String copy:keys(units)){
                 JSONObject u=units.getJSONObject(copy);
                 StringBuilder body=new StringBuilder("Copy "+copy+"\n"+details(u,elgifs));
