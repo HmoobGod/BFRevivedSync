@@ -38,7 +38,7 @@ public final class DriveSnapshotTest {
             if(method.equals("PUT")&&url.getPath().contains("/v2/")){
                 require(url.getQuery().contains("newRevision=true")&&"\"tag\"".equals(getRequestProperty("If-Match")));
                 require(Arrays.equals(payload,out.toByteArray()));
-                return fault.equals("stale")?412:200;
+                return (fault.equals("stale")||fault.equals("folderHistoryRace"))?412:200;
             }
             if(method.equals("GET")&&url.getQuery().contains("fields=")&&fault.startsWith("lookup"))
                 return Integer.parseInt(fault.substring(6));
@@ -218,7 +218,38 @@ public final class DriveSnapshotTest {
             System.out.println("PASS equal count replacement, failed history, restart, repeated absence, restore, scope, baseline binding");
         }finally{DriveSnapshot.metadata.remove();baseline.delete();marker.delete();}
     }
+    static void reconciliationBoundaries(R210VerifiedExport file)throws Exception{
+        for(String scenario:new String[]{"valid","missingItem","lostField","wrongScope",
+                "wrongBaseline","oldObservation","replayedBaseline","replayedCurrent"}){
+            fault=scenario;
+            SyncReceipt base=roster(1,"2",file);
+            base.sha=AiStageJson.digest(new byte[]{1});
+            SyncReceipt earlier=roster(2,"3",file),next=roster(3,"3",file);
+            earlier.id="review_"+base.sha;
+            earlier.sha=AiStageJson.digest(new byte[]{2});
+            switch(scenario){
+                case "missingItem":
+                    for(SyncReceipt r:Arrays.asList(earlier,next)){
+                        r.coverage.remove("ITEMS:bulk-2");
+                        r.hashes.remove("ITEMS:bulk-2");
+                    }
+                    break;
+                case "lostField":
+                    for(SyncReceipt r:Arrays.asList(earlier,next))
+                        r.coverage.put("UNITS:bulk-1",",unit_id,");
+                    break;
+                case "wrongScope": earlier.scope="bulk-"+AiStageJson.digest(new byte[]{3});break;
+                case "wrongBaseline": earlier.id="review_wrong";break;
+                case "oldObservation": earlier.at=base.at;break;
+                case "replayedBaseline": earlier.sha=base.sha;break;
+                case "replayedCurrent": next.sha=base.sha;break;
+            }
+            require(new InventoryReview(base,next,earlier).ready(base,next.sha)==scenario.equals("valid"));
+        }
+        System.out.println("PASS eight reconciliation boundaries including identical incomplete observations");
+    }
     static void reconcile(R210VerifiedExport file)throws Exception{
+        reconciliationBoundaries(file);
         File baseline=File.createTempFile("published","test"),marker=InventoryReview.path(baseline);
         originalPayload="previous verified JSON fixture".getBytes("UTF-8");
         DriveSnapshot.metadata.set(new DriveSnapshot.Metadata(){
@@ -238,13 +269,14 @@ public final class DriveSnapshotTest {
             require(!new InventoryReview(base,roster(3,"4",file),earlier).ready(base,file.sha256));
             next.coverage.put("UNITS:bulk-1",",unit_id,");
             require(!new InventoryReview(base,next,earlier).ready(base,file.sha256));
-            for(String mode:new String[]{"folderHistoryBad","folderHistory"}){
+            for(String mode:new String[]{"folderHistoryBad","folderHistoryRace","folderHistory"}){
                 fault=mode;calls.clear();archiveWrites=latestWrites=0;
                 String msg=DrivePublication.deliver(baseline,file,"dummy",null,roster(3,"3",file),2);
-                boolean bad=mode.endsWith("Bad");
+                boolean bad=mode.endsWith("Bad"),blocked=bad||mode.endsWith("Race");
                 require(archiveWrites==2&&latestWrites==(bad?0:1));
-                require(msg.startsWith("Verified latest-account.json")!=bad);
-                require(SyncReceipt.read(baseline).sha.equals(bad?base.sha:file.sha256));
+                require(msg.startsWith("Verified latest-account.json")!=blocked);
+                require(SyncReceipt.read(baseline).sha.equals(blocked?base.sha:file.sha256));
+                if(blocked)require(SyncReceipt.read(marker).sha.equals(earlier.sha));
             }
             System.out.println("PASS distinct repeated inventory, changed membership, missing field, prior archive failure and conditional publication");
         }finally{DriveSnapshot.metadata.remove();baseline.delete();marker.delete();}
