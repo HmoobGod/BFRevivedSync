@@ -1,0 +1,16 @@
+name: Offline equipment evidence
+on:
+  push:
+    branches: [r267-field-evidence]
+    paths: ['offline/ai/**', '.github/workflows/field-evidence.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - working-directory: offline/ai
+        run: python3 -B -m unittest test_capture_equipment test_dbb_state test_capture_reader test_dbb test_dbb_bulk test_dbb_report
