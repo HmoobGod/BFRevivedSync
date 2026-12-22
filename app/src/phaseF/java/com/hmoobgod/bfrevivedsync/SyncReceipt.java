@@ -29,6 +29,7 @@ final class SyncReceipt {
                 if(category.equals("UNITS"))units.add(record);
             }else if("PROVISIONAL_FIELD".equals(row.get(11))){
                 fields.put(field,value);
+                if(category.equals("UNITS")&&field.equals("dbb_partner_copy_id"))slots.add("bulk-"+value);
                 if(category.equals("SQUADS")&&field.endsWith("_copy_id"))slots.add("bulk-"+value);
                 if(category.equals("ACCOUNT")&&field.equals("unit_box_used"))
                     count=Integer.toString(snapshot.details).equals(value);
@@ -42,6 +43,12 @@ final class SyncReceipt {
     }
     private void add(String key,Map<String,String> fields)throws IOException{
         if(fields.isEmpty()||coverage.containsKey(key))throw new IOException("invalid record");
+        String partner=fields.get("dbb_partner_copy_id");
+        if(partner!=null&&(!"true".equals(fields.get("dbb_unlocked"))||key.equals("UNITS:bulk-"+partner)))
+            throw new IOException("partner conflict");
+        String skills=fields.get("sp_skill_ids");
+        if(skills!=null&&!String.valueOf(skills.split(",",-1).length).equals(fields.get("sp_selected_count")))
+            throw new IOException("SP count conflict");
         StringBuilder keys=new StringBuilder(",");
         for(String name:fields.keySet())keys.append(name).append(',');
         coverage.put(key,keys.toString());
@@ -59,6 +66,11 @@ final class SyncReceipt {
         int changes=0;
         for(String k:hashes.keySet())if(!hashes.get(k).equals(prior.hashes.get(k)))changes++;
         return changes;
+    }
+    String breakdown(SyncReceipt prior,int changed){
+        int added=0;
+        for(String k:hashes.keySet())if(!prior.hashes.containsKey(k))added++;
+        return added+" new, "+(changed-added)+" updated";
     }
     static SyncReceipt read(File path)throws IOException{
         if(!path.exists())return null;

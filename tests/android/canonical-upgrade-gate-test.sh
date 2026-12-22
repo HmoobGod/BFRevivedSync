@@ -14,7 +14,7 @@ bt="$ANDROID_HOME/build-tools/34.0.0"
 cat > "$bt/aapt" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
-version=104; [[ $3 != upgrade-baseline/* ]] || version=95
+version=105; [[ $3 != upgrade-baseline/* ]] || version=95
 if [[ $2 == badging ]]; then
  p=com.hmoobgod.bfrevivedsync
  [[ ${FAULT:-} != package || $version == 95 ]] || p=wrong.package

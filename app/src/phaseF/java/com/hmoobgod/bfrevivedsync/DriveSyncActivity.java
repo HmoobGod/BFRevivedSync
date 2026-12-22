@@ -121,7 +121,7 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
         root.addView(tools,3);
         tools.addView(tracker,new android.widget.LinearLayout.LayoutParams(0,-2,1));
         android.widget.Button guide=new android.widget.Button(this);
-        guide.setText("Squads & spheres");guide.setAllCaps(false);
+        guide.setText("Units & gear");guide.setAllCaps(false);
         guide.setOnClickListener(v->GuideView.open(this,false));
         tools.addView(guide,new android.widget.LinearLayout.LayoutParams(0,-2,1));
         SharedPreferences p=SyncService.state(this);

@@ -52,10 +52,10 @@ def _valid_field(category, key, value):
     if not string_ok(value) or len(value.encode('utf-16-le')) > 9000: return False
     whole = bool(re.fullmatch(WHOLE,value))
     if category == 'UNITS':
-        if key in ('unit_id','elgif_id','evolution_id'): return bool(re.fullmatch(ID,value))
+        if key in ('unit_id','elgif_id','evolution_id','dbb_partner_copy_id'): return bool(re.fullmatch(ID,value))
         if key == 'omni_boost': return value in ('0','1','2','3')
         if key in UNIT_NUM: return whole
-        if key in ('locked','maxed','dual_bb'): return value in ('true','false')
+        if key in ('locked','maxed','dual_bb','dbb_unlocked'): return value in ('true','false')
         if key == 'sphere_by_slot': return _list(value,8,ID+'|empty')
         if key == 'spheres': return _list(value,8,ID)
         if key == 'sp_skill_ids': return _list(value,128,ID)

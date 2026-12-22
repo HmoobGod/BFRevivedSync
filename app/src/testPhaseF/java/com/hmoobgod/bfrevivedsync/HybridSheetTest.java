@@ -68,4 +68,17 @@ public class HybridSheetTest {
         record(rows,"SQUADS","2-1","slot_1_copy_id","5");
         try{AccountGuide.collect(rows);fail();}catch(java.io.IOException expected){}
     }
+    @Test public void rosterEvidenceAndChanges()throws Exception{
+        JSONObject u=new JSONObject().put("unit_id","990006").put("dual_bb","true").put("elgif_id","7");
+        assertEquals("Revived Hero Joppe (catalog)",AccountGuide.unitName(u,new JSONObject()));
+        assertEquals("Observed",AccountGuide.unitName(u.put("name","Observed"),new JSONObject()));
+        String body=AccountGuide.details(u,new JSONObject().put("7",new JSONObject().put("id","7").put("name","Example")));
+        assertTrue(body.contains("DBB unlock unknown")&&body.contains("Example (catalog) #7"));
+        SyncReceipt a=new SyncReceipt(),b=new SyncReceipt();
+        a.scope=b.scope="scope";b.at=2;
+        a.hashes.put("1","a");b.hashes.put("1","b");b.hashes.put("2","c");
+        assertEquals("1 new, 1 updated",b.breakdown(a,b.changes(a)));
+        a.coverage.put("1",",sp_skill_ids,");b.coverage.put("1",",unit_id,");
+        try{b.changes(a);fail();}catch(java.io.IOException expected){assertEquals("missing field",expected.getMessage());}
+    }
 }

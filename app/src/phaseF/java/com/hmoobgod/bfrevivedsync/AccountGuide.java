@@ -26,14 +26,13 @@ final class AccountGuide {
                 if(key.startsWith("slot_")||KEEP.contains(key))f.put(key,r.get(8));
             }
         }
-        // Persist squad members and wearers only. Count empty slots before pruning.
-        Set<String> keep=new HashSet<>();
+        data.put("fullRoster",true);
         JSONObject squads=data.getJSONObject("SQUADS"),units=data.getJSONObject("UNITS");
         for(String id:keys(squads)){
             JSONObject squad=squads.getJSONObject(id);
             for(String field:keys(squad))if(field.endsWith("_copy_id")){
                 String copy=squad.getString(field);
-                HybridSheet.check(units.has(copy));keep.add(copy);
+                HybridSheet.check(units.has(copy));
             }
         }
         boolean complete=true;
@@ -41,14 +40,15 @@ final class AccountGuide {
             JSONObject u=units.getJSONObject(id);
             String slots=u.optString("sphere_by_slot","");
             if(slots.isEmpty())complete=false;
-            if(!keep.contains(id)&&!HAS_ID.matcher(slots).find())units.remove(id);
+
         }
         data.put("complete",complete);
         return data;
     }
     static final Set<String> KEEP=new HashSet<>(Arrays.asList("name","type","level","sp_spent","sp_available",
+        "unit_id","sp_max","sp_selected_count","sp_skill_ids","elgif_id","dbb_unlocked","dual_bb","dbb_partner_copy_id",
         "sphere_by_slot","owned","stock","worn","kind","deck_type","number","cost","cap"));
-    static final java.util.regex.Pattern HAS_ID=java.util.regex.Pattern.compile("[0-9]");
+
     static List<String> keys(JSONObject obj){
         List<String> ids=new ArrayList<>();Iterator<String> it=obj.keys();while(it.hasNext())ids.add(it.next());
         Collections.sort(ids);return ids;
@@ -80,11 +80,41 @@ final class AccountGuide {
         Card(String t,String b,boolean a){title=t;body=b;available=a;}
         public String toString(){return title;}
     }
-    final List<Card> decks=new ArrayList<>(),gear=new ArrayList<>();
+    final List<Card> decks=new ArrayList<>(),gear=new ArrayList<>(),roster=new ArrayList<>();
+    static String unitName(JSONObject u,JSONObject refs){
+        String observed=u.optString("name","").trim();
+        if(!observed.isEmpty())return observed;
+        String id=u.optString("unit_id","");
+        JSONArray ref=refs.optJSONArray(id);
+        String fallback=ref==null?"":safe(ref.optString(0,""),256);
+        if(id.equals("990006"))fallback="Revived Hero Joppe";
+        return fallback.isEmpty()?"Unknown #"+id:fallback+" (catalog)";
+    }
+    static String details(JSONObject u,JSONObject elgifs){
+        String id=u.optString("elgif_id","");
+        JSONObject e=elgifs.optJSONObject(id);
+        String n=e==null||!id.equals(e.optString("id",""))?"":safe(e.optString("name",""),256);
+        return "Unit ID "+u.optString("unit_id","?")+"\nSP spent "+u.optString("sp_spent","?")+
+            " • available "+u.optString("sp_available","?")+" • max "+u.optString("sp_max","?")+
+            "\nSelected count "+u.optString("sp_selected_count","?")+"\nSkill IDs "+
+            u.optString("sp_skill_ids","0".equals(u.optString("sp_selected_count"))?"none":"unknown")+
+            "\nElgif "+(id.isEmpty()?"unknown":(n.isEmpty()?"":n+" (catalog) ")+"#"+id)+
+            "\nDual BB flag "+u.optString("dual_bb","unknown")+
+            "\nDBB unlock "+u.optString("dbb_unlocked","unknown")+
+            "\nBonded copy "+u.optString("dbb_partner_copy_id","unknown");
+    }
     AccountGuide(JSONObject data,JSONObject catalog)throws Exception{
+        this(data,catalog,new JSONObject(),new JSONObject());
+    }
+    AccountGuide(JSONObject data,JSONObject catalog,JSONObject refs,JSONObject elgifs)throws Exception{
         JSONObject units=data.getJSONObject("UNITS"),spheres=data.getJSONObject("SPHERES"),
             items=data.getJSONObject("ITEMS"),squads=data.getJSONObject("SQUADS");
         Map<String,List<String>> worn=new HashMap<>();
+        // This object is the in-memory guide copy only. Never enrich the capture itself.
+        for(String copy:keys(units)){
+            JSONObject u=units.getJSONObject(copy);
+            if(u.optString("name","").isEmpty())u.put("name",unitName(u,refs));
+        }
         for(String copy:keys(units)){
             JSONObject u=units.getJSONObject(copy);
             for(String id:u.optString("sphere_by_slot","").split(","))if(id.matches("[0-9]+"))
@@ -112,6 +142,16 @@ final class AccountGuide {
                 "\n\nEquipped by\n"+(users.isEmpty()?"No wearers observed":join(users)),ok&&stock>0));
         }
         Collections.sort(gear,(a,b)->a.title.compareToIgnoreCase(b.title));
+        if(data.optBoolean("fullRoster",false)){
+            for(String copy:keys(units)){
+                JSONObject u=units.getJSONObject(copy);
+                StringBuilder body=new StringBuilder("Copy "+copy+"\n"+details(u,elgifs));
+                for(String g:u.optString("sphere_by_slot","").split(","))
+                    body.append("\n• ").append(g.isEmpty()?"Unknown slot":g.equals("empty")?"Empty slot":names.getOrDefault(g,"Unknown #"+g));
+                roster.add(new Card(label(u)+"  ·  #"+copy,body.toString(),false));
+            }
+            Collections.sort(roster,(a,b)->a.title.compareToIgnoreCase(b.title));
+        }
         List<String> squadIds=keys(squads);
         Collections.sort(squadIds,(a,b)->Integer.compare(order(squads.optJSONObject(a)),order(squads.optJSONObject(b))));
         for(String id:squadIds){

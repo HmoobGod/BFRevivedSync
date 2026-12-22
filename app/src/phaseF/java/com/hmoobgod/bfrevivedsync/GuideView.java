@@ -14,7 +14,7 @@ import org.json.*;
 
 final class GuideView {
     private static final String PIN="e7241b98d40fb470e521baf02781afd17ef09221bc91bec66a28c95f5bfc7903";
-    private static final int MAX=2097152;
+    private static final int MAX=4194304;
     private static AtomicFile local(Context c,String name){return new AtomicFile(new File(c.getNoBackupFilesDir(),name));}
     private static byte[] read(InputStream source)throws IOException{
         try(InputStream in=source;ByteArrayOutputStream out=new ByteArrayOutputStream()){
@@ -43,11 +43,14 @@ final class GuideView {
         HybridSheet.check(r!=null&&r.sha.equals(data.getString("sha"))&&r.at==data.getLong("at"));
         return data;
     }
-    private static JSONObject catalog(Context c,boolean refresh)throws Exception{
-        AtomicFile cache=local(c,"guide-reference-v1");
+    private static final String UNITS="6ddd7222982695d9c03c8abfedbcb1018ba75d171004c6e32242515d32d79a3f";
+    private static final String ELGIFS="9c2800b13a928256132735e5483a4e66b263ae3358329a8280a1ad288d76600b";
+    private static JSONObject catalog(Context c,boolean refresh,String key)throws Exception{
+        String pin=key.equals("units")?UNITS:key.equals("elgifs")?ELGIFS:PIN;
+        AtomicFile cache=local(c,key.equals("items")?"guide-reference-v1":"guide-"+key+"-v1");
         byte[] bytes;
         if(refresh){
-            HttpsURLConnection url=(HttpsURLConnection)new URL(AccountGuide.SOURCE).openConnection();
+            HttpsURLConnection url=(HttpsURLConnection)new URL(AccountGuide.SOURCE.replace("items.json",key+".json")).openConnection();
             try{
                 url.setInstanceFollowRedirects(false);url.setUseCaches(false);
                 url.setConnectTimeout(10000);url.setReadTimeout(15000);
@@ -59,9 +62,17 @@ final class GuideView {
             if(!cache.getBaseFile().exists())return new JSONObject();
             bytes=read(cache.openRead());
         }
-        HybridSheet.check(PIN.equals(AiStageJson.digest(bytes)));
-        JSONObject items=new JSONObject(new String(bytes,"UTF-8"));
-        HybridSheet.check(AccountGuide.NAME.equals(items.getJSONObject(AccountGuide.SPECIAL).getString("name")));
+        HybridSheet.check(pin.equals(AiStageJson.digest(bytes)));
+        JSONObject items=new JSONObject();
+        String text=new String(bytes,"UTF-8");
+        if(key.equals("elgifs")){
+            JSONArray entries=new JSONArray(text);
+            for(int i=0;i<entries.length();i++){
+                JSONObject e=entries.getJSONObject(i);String id=e.getString("id");
+                HybridSheet.check(!items.has(id));items.put(id,e);
+            }
+        }else items=new JSONObject(text);
+        if(key.equals("items"))HybridSheet.check(AccountGuide.NAME.equals(items.getJSONObject(AccountGuide.SPECIAL).getString("name")));
         if(refresh)save(cache,bytes);
         return items;
     }
@@ -75,16 +86,20 @@ final class GuideView {
             AccountGuide guide=null;String info="Run Sync All once to prepare your guide.";
             try{
                 JSONObject data=snapshot(a);
-                JSONObject items=new JSONObject();
-                String source="Offline • iJoppe included";
-                try{
-                    items=catalog(a,refresh);
-                    if(items.length()>0)source="BF Companion • verified catalog";
-                }catch(Exception unavailable){
-                    try{items=catalog(a,false);}catch(Exception ignored){}
-                    source=items.length()>0?"Refresh failed • saved catalog":"Catalog unavailable or changed • offline";
+                String[] keys={"items","units","elgifs"};
+                JSONObject[] refs=new JSONObject[keys.length];int loaded=0;
+                boolean stale=false;
+                for(int i=0;i<keys.length;i++){
+                    try{refs[i]=catalog(a,refresh,keys[i]);}
+                    catch(Exception unavailable){
+                        stale=true;
+                        try{refs[i]=catalog(a,false,keys[i]);}catch(Exception missing){refs[i]=new JSONObject();}
+                    }
+                    if(refs[i].length()>0)loaded++;
                 }
-                guide=new AccountGuide(data,items);
+                String source="BF Companion • "+loaded+"/3 verified catalogs"+(stale?" • refresh incomplete":"");
+                guide=new AccountGuide(data,refs[0],refs[1],refs[2]);
+                if(guide.roster.isEmpty())source+=" • Sync All for units";
                 info=source+"\nLast verified capture • "+java.text.DateFormat.getDateTimeInstance(
                     java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(new Date(data.getLong("at")));
             }catch(Exception missing){}
@@ -112,7 +127,7 @@ final class GuideView {
         Runnable render=()->{
             String q=query.getText().toString().trim().toLowerCase(Locale.ROOT);
             adapter.setNotifyOnChange(false);adapter.clear();
-            for(AccountGuide.Card card:selected[0]==0?guide.decks:guide.gear){
+            for(AccountGuide.Card card:selected[0]==0?guide.decks:selected[0]==3?guide.roster:guide.gear){
                 if(selected[0]==2&&!card.available)continue;
                 if(q.isEmpty()||(card.title+" "+card.body).toLowerCase(Locale.ROOT).contains(q))adapter.add(card);
             }
@@ -120,9 +135,9 @@ final class GuideView {
             for(int i=0;i<tabs.getChildCount();i++)tabs.getChildAt(i).setEnabled(i!=selected[0]);
             info.setText(message+"  •  "+adapter.getCount()+" results");
         };
-        for(String title:new String[]{"Squads","Spheres","Free"}){
+        for(String title:new String[]{"Squads","Spheres","Free","Units"}){
             int index=tabs.getChildCount();
-            Button tab=new Button(a);tab.setText(title);tab.setAllCaps(false);
+            Button tab=new Button(a);tab.setText(title);tab.setTextSize(12);tab.setPadding(2,0,2,0);tab.setAllCaps(false);
             tab.setOnClickListener(v->{selected[0]=index;render.run();});
             tabs.addView(tab,new LinearLayout.LayoutParams(0,-2,1));
         }
@@ -135,9 +150,9 @@ final class GuideView {
             AccountGuide.Card card=adapter.getItem(i);
             new AlertDialog.Builder(a).setTitle(card.title).setMessage(card.body).setPositiveButton("Close",null).show();
         });
-        Button fetch=new Button(a);fetch.setAllCaps(false);fetch.setText("Refresh BF Companion effects");
-        fetch.setOnClickListener(v->new AlertDialog.Builder(a).setTitle("Download sphere effects?")
-            .setMessage("Download the public item catalog from bfcompanion.app (1.3 MB). No roster or Google token is sent. Save the verified copy for offline use.")
+        Button fetch=new Button(a);fetch.setAllCaps(false);fetch.setText("Refresh BF Companion data");
+        fetch.setOnClickListener(v->new AlertDialog.Builder(a).setTitle("Refresh reference data?")
+            .setMessage("Download the public item, unit and Elgif catalogs from bfcompanion.app (1.8 MB). No roster or Google token is sent. Save the verified copy for offline use.")
             .setNegativeButton("Cancel",null).setPositiveButton("Download",(d,w)->{dialog.dismiss();open(a,true);}).show());
         box.addView(fetch);
         Button close=new Button(a);close.setText("Back to sync");close.setOnClickListener(v->dialog.dismiss());box.addView(close);

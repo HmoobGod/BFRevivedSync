@@ -52,8 +52,7 @@
     const extraCandidates=['elgif','extra_skill_id','extra_passive_skill_id','extra_skill','elgif_id'];
     const detailCounts=Object.fromEntries(extraCandidates.map(key=>[key,0]));
     Object.assign(detailCounts,{sp_object:0,sp_options_array:0,sp_skill_objects:0,sp_skill_scalar_ids:0});
-    // R135: DBB discovery only. These are source-schema candidate names,
-    // NOT verified My Summoner fields. Never return values or infer locked.
+    // Profile-wide DBB arrays remain count-only. Keep explicit per-copy facts separate.
     const dbbCounts = {unit_unlocked:0, unit_partner:0, profile_info:0,
       profile_levels:0, profile_master:0, profile_recipes:0};
     for (const [key, aliases] of Object.entries({profile_info:['dbb_info','sxorQ3Mb'],
@@ -83,7 +82,7 @@
       }
       for (const key of candidates) if (own(row,key) && row[key] !== null && row[key] !== undefined) candidateCounts[key]++;
       const out = fields(row,['level','max_level','rarity','cost','bb_level','sbb_level','exp','sphere_slots'],
-        ['name','type','element'],['locked','maxed','dual_bb']);
+        ['name','type','element'],['locked','maxed','dual_bb','dbb_unlocked']);
       // Accept only integer numbers or exact canonical decimal strings.
       // A conflicting or malformed present alias leaves the field unknown.
       const boost = value => (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 3) ||
@@ -94,17 +93,30 @@
         if (level !== null && level === alias) out.omni_boost = level;
       } else if (hasLevel && level !== null) out.omni_boost = level;
       else if (hasAlias && alias !== null) out.omni_boost = alias;
-      if (id(row.elgif_id)) out.elgif_id = id(row.elgif_id);
+      // Generic extra skills can be innate. Only accept a named Elgif identity.
+      const aliases=[];
+      if (own(row,'elgif_id')) aliases.push(id(row.elgif_id));
+      if (obj(row.elgif)) for (const k of ['elgif_id','id']) {
+        if (own(row.elgif,k)) aliases.push(id(row.elgif[k]));
+      }
+      if (aliases[0] && aliases.every(x=>x===aliases[0])) out.elgif_id=aliases[0];
       if (id(row.evolution_id)) out.evolution_id = id(row.evolution_id);
       out.unit_id = species;
       nested(out,'imp',row.imps,['hp','atk','def','rec']);
       nested(out,'sp',row.sp,['spent','available','max']);
       if (obj(row.sp) && Array.isArray(row.sp.options) && row.sp.options.length <= 32 &&
           row.sp.options.every(option => obj(option) && Array.isArray(option.skills))) {
-        const skills = row.sp.options.flatMap(option => option.skills);
-        out.sp_selected_count = String(skills.length);
-        const selected = ids(skills,128,false);
-        if (selected) out.sp_skill_ids = selected;
+        const rawSkills = row.sp.options.flatMap(option => option.skills);
+        const skills = rawSkills.filter(v=>!obj(v)||v.selected!==false);
+        if (rawSkills.length<=128 && skills.every(v=>obj(v)?(!own(v,'selected')||v.selected===true):id(v)!==null))
+          out.sp_selected_count = String(skills.length);
+        const selected = skills.length<=128 && ids(skills.map(v=>{
+          if (!obj(v)) return v;
+          if (!own(v,'skill_id') || (own(v,'selected') && v.selected!==true)) return null;
+          if (own(v,'id') && id(v.id)!==id(v.skill_id)) return null;
+          return v.skill_id;
+        }),128,false);
+        if (selected && own(out,"sp_selected_count")) out.sp_skill_ids = selected;
       }
       for (const key of ['sphere_by_slot','spheres']) {
         if (!own(row,key)) continue;
@@ -113,6 +125,13 @@
       }
       if ('imp_hp' in out || 'sp_spent' in out || 'sphere_by_slot' in out) detailed++;
       units.push({id:copy, fields:out});
+    }
+
+    // A bond references another owned copy, never a species or arbitrary profile value.
+    for (let i=0;i<units.length;i++) {
+      const partner=id(profile.units[i].bonded_user_unit_id);
+      if (partner && partner!==units[i].id && unique.has(partner) && units[i].fields.dbb_unlocked==='true')
+        units[i].fields.dbb_partner_copy_id=partner;
     }
 
     if (Array.isArray(profile.items) && profile.items.length <= 2500) {

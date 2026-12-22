@@ -37,7 +37,10 @@ final class DrivePublication {
             old=SyncReceipt.read(receipt);
             changes=old==null?now.hashes.size():now.changes(old);
         }catch(IOException incomplete){
-            return "Coverage or baseline needs review. Latest preserved. Verified snapshot • "+
+            String reason=incomplete.getMessage();
+            if(!java.util.Arrays.asList("missing field","missing record","scope or freshness","partner conflict","SP count conflict").contains(reason))
+                reason="coverage or baseline";
+            return "Review "+reason+". Latest preserved. Verified snapshot • "+
                 DriveSnapshot.create(file,token,archive);
         }
         String prior=old==null?"":old.id;
@@ -59,7 +62,7 @@ final class DrivePublication {
             now.sha=file.sha256;now.bytes=file.bytes;
             try{now.save(receipt);}catch(IOException local){return saved+" • latest verified, local receipt failed";}
             return "Verified latest-account.json • "+copies+" copies • "+
-                (old==null?"initial publication":changes+" changed records")+" • "+saved;
+                (old==null?"initial publication":changes+" changed records ("+now.breakdown(old,changes)+")")+" • "+saved;
         }catch(Exception failed){return saved+" • latest update unverified • "+DriveSnapshot.latestReason(failed);}
     }
 }

@@ -171,7 +171,7 @@ test('R85 detail diagnostics count only candidate shapes and never export their 
   assert.doesNotMatch(JSON.stringify(out),/private-elgif|private-skill/);
 });
 
-test('DBB discovery reports presence only and never exports bond values',async () => {
+test('DBB arrays stay count-only and untrusted partner values are discarded',async () => {
   const {root,Response}=setup();
   const body=profile([{user_unit_id:4,unit_id:100,dbb_unlocked:false,bonded_user_unit_id:'private-bond'},
     {user_unit_id:5,unit_id:101,dbb_unlocked:null}]);
@@ -180,8 +180,10 @@ test('DBB discovery reports presence only and never exports bond values',async (
   body.data.keTrog0p=[{secret:'private-recipe'}];
   await new Response(url,body).json();await settled();
   const result=root.__bfBulkCapture.take();
+  assert.equal(result.units[0].fields.dbb_unlocked,'false');
+  assert.equal(result.units[1].fields.dbb_unlocked,undefined);
   assert.deepEqual(JSON.parse(JSON.stringify(result.dbbCounts)),{unit_unlocked:1,unit_partner:1,profile_info:1,profile_levels:1,profile_master:0,profile_recipes:1});
-  assert.doesNotMatch(JSON.stringify(result),/private-bond|private-recipe|dbb_unlocked|bonded_user_unit_id/);
+  assert.doesNotMatch(JSON.stringify(result),/private-bond|private-recipe|bonded_user_unit_id/);
 });
 
 test('captures only explicit per-copy dual_bb booleans without inferring bond state', async () => {
@@ -199,4 +201,24 @@ test('captures only explicit per-copy dual_bb booleans without inferring bond st
   assert.deepEqual(Array.from(output.units, unit => unit.fields.dual_bb),
     ['true', 'false', undefined, undefined, undefined, undefined, undefined, undefined]);
   assert.ok(output.units.every(unit => !('bonded_user_unit_id' in unit.fields)));
+});
+
+test('R264 explicit detail IDs preserve copy identity and reject conflicting or partial aliases',async()=>{
+  const {root,Response}=setup();
+  const rows=[
+    {elgif:{id:'42',secret:'private'},sp:{options:[{skills:[{skill_id:7,selected:true},8]}]},dbb_unlocked:true,bonded_user_unit_id:2},
+    {elgif_id:1,elgif:{id:2},sp:{options:[{skills:[{skill_id:2,id:3},9]}]},dbb_unlocked:true,bonded_user_unit_id:2},
+    {extra_skill_id:1,sp:{options:[{skills:[{skill_id:3,selected:false}]}]},dbb_unlocked:'true',bonded_user_unit_id:1},
+    {elgif:{elgif_id:6},dbb_unlocked:true,bonded_user_unit_id:999},
+    {elgif_id:'007',dbb_unlocked:false,bonded_user_unit_id:1}
+  ];
+  await new Response(url,profile(rows.map((r,i)=>({user_unit_id:i+1,unit_id:99,...r})))).json();await settled();
+  const result=root.__bfBulkCapture.take();
+  assert.equal(result.code,'READY');
+  const values=k=>Array.from(result.units,u=>u.fields[k]);
+  assert.deepEqual(values('elgif_id'),['42',undefined,undefined,'6',undefined]);
+  assert.deepEqual(values('dbb_partner_copy_id'),['2',undefined,undefined,undefined,undefined]);
+  assert.deepEqual(values('sp_skill_ids'),['7,8',undefined,undefined,undefined,undefined]);
+  assert.equal(result.units[2].fields.dbb_unlocked,undefined);
+  assert.doesNotMatch(JSON.stringify(result),/private/);
 });
