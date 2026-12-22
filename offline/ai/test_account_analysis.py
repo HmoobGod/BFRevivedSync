@@ -56,3 +56,17 @@ class Analysis(unittest.TestCase):
         self.assertEqual(v['newly_observed'],[])
         self.assertEqual(v['inventory_changes'],[])
         self.assertIsNone(v['squad_switch'])
+
+    def test_revived_sphere(self):
+        key='bulk-99000010'
+        item=self.records['ITEMS',key]=dict(owned='1',stock='0',worn='1')
+        self.records['UNITS','bulk-1']['sphere_by_slot']='2,99000010'
+        inventory,slots,unknown=equipment(self.records)
+        self.assertFalse(unknown)
+        self.assertEqual(slots['bulk-1'][1]['name'],'iJoppe 30 Pro Max')
+        self.assertEqual(inventory[key]['unassigned'],0)
+        self.assertNotIn('name',item)
+        item['name']='different'
+        self.assertNotIn(key,equipment(self.records)[0])
+        self.records['SPHERES',key]=dict(item,name='native')
+        self.assertEqual(equipment(self.records)[1]['bulk-1'][1]['name'],'native')

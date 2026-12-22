@@ -9,6 +9,21 @@ from staged import require
 from classified_changes import ACCOUNT_NUM
 
 
+# Owner-confirmed Revived equipment, 2026-12-21. Export and UI order can differ.
+REVIVED_SPHERES = {'bulk-99000010': 'iJoppe 30 Pro Max'}
+
+
+def sphere_record(records, key):
+    native = records.get(('SPHERES', key))
+    if native:
+        return native, 'SPHERES'
+    item = records.get(('ITEMS', key))
+    name = REVIVED_SPHERES.get(key)
+    if item and name and item.get('name') in (None, '', name):
+        return dict(item, name=name), 'REVIVED_OVERRIDE'
+    return None, 'ITEMS' if item else 'UNKNOWN'
+
+
 def difference(before, after, fields):
     return {k:int(after[k])-int(before[k]) for k in sorted(fields)
             if k in before and k in after and before[k]!=after[k]}
@@ -32,19 +47,22 @@ def equipment(records):
                 slots.append(None)
                 continue
             key='bulk-'+sid
-            sphere=records.get(('SPHERES',key))
+            sphere,source=sphere_record(records,key)
             item=records.get(('ITEMS',key)) if not sphere else None
             if not sphere:
                 unknown.append(dict(copy=copy,slot=slot,id=key,item_worn=(item or {}).get('worn')))
             slots.append({'id':key,'name':sphere.get('name') if sphere else None,
-                          'source':'SPHERES' if sphere else 'ITEMS' if item else 'UNKNOWN'})
+                          'source':source})
             counts[key]+=1
             wearers[key].append((copy,slot))
         loadouts[copy]=slots
     complete=None not in loadouts.values()
     inventory={}
     for (cat,key),item in records.items():
-        if cat!='SPHERES':
+        if cat=='ITEMS' and key in REVIVED_SPHERES and ('SPHERES',key) not in records:
+            item,_=sphere_record(records,key)
+            if not item: continue
+        elif cat!='SPHERES':
             continue
         worn=int(item['worn']) if 'worn' in item else None
         owned=int(item['owned']) if 'owned' in item else None
@@ -78,7 +96,9 @@ def brief(previous,current):
             if prior and 'active_squad' in prior and prior['active_squad']!=f['active_squad']:
                 squad_switch=(prior['active_squad'],f['active_squad'])
         elif category in ('ITEMS','SPHERES') and f!=prior:
-            inventory.append(dict(category=category,id=key,name=f.get('name'),
+            mapped=category=='ITEMS' and key in spheres and ('SPHERES',key) not in data
+            inventory.append(dict(category='SPHERES' if mapped else category,id=key,
+                name=spheres[key]['name'] if mapped else f.get('name'),
                 first_seen=prior is None,delta=difference(prior or {},f,['owned','stock','worn'])))
         elif category=='SQUADS':
             members=[]
