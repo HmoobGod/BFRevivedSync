@@ -4,6 +4,16 @@ import java.util.*;
 import org.json.*;
 import static org.junit.Assert.*;
 public class HybridSheetTest {
+    @Test public void copyEvidence()throws Exception{
+        Map<String,String> f=new TreeMap<>();
+        f.put("level","150");f.put("sp_spent","100");
+        f.put("sphere_by_slot","819270,empty");f.put("sp_skill_ids","7,8");
+        List<String> row=HybridSheet.project("UNITS","bulk-4",f);
+        assertEquals("100",row.get(8));
+        assertEquals("{\"sp_skill_ids\":\"7,8\",\"sphere_by_slot\":\"819270,empty\"}",row.get(12));
+        f.clear();f.put("level","150");
+        assertEquals("",HybridSheet.project("UNITS","bulk-4",f).get(12));
+    }
     @Test public void guardAndDelta()throws Exception{
         assertTrue(HybridSheet.ENABLED);assertFalse(HybridSheet.accepts("wrong"));
         assertEquals(13,HybridSheet.HEADER.length);

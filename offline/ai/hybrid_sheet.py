@@ -21,10 +21,15 @@ def digest(s):
 
 
 def row(key, f):
+    details = ''
+    if key[0]=='UNITS' and (f.get('level')=='150' or f.get('rarity')=='8'):
+        build = {k:f[k] for k in 'sphere_by_slot sphere_slots sp_skill_ids sp_selected_count sp_max sp_available omni_boost elgif_id'.split() if k in f}
+        if build:
+            details=json.dumps(build,sort_keys=True,separators=(',',':'))
     return [*key, f.get('name', f.get('kind','')),
             *(f.get(k,'') for k in ('level','type','owned','stock','worn','sp_spent','unit_id','cost')),
             ', '.join(f[k] for k in sorted(f) if k.endswith('_copy_id')),
-            ' | '.join(k+'='+v for k,v in sorted(f.items())) if key[0]=='ACCOUNT' else '']
+            ' | '.join(k+'='+v for k,v in sorted(f.items())) if key[0]=='ACCOUNT' else details]
 
 
 def projection(capture, keys):

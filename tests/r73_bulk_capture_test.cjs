@@ -255,3 +255,18 @@ test('R266 explicit unit and raid aliases preserve zero and suppress conflicts',
   assert.equal(c.sp_selected_count,'0');assert.equal(c.sp_available,'0');assert.equal(c.sp_max,'120');
   assert.equal(r.account.raid_rank,undefined);assert.equal(r.account.raid_class,'0');
 });
+
+test('squad detail coverage distinguishes absent, empty, and equipped copies',async()=>{
+  async function read(extra){
+    const {root,Response}=setup();
+    await new Response(url,profile([{user_unit_id:4,unit_id:840688,level:150,sphere_slots:2,...extra}])).json();
+    await settled();
+    return root.__bfBulkCapture.take();
+  }
+  assert.equal((await read({})).incompleteSquad,true);
+  assert.equal((await read({sp_spent:0,sphere_by_slot:[null,null]})).incompleteSquad,false);
+  assert.equal((await read({sp_spent:100,sphere_by_slot:[819270,null]})).incompleteSquad,true);
+  const full=await read({sp_spent:100,selected_sp_skill_ids:[7,8],sphere_by_slot:[819270,null]});
+  assert.equal(full.incompleteSquad,false);
+  assert.equal(full.units[0].fields.sphere_by_slot,'819270,empty');
+});

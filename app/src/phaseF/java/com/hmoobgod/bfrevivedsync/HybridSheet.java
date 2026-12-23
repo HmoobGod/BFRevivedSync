@@ -26,6 +26,13 @@ final class HybridSheet {
             if(k.endsWith("_copy_id")){if(squad.length()>0)squad.append(", ");squad.append(fields.get(k));}
             if(category.equals("ACCOUNT")){if(account.length()>0)account.append(" | ");account.append(k).append('=').append(fields.get(k));}
         }
+        // The last column is category-specific. Keep the existing 13-column grid.
+        if("UNITS".equals(category) && ("150".equals(fields.get("level")) || "8".equals(fields.get("rarity")))){
+            Map<String,String> build=new TreeMap<>();
+            for(String key:"sphere_by_slot sphere_slots sp_skill_ids sp_selected_count sp_max sp_available omni_boost elgif_id".split(" "))
+                if(fields.containsKey(key))build.put(key,fields.get(key));
+            if(!build.isEmpty())account.append(new String(AiStageJson.encode(build),java.nio.charset.StandardCharsets.UTF_8));
+        }
         r.add(squad.toString());r.add(account.toString());return r;
     }
     static void add(Map<String,List<String>> out,SyncReceipt receipt,String cat,String id,Map<String,String> fields)throws IOException{

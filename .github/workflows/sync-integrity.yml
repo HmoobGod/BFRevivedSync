@@ -1,7 +1,7 @@
 name: Sync integrity
 on:
   push:
-    branches: [r269-sync-integrity, r270-inventory-reconciliation, r271-current-inventory, r272-selena, r272-delivery, r273-header-fit, r274-auto-sync, r275-recovery, r276-stable, r277-icon, r278-empty-slots]
+    branches: [r269-sync-integrity, r270-inventory-reconciliation, r271-current-inventory, r272-selena, r272-delivery, r273-header-fit, r274-auto-sync, r275-recovery, r276-stable, r277-icon, r278-empty-slots, r280-freshness]
     paths: ['app/**', 'tests/**', '.github/workflows/sync-integrity.yml']
 permissions:
   contents: read

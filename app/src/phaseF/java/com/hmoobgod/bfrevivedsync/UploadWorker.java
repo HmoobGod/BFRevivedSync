@@ -51,7 +51,7 @@ public final class UploadWorker extends Worker {
             }catch(Exception ignored){part(c,id,".guide").delete();}
             String owner="";
             try{owner=DriveSnapshot.account(token);}catch(IOException unavailable){/* in-memory authorization only */}
-            Data data=new Data.Builder().putString("owner",owner).putString("sha",file.sha256)
+            Data data=new Data.Builder().putBoolean("partialSquad",snapshot.sourceCoverage!=null&&snapshot.sourceCoverage.startsWith("Squad details incomplete")).putString("owner",owner).putString("sha",file.sha256)
                 .putLong("bytes",file.bytes).putInt("copies",snapshot.details).putLong("created",System.currentTimeMillis()).build();
             OneTimeWorkRequest task=new OneTimeWorkRequest.Builder(UploadWorker.class)
                 .setId(UUID.fromString(id)).setInputData(data)
@@ -108,6 +108,13 @@ public final class UploadWorker extends Worker {
             if(HybridSheet.ENABLED&&HybridSheet.linked(c)&&(result.startsWith("Verified latest-account.json")||result.startsWith("Verified unchanged"))){
                 try{result=HybridSheet.publish(c,token,file,index,SyncReceipt.read(new File(c.getNoBackupFilesDir(),"sync-v1")))+" • "+result;}
                 catch(Exception pending){result="Tracker pending • "+HybridSheet.error(pending)+" • "+result;}
+            }
+            if(index!=null){
+                String timing="Captured "+new java.text.SimpleDateFormat("HH:mm:ss",Locale.US).format(new Date(index.at))
+                    +" • Source time unknown";
+                if(result.contains("Verified latest-account.json")||result.contains("Verified unchanged"))
+                    timing+=" • Drive checked "+new java.text.SimpleDateFormat("HH:mm:ss",Locale.US).format(new Date());
+                result+=" • "+timing+(d.getBoolean("partialSquad",false)?" • Squad details incomplete":"");
             }
             SyncService.finish(c,id,result);
             return Result.success();

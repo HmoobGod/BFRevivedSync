@@ -56,13 +56,21 @@ final class R73BulkCapture {
     boolean active() { return active; }
     boolean rateLimited() { return SystemClock.elapsedRealtime() < retryAt; }
 
-    boolean start(String source) {
+    private int previousCache;
+    private String engine;
+    private boolean retry;
+    boolean start(String source) { return start(source,false); }
+    private boolean start(String source,boolean second) {
         if (active || rateLimited() || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return false;
         try {
             script = WebViewCompat.addDocumentStartJavaScript(web, source, Collections.singleton("https://bfrevive.net"));
         } catch (RuntimeException unavailable) {
             return false;
         }
+        previousCache=web.getSettings().getCacheMode();
+        web.getSettings().setCacheMode(android.webkit.WebSettings.LOAD_NO_CACHE);
+        engine=source;
+        retry=second;
         final long current = ++generation;
         active = true;
         timeout = () -> {
@@ -166,6 +174,7 @@ final class R73BulkCapture {
                 });
                 return;
             }
+            final boolean incomplete=data.optBoolean("incompleteSquad",false);
             final int expected = data.getInt("expected"), detailed = data.getInt("detailed");
             if (detailed < 0 || detailed > expected) throw new IOException("bulk detail count");
             List<R73BulkData.Record> records = new ArrayList<>();
@@ -195,8 +204,11 @@ final class R73BulkCapture {
                 ("UNVERIFIED".equals(scope)?"\nIncremental matching is unavailable for this capture.":"");
             web.post(() -> {
                 if (!active || current != generation || !ITEMS.equals(web.getUrl())) return;
+                String source=engine;
+                boolean again=incomplete && !retry && scope.startsWith("bulk-");
                 stop();
-                snapshot.sourceCoverage=summary;
+                if(again && start(source,true))return;
+                snapshot.sourceCoverage=(incomplete?"Squad details incomplete • check SP and spheres.\n":"")+summary;
                 listener.complete(snapshot,summary);
             });
         } catch (JSONException | IOException | RuntimeException rejected) {
@@ -301,6 +313,8 @@ final class R73BulkCapture {
     void stop() {
         if (!active) return;
         active = false;
+        engine=null;
+        web.getSettings().setCacheMode(previousCache);
         startedDocument = false;
         polling = false;
         generation++;
