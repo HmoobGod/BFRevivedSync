@@ -58,9 +58,9 @@ final class R73BulkCapture {
 
     private int previousCache;
     private String engine;
-    private boolean retry;
-    boolean start(String source) { return start(source,false); }
-    private boolean start(String source,boolean second) {
+    private String retryScope;
+    boolean start(String source) { return start(source,null); }
+    private boolean start(String source,String second) {
         if (active || rateLimited() || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return false;
         try {
             script = WebViewCompat.addDocumentStartJavaScript(web, source, Collections.singleton("https://bfrevive.net"));
@@ -70,7 +70,7 @@ final class R73BulkCapture {
         previousCache=web.getSettings().getCacheMode();
         web.getSettings().setCacheMode(android.webkit.WebSettings.LOAD_NO_CACHE);
         engine=source;
-        retry=second;
+        retryScope=second;
         final long current = ++generation;
         active = true;
         timeout = () -> {
@@ -205,9 +205,12 @@ final class R73BulkCapture {
             web.post(() -> {
                 if (!active || current != generation || !ITEMS.equals(web.getUrl())) return;
                 String source=engine;
-                boolean again=incomplete && !retry && scope.startsWith("bulk-");
+                if(retryScope!=null&&!retryScope.equals(scope)){
+                    fail("Account changed during refresh. Capture cancelled.");return;
+                }
+                boolean again=incomplete && retryScope==null && scope.startsWith("bulk-");
                 stop();
-                if(again && start(source,true))return;
+                if(again && start(source,scope))return;
                 snapshot.sourceCoverage=(incomplete?"Squad details incomplete • check SP and spheres.\n":"")+summary;
                 listener.complete(snapshot,summary);
             });
@@ -313,7 +316,7 @@ final class R73BulkCapture {
     void stop() {
         if (!active) return;
         active = false;
-        engine=null;
+        engine=null;retryScope=null;
         web.getSettings().setCacheMode(previousCache);
         startedDocument = false;
         polling = false;

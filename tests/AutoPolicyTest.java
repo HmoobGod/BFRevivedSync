@@ -2,6 +2,7 @@ package com.hmoobgod.bfrevivedsync;
 public class AutoPolicyTest {
     static void check(boolean ok){if(!ok)throw new AssertionError();}
     public static void main(String[] args){
+        check(AutoPolicy.summary("Verified unchanged • Squad details incomplete").equals("Saved • Squad details incomplete"));
         AutoPolicy p=new AutoPolicy();
         p.restore(200,1200000,1100000);
         check(p.remaining(200)==200000);
