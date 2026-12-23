@@ -109,7 +109,7 @@ public class CaptureOnlyActivity extends Activity {
                 endSync("Capture interrupted before reading.");return;
             }
             if(!"true".equals(signedIn)){endSync("Sign in to My Summoner before starting capture.");status.setText("Sign in to My Summoner before starting capture.");return;}
-            if(capture.start(source))status.setText("Reading Items…");
+            if(capture.start(source,driveMode()&&!activeSession))status.setText("Reading Items…");
             else{endSync("Capture could not start.");status.setText("Capture could not start.");}
         });
     }

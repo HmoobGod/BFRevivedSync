@@ -51,7 +51,7 @@ public final class UploadWorker extends Worker {
             }catch(Exception ignored){part(c,id,".guide").delete();}
             String owner="";
             try{owner=DriveSnapshot.account(token);}catch(IOException unavailable){/* in-memory authorization only */}
-            Data data=new Data.Builder().putBoolean("partialSquad",snapshot.sourceCoverage!=null&&snapshot.sourceCoverage.startsWith("Squad details incomplete")).putString("owner",owner).putString("sha",file.sha256)
+            Data data=new Data.Builder().putBoolean("reviewBuild",snapshot.sourceCoverage!=null&&snapshot.sourceCoverage.startsWith("Squad review")).putBoolean("partialSquad",snapshot.sourceCoverage!=null&&snapshot.sourceCoverage.startsWith("Squad details incomplete")).putString("owner",owner).putString("sha",file.sha256)
                 .putLong("bytes",file.bytes).putInt("copies",snapshot.details).putLong("created",System.currentTimeMillis()).build();
             OneTimeWorkRequest task=new OneTimeWorkRequest.Builder(UploadWorker.class)
                 .setId(UUID.fromString(id)).setInputData(data)
@@ -114,7 +114,7 @@ public final class UploadWorker extends Worker {
                     +" • Source time unknown";
                 if(result.contains("Verified latest-account.json")||result.contains("Verified unchanged"))
                     timing+=" • Drive checked "+new java.text.SimpleDateFormat("HH:mm:ss",Locale.US).format(new Date());
-                result+=" • "+timing+(d.getBoolean("partialSquad",false)?" • Squad details incomplete":"");
+                result+=" • "+timing+(d.getBoolean("partialSquad",false)?" • Squad details incomplete":d.getBoolean("reviewBuild",false)?" • Squad review: level 150 with zero SP and empty spheres":"");
             }
             SyncService.finish(c,id,result);
             return Result.success();

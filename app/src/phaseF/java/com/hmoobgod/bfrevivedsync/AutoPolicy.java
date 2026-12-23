@@ -30,6 +30,7 @@ final class AutoPolicy {
     }
     static String summary(String result){
         if(verified(result)&&result.contains("Squad details incomplete"))return "Saved • Squad details incomplete";
+        if(verified(result)&&result.contains("Squad review"))return "Saved • Check SP and gear";
         if(verified(result))return "Synced";
         if(requiresAction(result))return "Check sync • Tap for details";
         if(result.contains("latest preserved")||result.contains("Latest preserved"))

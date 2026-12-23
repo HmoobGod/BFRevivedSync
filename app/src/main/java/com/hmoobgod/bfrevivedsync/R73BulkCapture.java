@@ -59,7 +59,13 @@ final class R73BulkCapture {
     private int previousCache;
     private String engine;
     private String retryScope;
-    boolean start(String source) { return start(source,null); }
+    private boolean manualRefresh;
+    boolean start(String source) { return start(source,false); }
+    boolean start(String source,boolean manual) {
+        if(active)return false;
+        manualRefresh=manual;
+        return start(source,null);
+    }
     private boolean start(String source,String second) {
         if (active || rateLimited() || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return false;
         try {
@@ -174,6 +180,7 @@ final class R73BulkCapture {
                 });
                 return;
             }
+            final boolean review=data.optBoolean("reviewEmptyBuild",false);
             final boolean incomplete=data.optBoolean("incompleteSquad",false);
             final int expected = data.getInt("expected"), detailed = data.getInt("detailed");
             if (detailed < 0 || detailed > expected) throw new IOException("bulk detail count");
@@ -208,10 +215,10 @@ final class R73BulkCapture {
                 if(retryScope!=null&&!retryScope.equals(scope)){
                     fail("Account changed during refresh. Capture cancelled.");return;
                 }
-                boolean again=incomplete && retryScope==null && scope.startsWith("bulk-");
+                boolean again=(incomplete || (manualRefresh && review)) && retryScope==null && scope.startsWith("bulk-");
                 stop();
                 if(again && start(source,scope))return;
-                snapshot.sourceCoverage=(incomplete?"Squad details incomplete • check SP and spheres.\n":"")+summary;
+                snapshot.sourceCoverage=(incomplete?"Squad details incomplete • check SP and spheres.\n" :review?"Squad review • Level 150 with zero SP and empty spheres.\n":"")+summary;
                 listener.complete(snapshot,summary);
             });
         } catch (JSONException | IOException | RuntimeException rejected) {

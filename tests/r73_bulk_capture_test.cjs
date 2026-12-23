@@ -270,3 +270,16 @@ test('squad detail coverage distinguishes absent, empty, and equipped copies',as
   assert.equal(full.incompleteSquad,false);
   assert.equal(full.units[0].fields.sphere_by_slot,'819270,empty');
 });
+
+test('assigned zero and empty build is flagged without inventing selected skills',async()=>{
+  for (const [id,spent,gear,flag] of [[4,0,[null,null],true],[4,0,[718,null],false],[4,100,[null,null],false],[5,0,[null,null],false]]) {
+    const {root,Response}=setup();
+    await new Response(url,profile([{user_unit_id:id,unit_id:840688,level:150,sphere_slots:2,
+      sp_spent:spent,sphere_by_slot:gear}])).json();
+    await settled();
+    const output=root.__bfBulkCapture.take();
+    assert.equal(output.reviewEmptyBuild,flag);
+    assert.equal(output.units[0].fields.sp_spent,String(spent));
+    assert.equal(output.units[0].fields.sp_skill_ids,undefined);
+  }
+});

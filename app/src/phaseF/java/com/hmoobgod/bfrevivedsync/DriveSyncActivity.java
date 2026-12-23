@@ -13,6 +13,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.app.AlertDialog;
 
 public final class DriveSyncActivity extends CaptureOnlyActivity {
+    private String lastSquadReview="";
+    private long reviewGeneration;
     private static final int PICK=259;
     private static final int TRACKER=262;
     private void selectTracker(){
@@ -105,7 +107,7 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
     };
     private boolean enabling,automatic,starting;
     private long retryAfter,readyAt;
-    @Override protected void confirmedClear(){SyncService.disable(this);}
+    @Override protected void confirmedClear(){reviewGeneration++;lastSquadReview="";SyncService.disable(this);}
     boolean readyForCheck(){
         if(busy||clearing||destroyed)return false;
         long now=SystemClock.elapsedRealtime();
@@ -214,6 +216,10 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
                     return true;
                 });
             menu.getMenu().add("My Summoner").setEnabled(idle).setOnMenuItemClickListener(item->{home.run();return true;});
+            menu.getMenu().add("Last squad capture").setOnMenuItemClickListener(item->{
+                new AlertDialog.Builder(this).setTitle("Last capture on this screen")
+                    .setMessage(lastSquadReview.isEmpty()?"Run Sync All to inspect this session's source data.":lastSquadReview)
+                    .setPositiveButton("Close",null).show();return true;});
             menu.getMenu().add("Units & gear").setOnMenuItemClickListener(item->{GuideView.open(this,false);return true;});
             menu.getMenu().add(new DriveFolders(this).ready()?"Sync folders linked • Review":"Select sync folder")
                 .setEnabled(idle).setOnMenuItemClickListener(item->{selectFolders();return true;});
@@ -287,6 +293,15 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
     @Override protected void publish(R210VerifiedExport file,ProvisionalUnitSnapshot snapshot){
         if(!continuing()){file.discard();busy=false;return;}
         staged=file;pendingSnapshot=snapshot;
+        final long generation=++reviewGeneration;
+        final String time=java.text.DateFormat.getTimeInstance().format(new java.util.Date());
+        lastSquadReview="";
+        worker.execute(()->{
+            try{
+                String view="Read at "+time+" • Source update time unknown. Check Sync status for upload results.\n"+SquadReview.render(snapshot.rows());
+                runOnUiThread(()->{if(!destroyed&&generation==reviewGeneration)lastSquadReview=view;});
+            }catch(Exception unavailable){ /* Review must never block publication. */ }
+        });
         SyncService.update(this,job,"Connecting to Google Drive",35);
         String expected=job;
         try{
