@@ -5,6 +5,7 @@ import java.util.*;
 
 /** Local observations only. Never authorizes deletion or supplies a publication baseline. */
 final class InventoryReview {
+    final int missingItems;
     final int absent, repeated, returned, otherMissing, lostFields, added, updated;
     private final SyncReceipt current;
     private final String binding;
@@ -22,14 +23,14 @@ final class InventoryReview {
             prior=null;
         if(prior!=null&&now.at<=prior.at)throw new IOException("stale review");
         earlier=prior;
-        int missing=0,again=0,back=0,other=0,fields=0,newRows=0,changed=0;
+        int items=0,missing=0,again=0,back=0,other=0,fields=0,newRows=0,changed=0;
         for(Map.Entry<String,String> e:base.coverage.entrySet()){
             String key=e.getKey(),seen=now.coverage.get(key);
             boolean unit=key.startsWith("UNITS:");
             boolean wasAbsent=unit&&prior!=null&&!prior.coverage.containsKey(key);
             if(seen==null){
                 if(unit){missing++;if(wasAbsent)again++;}
-                else other++;
+                else {other++;if(key.startsWith("ITEMS:"))items++;}
                 continue;
             }
             if(wasAbsent)back++;
@@ -38,7 +39,7 @@ final class InventoryReview {
             if(!base.hashes.get(key).equals(now.hashes.get(key)))changed++;
         }
         for(String key:now.hashes.keySet())if(!base.hashes.containsKey(key))newRows++;
-        absent=missing;repeated=again;returned=back;otherMissing=other;
+        missingItems=items;absent=missing;repeated=again;returned=back;otherMissing=other;
         lostFields=fields;added=newRows;updated=changed;
     }
 
@@ -47,9 +48,15 @@ final class InventoryReview {
     // Scope, chronology and published digest were checked by the constructor.
     // Require identical membership and coverage from two distinct observations.
     boolean ready(SyncReceipt base,String nextSha){
-        if(earlier==null||absent==0||absent!=repeated||otherMissing!=0||lostFields!=0||
+        if(earlier==null||absent+missingItems==0||absent!=repeated||otherMissing!=missingItems||lostFields!=0||
            earlier.sha.equals(nextSha)||base.sha.equals(nextSha)||base.sha.equals(earlier.sha)||
            !earlier.unequipped.equals(current.unequipped)||!earlier.coverage.equals(current.coverage))return false;
+        if(missingItems>0){
+            if(!earlier.boxVerified||!current.boxVerified)return false;
+            for(String key:current.hashes.keySet())
+                if((key.startsWith("ITEMS:")||key.startsWith("SPHERES:"))&&
+                   !current.hashes.get(key).equals(earlier.hashes.get(key)))return false;
+        }
         // A repeat of the same observation time is rejected by the constructor.
         // An unchanged unit count may still represent a swap.
         return true;
@@ -57,7 +64,7 @@ final class InventoryReview {
 
     String summary(){
         return "Absent copies "+absent+" ("+repeated+" repeated), returned IDs "+returned+
-            " • other records missing "+otherMissing+", fields missing "+lostFields+
+            " • other records missing "+otherMissing+" ("+missingItems+" items), fields missing "+lostFields+
             " • "+added+" new, "+updated+" changed";
     }
 
@@ -66,6 +73,7 @@ final class InventoryReview {
         SyncReceipt marker=new SyncReceipt();
         marker.scope=current.scope;marker.at=current.at;marker.id=binding;
         marker.sha=file.sha256;marker.bytes=file.bytes;
+        marker.boxVerified=current.boxVerified;
         marker.unequipped.addAll(current.unequipped);
         marker.coverage.putAll(current.coverage);marker.hashes.putAll(current.hashes);
         marker.save(target);

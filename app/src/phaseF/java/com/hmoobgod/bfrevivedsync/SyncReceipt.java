@@ -16,6 +16,28 @@ final class SyncReceipt {
         return coverage.get(key).contains(","+field+",")||
             ("spheres".equals(field)&&unequipped.contains(key));
     }
+    boolean boxVerified;
+    // Only populated during capture. Missing quantities cannot prove membership.
+    static final class Box {
+        private int used=-1, occupied;
+        private boolean valid=true;
+        private final Set<String> ids=new HashSet<>();
+        void observe(String key,Map<String,String> f){
+            try{
+                if("ACCOUNT:bulk-current".equals(key)){
+                    used=Integer.parseInt(f.get("item_box_used"));
+                    if(used<1||used>Integer.parseInt(f.get("item_box_capacity")))valid=false;
+                }else if(key.startsWith("ITEMS:")||key.startsWith("SPHERES:")){
+                    long stock=Integer.parseInt(f.get("stock")), worn=Integer.parseInt(f.get("worn"));
+                    long owned=Integer.parseInt(f.get("owned"));
+                    if(stock<0||worn<0||owned<=0||stock+worn!=owned||
+                       !ids.add(key.substring(key.indexOf(':')+1)))valid=false;
+                    if(stock>0)occupied++;
+                }
+            }catch(NumberFormatException incomplete){valid=false;}
+        }
+        boolean verified(){return valid&&occupied==used;}
+    }
     String scope,id,sha;
     long at,bytes;
 
@@ -28,11 +50,12 @@ final class SyncReceipt {
         Map<String,String> fields=new TreeMap<>();
         Set<String> categories=new HashSet<>();
         Set<String> units=new HashSet<>(), slots=new HashSet<>();
+        Box box=new Box();
         boolean count=false;
         for(List<String> row:snapshot.rows()){
             String category=row.get(2),record=row.get(5),field=row.get(7),value=row.get(8);
             if("PROVISIONAL_RECORD".equals(row.get(11))){
-                if(key!=null)r.add(key,fields);
+                if(key!=null){box.observe(key,fields);r.add(key,fields);}
                 fields.clear();
                 key=category+":"+record;
                 categories.add(category);
@@ -45,10 +68,11 @@ final class SyncReceipt {
                     count=Integer.toString(snapshot.details).equals(value);
             }
         }
-        if(key!=null)r.add(key,fields);
+        if(key!=null){box.observe(key,fields);r.add(key,fields);}
         if(!count||units.size()!=snapshot.details||!units.containsAll(slots)||
            !categories.containsAll(Arrays.asList("UNITS","ITEMS","SPHERES","ACCOUNT","SQUADS")))
             throw new IOException("incomplete");
+        r.boxVerified=box.verified();
         return r;
     }
     private void add(String key,Map<String,String> fields)throws IOException{
@@ -106,7 +130,7 @@ final class SyncReceipt {
     }
 
     // Legacy R266 starts with the scope. Versioned files require a complete trailer.
-    private static final String FORMAT="BF-SYNC-3", PREVIOUS="BF-SYNC-2";
+    private static final String FORMAT="BF-SYNC-4", PREVIOUS="BF-SYNC-2";
     private static final Pattern KEY=Pattern.compile(
         "(?:UNITS|ITEMS|SPHERES):bulk-[1-9][0-9]{0,31}|SQUADS:bulk-[0-9]{1,16}-[0-9]{1,16}|ACCOUNT:bulk-current");
     private static final Pattern FIELD=Pattern.compile("[a-z][a-z0-9_]{0,63}");
@@ -157,7 +181,7 @@ final class SyncReceipt {
         try(DigestInputStream stream=new DigestInputStream(new BufferedInputStream(new FileInputStream(path)),AiStageJson.sha256());
             DataInputStream in=new DataInputStream(stream)){
             String first=in.readUTF();
-            boolean extended=FORMAT.equals(first),sealed=extended||PREVIOUS.equals(first);
+            boolean extended=FORMAT.equals(first)||"BF-SYNC-3".equals(first),sealed=extended||PREVIOUS.equals(first);
             r.scope=sealed?in.readUTF():first;r.at=in.readLong();r.id=in.readUTF();r.sha=in.readUTF();r.bytes=in.readLong();
             int n=in.readInt();
             if(n<5||n>7601||!r.id.matches("[A-Za-z0-9_-]{1,200}")||!AiStageJson.validHash(r.sha))throw new IOException();
@@ -170,6 +194,7 @@ final class SyncReceipt {
                 if(size<0||size>n)throw new IOException("sphere evidence");
                 for(int i=0;i<size;i++)if(!r.unequipped.add(in.readUTF()))throw new IOException("sphere evidence");
             }
+            if(FORMAT.equals(first))r.boxVerified=in.readBoolean();
             if(sealed){
                 stream.on(false);
                 byte[] stored=new byte[32];
@@ -197,6 +222,7 @@ final class SyncReceipt {
                 }
                 out.writeInt(unequipped.size());
                 for(String key:new TreeSet<>(unequipped))out.writeUTF(key);
+                out.writeBoolean(boxVerified);
                 stream.on(false);
                 out.write(stream.getMessageDigest().digest());
                 out.flush();raw.getFD().sync();

@@ -87,7 +87,7 @@ final class DrivePublication {
             if(reconcile){
                 try{DriveSnapshot.archivePrior(receipt.getParentFile(),token,history,old);}
                 catch(Exception failed){return saved+" • prior backup unverified, latest preserved";}
-                recovered+=" • "+review.absent+" historical copies";
+                recovered+=" • "+review.absent+" historical copies"+(review.missingItems==0?"":" • "+review.missingItems+" historical items");
             }
             boolean v2=old!=null&&!DriveSnapshot.strong(tag);
             if(v2)tag=DriveSnapshot.stableRevision(token,prior,old.bytes,old.sha);

@@ -106,6 +106,19 @@ public class HybridSheetTest {
         assertTrue(g.account.get(2).body.contains("dbb unlocked   1"));
         assertTrue(g.account.get(2).body.contains("elgif id   0"));
     }
+    @Test public void itemReturnsInPlace()throws Exception{
+        Map<String,List<String>> data=new TreeMap<>();
+        List<String> item=HybridSheet.project("ITEMS","bulk-1",Collections.singletonMap("stock","3"));
+        data.put("ITEMS:bulk-1",item);
+        List<List<String>> old=HybridSheet.target(Collections.emptyList(),data,"a",1);
+        data.clear();
+        try{HybridSheet.target(old,data,"b",2);fail();}catch(java.io.IOException expected){}
+        List<List<String>> archived=HybridSheet.target(old,data,"b",2,true);
+        assertEquals("ITEMS_HISTORY",archived.get(2).get(0));
+        assertEquals(item.subList(1,item.size()),archived.get(2).subList(1,item.size()));
+        data.put("ITEMS:bulk-1",item);
+        assertEquals(item,HybridSheet.target(archived,data,"c",3,true).get(2));
+    }
     @Test public void historicalRowsKeepPositionAndValues()throws Exception{
         Map<String,List<String>> data=new TreeMap<>();
         List<String> a=HybridSheet.project("UNITS","bulk-1",Collections.singletonMap("name","First"));

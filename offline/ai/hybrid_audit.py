@@ -37,6 +37,7 @@ def normalize(values):
 
 
 HISTORICAL = 'UNITS_HISTORY'
+ARCHIVED = {HISTORICAL:'UNITS','ITEMS_HISTORY':'ITEMS'}
 
 
 def history_target(prior, capture):
@@ -46,23 +47,23 @@ def history_target(prior, capture):
     require(scope == current_scope and scope != 'UNVERIFIED', 'different scope')
     require(report['file_sha256']==old['file_sha256'] or
             int(report['observed_at'])>int(old['observed_at']), 'stale capture')
-    require(all((k[0]=='UNITS' if k not in records else fields.keys()<=records[k].keys())
+    require(all((k[0] in ARCHIVED.values() if k not in records else fields.keys()<=records[k].keys())
                 for k,fields in before.items()), 'coverage loss')
-    active=[r for r in prior.rows if r[0]!=HISTORICAL]
+    active=[r for r in prior.rows if r[0] not in ARCHIVED]
     require(active==projection(prior.capture,[tuple(r[:2]) for r in active[2:]]),'baseline drift')
     ordered=projection(capture,sorted(records))
     pending={tuple(r[:2]):r for r in ordered[2:]}
     target=ordered[:2]
     seen=set()
     for row in prior.rows[2:]:
-        key=('UNITS' if row[0]==HISTORICAL else row[0],row[1])
+        key=(ARCHIVED.get(row[0],row[0]),row[1])
         require(key not in seen,'duplicate historical key')
         seen.add(key)
         if key in pending:
             target.append(pending.pop(key))
         else:
-            require(key[0]=='UNITS','missing non-unit')
-            target.append([HISTORICAL]+row[1:])
+            require(key[0] in ARCHIVED.values(),'missing protected category')
+            target.append([key[0]+"_HISTORY"]+row[1:])
     target.extend(pending.values())
     require(len(target)<=7603,'summary length')
     return target
@@ -73,17 +74,18 @@ def audit(capture, values, latest, history, versions, cells, prior=None):
     versions=tuple(versions)
     report,_,records=capture
     require(latest and history and latest!=history and len(versions)==3,'source identity')
-    active=[r for r in rows if r[0]!=HISTORICAL]
+    active=[r for r in rows if r[0] not in ARCHIVED]
     require(prior is not None or len(active)==len(rows),'history requires prior evidence')
     require(active==projection(capture,[tuple(r[:2]) for r in active[2:]]),'summary mismatch')
     result={'records':len(records),'categories':dict(Counter(k[0] for k in records)),
             'grid_rows':len(rows),'status':'matched'}
     if prior is not None:
         require(prior.latest==latest,'latest replaced')
-        if len(active)!=len(rows) or any(r[0]==HISTORICAL for r in prior.rows):
+        if len(active)!=len(rows) or any(r[0] in ARCHIVED for r in prior.rows):
             target=history_target(prior,capture)
             updates=sum(i>=len(prior.rows) or r!=prior.rows[i] for i,r in enumerate(target))
-            result['historical_units']=len(rows)-len(active)
+            result['historical_units']=sum(r[0]==HISTORICAL for r in rows)
+            result['historical_items']=sum(r[0]=='ITEMS_HISTORY' for r in rows)
         else:
             requests,target=plan(prior.capture,capture,prior.rows,prior.cells)
             updates=sum(len(r.get("updateCells",{}).get("rows",[])) for r in requests)

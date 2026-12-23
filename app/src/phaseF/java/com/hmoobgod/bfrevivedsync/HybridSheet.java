@@ -78,15 +78,16 @@ final class HybridSheet {
         rows.add(Arrays.asList(HEADER));
         for(int i=2;i<old.size();i++){
             List<String> previous=old.get(i);
-            boolean historical=HISTORY.equals(previous.get(0));
-            String k=historical?"UNITS:"+previous.get(1):key(previous);
+            String category=previous.get(0);
+            String active=HISTORY.equals(category)?"UNITS":"ITEMS_HISTORY".equals(category)?"ITEMS":category;
+            String k=active+":"+previous.get(1);
             check(seen.add(k));
             List<String> r=data.remove(k);
             if(r==null){
-                check(published&&(historical||"UNITS".equals(previous.get(0)))&&
+                check(published&&("UNITS".equals(active)||"ITEMS".equals(active))&&
                     previous.get(1).matches("bulk-[1-9][0-9]{0,31}"));
                 r=new ArrayList<>(previous);
-                r.set(0,HISTORY);
+                r.set(0,active+"_HISTORY");
             }
             rows.add(r);
         }
@@ -241,6 +242,6 @@ final class HybridSheet {
         check(prefs.edit().putString("hash",digest).putString("scope",scope).remove("pending").commit());
         int active=receipt.hashes.size(),historic=rows.size()-2-active;
         return (req.length()==0?"Tracker verified unchanged":"Tracker verified • "+active+" records")+
-            (historic==0?"":" • "+historic+" historical copies");
+            (historic==0?"":" • "+historic+" historical records");
     }
 }

@@ -303,6 +303,35 @@ public final class DriveSnapshotTest {
     }
     static void reconcile(R210VerifiedExport file)throws Exception{
         reconciliationBoundaries(file);
+        SyncReceipt.Box box=new SyncReceipt.Box();
+        Map<String,String> counts=new HashMap<>();
+        counts.put("item_box_used","1");counts.put("item_box_capacity","10");
+        box.observe("ACCOUNT:bulk-current",counts);
+        require(!box.verified());
+        counts.put("owned","2");counts.put("stock","2");counts.put("worn","0");
+        box.observe("ITEMS:bulk-2",counts);
+        counts.put("stock","0");counts.put("worn","2");
+        box.observe("SPHERES:bulk-7",counts);
+        require(box.verified());
+        counts.put("stock","1");box.observe("ITEMS:bulk-8",counts);
+        require(!box.verified());
+        for(String mode:Arrays.asList("items","mixed","partial","changed","first","sphere")){
+            SyncReceipt baseline=roster(1,"2",file),before=roster(2,"items".equals(mode)?"2":"3",file),
+                current=roster(3,"items".equals(mode)?"2":"3",file);
+            baseline.sha=AiStageJson.digest(new byte[]{31});
+            String key=("sphere".equals(mode)?"SPHERES":"ITEMS")+":bulk-87";
+            baseline.coverage.put(key,",stock,");baseline.hashes.put(key,baseline.sha);
+            before.id="review_"+baseline.sha;before.sha=AiStageJson.digest(new byte[]{32});
+            before.boxVerified=!"partial".equals(mode);current.boxVerified=true;
+            if("changed".equals(mode))before.hashes.put("ITEMS:bulk-2",baseline.sha);
+            File evidence=File.createTempFile("proof","test");
+            try{
+                before.save(evidence);
+                require(new InventoryReview(baseline,current,"first".equals(mode)?null:SyncReceipt.read(evidence))
+                    .ready(baseline,current.sha)==("items".equals(mode)||"mixed".equals(mode)));
+            }finally{evidence.delete();}
+        }
+        System.out.println("PASS item count, worn spheres, item-only and mixed review boundaries");
         File baseline=File.createTempFile("published","test"),marker=InventoryReview.path(baseline);
         originalPayload="previous verified JSON fixture".getBytes("UTF-8");
         DriveSnapshot.metadata.set(new DriveSnapshot.Metadata(){
