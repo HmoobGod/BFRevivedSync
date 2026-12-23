@@ -283,3 +283,24 @@ test('assigned zero and empty build is flagged without inventing selected skills
     assert.equal(output.units[0].fields.sp_skill_ids,undefined);
   }
 });
+
+test('Joppe SP exception preserves evidence, equipment checks and other squad warnings',async()=>{
+  async function read(fields,other=false){
+    const {root,Response}=setup();
+    const rows=[{user_unit_id:4,unit_id:990006,level:150,sphere_slots:2,sphere_by_slot:[718,null],...fields}];
+    if(other)rows.push({user_unit_id:5,unit_id:840688,level:150,sphere_slots:2,sphere_by_slot:[718,null]});
+    const body=profile(rows);
+    if(other)body.data.squads[0].slots.push({user_unit_id:5});
+    await new Response(url,body).json();await settled();
+    return root.__bfBulkCapture.take();
+  }
+  const missing=await read({});
+  assert.equal(missing.incompleteSquad,false);
+  assert.equal(missing.units[0].fields.sp_spent,undefined);
+  assert.equal(missing.units[0].fields.sphere_by_slot,'718,empty');
+  assert.equal((await read({sp_spent:0,sphere_by_slot:[null,null]})).reviewEmptyBuild,false);
+  assert.equal((await read({sp_spent:100})).incompleteSquad,false);
+  assert.equal((await read({sp_spent:100,selected_sp_skill_ids:[7,8]})).units[0].fields.sp_skill_ids,'7,8');
+  assert.equal((await read({sphere_by_slot:[718]})).incompleteSquad,true);
+  assert.equal((await read({},true)).incompleteSquad,true);
+});

@@ -226,9 +226,11 @@
       if (!/^slot_\d+_copy_id$/.test(k)) return false;
       const u = byCopy.get(s.fields[k]);
       if (!u || (u.rarity !== '8' && u.level !== '150')) return false;
-      if (u.level === '150' && u.sp_spent === '0' && /^empty(,empty)*$/.test(u.sphere_by_slot))
+      // Joppe can lack SP metadata. Keep all raw fields and equipment checks.
+      const checkSP = u.unit_id !== '990006';
+      if (checkSP && u.level === '150' && u.sp_spent === '0' && /^empty(,empty)*$/.test(u.sphere_by_slot))
         reviewEmptyBuild = true;
-      return !own(u,'sp_spent') || (+u.sp_spent > 0 && !u.sp_skill_ids) ||
+      return (checkSP && (!own(u,'sp_spent') || (+u.sp_spent > 0 && !u.sp_skill_ids))) ||
         !u.sphere_by_slot || (own(u,'sphere_slots') && u.sphere_by_slot.split(',').length !== +u.sphere_slots);
     }));
     return {code:'READY', incompleteSquad, reviewEmptyBuild, expected, detailed, units, items, squads, account, candidateCounts, detailCounts, dbbCounts};
