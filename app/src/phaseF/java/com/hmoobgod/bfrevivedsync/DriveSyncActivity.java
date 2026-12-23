@@ -15,6 +15,7 @@ import android.app.AlertDialog;
 public final class DriveSyncActivity extends CaptureOnlyActivity {
     private String lastSquadReview="";
     private long reviewGeneration;
+    private SquadReview previousReview;
     private static final int PICK=259;
     private static final int TRACKER=262;
     private void selectTracker(){
@@ -107,7 +108,7 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
     };
     private boolean enabling,automatic,starting;
     private long retryAfter,readyAt;
-    @Override protected void confirmedClear(){reviewGeneration++;lastSquadReview="";SyncService.disable(this);}
+    @Override protected void confirmedClear(){reviewGeneration++;previousReview=null;lastSquadReview="";SyncService.disable(this);}
     boolean readyForCheck(){
         if(busy||clearing||destroyed)return false;
         long now=SystemClock.elapsedRealtime();
@@ -294,12 +295,15 @@ public final class DriveSyncActivity extends CaptureOnlyActivity {
         if(!continuing()){file.discard();busy=false;return;}
         staged=file;pendingSnapshot=snapshot;
         final long generation=++reviewGeneration;
+        final SquadReview previous=previousReview;
+        previousReview=null;
         final String time=java.text.DateFormat.getTimeInstance().format(new java.util.Date());
         lastSquadReview="";
         worker.execute(()->{
             try{
-                String view="Read at "+time+" • Source update time unknown. Check Sync status for upload results.\n"+SquadReview.render(snapshot.rows());
-                runOnUiThread(()->{if(!destroyed&&generation==reviewGeneration)lastSquadReview=view;});
+                SquadReview current=new SquadReview(snapshot.rows(),previous);
+                String view="Read at "+time+" • Source update time unknown. Check Sync status for upload results.\n"+current.text;
+                runOnUiThread(()->{if(!destroyed&&generation==reviewGeneration){previousReview=current;lastSquadReview=view;}});
             }catch(Exception unavailable){ /* Review must never block publication. */ }
         });
         SyncService.update(this,job,"Connecting to Google Drive",35);
