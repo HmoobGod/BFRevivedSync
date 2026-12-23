@@ -34,7 +34,7 @@ final class InventoryReview {
             }
             if(wasAbsent)back++;
             for(String field:e.getValue().split(","))
-                if(!field.isEmpty()&&!seen.contains(","+field+","))fields++;
+                if(!field.isEmpty()&&!now.covers(key,field))fields++;
             if(!base.hashes.get(key).equals(now.hashes.get(key)))changed++;
         }
         for(String key:now.hashes.keySet())if(!base.hashes.containsKey(key))newRows++;
@@ -49,7 +49,7 @@ final class InventoryReview {
     boolean ready(SyncReceipt base,String nextSha){
         if(earlier==null||absent==0||absent!=repeated||otherMissing!=0||lostFields!=0||
            earlier.sha.equals(nextSha)||base.sha.equals(nextSha)||base.sha.equals(earlier.sha)||
-           !earlier.coverage.equals(current.coverage))return false;
+           !earlier.unequipped.equals(current.unequipped)||!earlier.coverage.equals(current.coverage))return false;
         // A repeat of the same observation time is rejected by the constructor.
         // An unchanged unit count may still represent a swap.
         return true;
@@ -66,6 +66,7 @@ final class InventoryReview {
         SyncReceipt marker=new SyncReceipt();
         marker.scope=current.scope;marker.at=current.at;marker.id=binding;
         marker.sha=file.sha256;marker.bytes=file.bytes;
+        marker.unequipped.addAll(current.unequipped);
         marker.coverage.putAll(current.coverage);marker.hashes.putAll(current.hashes);
         marker.save(target);
     }

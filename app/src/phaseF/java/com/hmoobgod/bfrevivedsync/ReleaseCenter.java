@@ -95,7 +95,7 @@ final class ReleaseCenter {
     }
     private static String report(Context c){
         SharedPreferences p=SyncService.state(c);
-        return "BF Revived Sync "+BuildConfig.VERSION_NAME+" (R277) • Android API "+Build.VERSION.SDK_INT+
+        return "BF Revived Sync "+BuildConfig.VERSION_NAME+" (R278) • Android API "+Build.VERSION.SDK_INT+
             "\n"+health(c)+"\nLast verified · "+when(p.getLong("lastVerified",0))+
             "\nConsecutive incomplete checks · "+p.getInt("incomplete",0)+
             "\nAuto sync · "+(!SyncService.enabled(c)?"Off":SyncService.session==null?"Waiting to resume":SyncService.session.offline?"Waiting for internet":"Active")+
@@ -111,11 +111,11 @@ final class ReleaseCenter {
         int pad=(int)(18*a.getResources().getDisplayMetrics().density);
         box.setPadding(pad,pad,pad,0);scroll.addView(box);
         TextView info=new TextView(a);
-        info.setText("Stable · "+BuildConfig.VERSION_NAME+" · R277 · Build "+BuildConfig.VERSION_CODE+
-            "\nReleased December 22, 2026\n\n"+health(a)+"\n\n"+
+        info.setText("Stable · "+BuildConfig.VERSION_NAME+" · R278 · Build "+BuildConfig.VERSION_CODE+
+            "\nReleased December 23, 2026\n\n"+health(a)+"\n\n"+
             (r==null?"Latest version unknown":(update?"Update available":"Up to date at last check")+" · "+r.version+" · "+r.date)+
             "\nLast checked · "+when(p.getLong("checked",0))+
-            "\n\nWhat’s new\n"+(r==null?"New Omni Selena launcher icon with adaptive and legacy support.":r.notes));
+            "\n\nWhat’s new\n"+(r==null?"Explicitly empty sphere slots no longer block inventory sync.":r.notes));
         box.addView(info);
         AlertDialog dialog=new AlertDialog.Builder(a).setTitle("About & Updates").setView(scroll).setPositiveButton("Close",null).create();
         if(update)button(a,box,"Find R"+r.revision+" APK in Drive",()->{

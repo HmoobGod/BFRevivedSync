@@ -101,8 +101,14 @@ public final class DriveSnapshotTest {
         }
     }
     static SyncReceipt sample(long at,String stock,boolean includeName)throws Exception{
+        return equipped(at,stock,includeName,null,null,null);
+    }
+    static SyncReceipt equipped(long at,String stock,boolean includeName,String count,String slots,String spheres)throws Exception{
         List<R73BulkData.Record> rows=new ArrayList<>();
         Map<String,String> unit=new TreeMap<>();
+        if(count!=null)unit.put("sphere_slots",count);
+        if(slots!=null)unit.put("sphere_by_slot",slots);
+        if(spheres!=null)unit.put("spheres",spheres);
         unit.put("unit_id","100");if(includeName)unit.put("name","test");
         rows.add(new R73BulkData.Record("UNITS","1",unit));
         rows.add(new R73BulkData.Record("ACCOUNT","current",Collections.singletonMap("unit_box_used","1")));
@@ -125,6 +131,53 @@ public final class DriveSnapshotTest {
     interface Attempt {void run()throws IOException;}
     static void refused(Attempt task)throws IOException{
         try{task.run();throw new AssertionError("accepted invalid receipt");}catch(IOException expected){}
+    }
+    static void emptyEquipment(R210VerifiedExport file)throws Exception{
+        File path=File.createTempFile("equipment","test");
+        File marker=InventoryReview.path(path);
+        try{
+            SyncReceipt base=equipped(1,"3",true,"2","41,42","41,42");
+            base.id="file_1";base.bytes=1;base.sha=AiStageJson.digest(new byte[]{1});
+            // Exercise the signed-off v2 receipt format from the previous install.
+            legacy(path,base);
+            byte[] old=java.nio.file.Files.readAllBytes(path.toPath());
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+            DataOutputStream out=new DataOutputStream(bytes);
+            out.writeUTF("BF-SYNC-2");out.write(old);
+            out.write(AiStageJson.sha256().digest(bytes.toByteArray()));
+            java.nio.file.Files.write(path.toPath(),bytes.toByteArray());
+            SyncReceipt original=SyncReceipt.read(path);
+            SyncReceipt first=equipped(2,"3",true,"2","empty,empty",null);
+            first.id="staged";first.sha=AiStageJson.digest(new byte[]{2});first.bytes=1;
+            first.save(path);
+            SyncReceipt staged=SyncReceipt.read(path);
+            require(staged.changes(original)==1);
+            require(!staged.coverage.get("UNITS:bulk-1").contains(",spheres,"));
+            require(!new InventoryReview(original,staged,null).incomplete());
+            for(String slots:new String[]{null,"empty","empty,42","41,42"}){
+                SyncReceipt partial=equipped(2,"3",true,"2",slots,null);
+                refused(()->partial.changes(original));
+                require(new InventoryReview(original,partial,null).lostFields>0);
+            }
+            SyncReceipt nameless=equipped(2,"3",false,"2","empty,empty",null);
+            refused(()->nameless.changes(original));
+            try{equipped(2,"3",true,"2","empty,empty","42");throw new AssertionError();}
+            catch(IOException expected){require("sphere conflict".equals(expected.getMessage()));}
+            for(int n=2;n<=152;n++){
+                String k="UNITS:bulk-"+n;
+                original.coverage.put(k,",unit_id,");original.hashes.put(k,original.sha);
+            }
+            InventoryReview review=new InventoryReview(original,staged,null);
+            require(review.absent==151&&review.lostFields==0&&!review.ready(original,first.sha));
+            review.remember(marker,file);
+            SyncReceipt prior=SyncReceipt.read(marker);
+            SyncReceipt next=equipped(3,"3",true,"2","empty,empty",null);
+            String newSha=AiStageJson.digest(new byte[]{3});
+            require(new InventoryReview(original,next,prior).ready(original,newSha));
+            prior.unequipped.clear();
+            require(!new InventoryReview(original,next,prior).ready(original,newSha));
+            System.out.println("PASS empty slots, v2 upgrade, partial data and two-capture removal guard");
+        }finally{path.delete();marker.delete();}
     }
     static void integrity(R210VerifiedExport file)throws Exception{
         File path=File.createTempFile("receipt","test");
@@ -306,7 +359,7 @@ public final class DriveSnapshotTest {
         new Random(255).nextBytes(payload);
         R210VerifiedExport file=R210VerifiedExport.stage(new File(System.getProperty("java.io.tmpdir")),false,o->o.write(payload));
         try{
-            restart();integrity(file);review(file);reconcile(file);
+            restart();emptyEquipment(file);integrity(file);review(file);reconcile(file);
             for(String f:new String[]{"latest","race","missing","stale"}){
                 fault=f;calls.clear();
                 try{

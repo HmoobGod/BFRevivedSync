@@ -1,7 +1,7 @@
 com.hmoobgod.bfrevivedsync
 stable
-113
-1.0.1
-277
-2026-12-22
-New Omni Selena launcher icon for adaptive and legacy launchers. Sync and account settings are unchanged.
+114
+1.0.2
+278
+2026-12-23
+Fixes inventory updates after unequipping all spheres. Missing units still need two matching captures.

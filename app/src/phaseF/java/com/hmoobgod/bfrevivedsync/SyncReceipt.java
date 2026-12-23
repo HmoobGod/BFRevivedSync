@@ -10,6 +10,12 @@ import java.util.regex.Pattern;
 /** Private installation-local coverage and fingerprints. No session credentials. */
 final class SyncReceipt {
     final Map<String,String> coverage=new TreeMap<>(), hashes=new TreeMap<>();
+    // Keep evidence separate from literal field names and tracker hashes.
+    final Set<String> unequipped=new HashSet<>();
+    boolean covers(String key,String field){
+        return coverage.get(key).contains(","+field+",")||
+            ("spheres".equals(field)&&unequipped.contains(key));
+    }
     String scope,id,sha;
     long at,bytes;
 
@@ -53,6 +59,13 @@ final class SyncReceipt {
         String skills=fields.get("sp_skill_ids");
         if(skills!=null&&!String.valueOf(skills.split(",",-1).length).equals(fields.get("sp_selected_count")))
             throw new IOException("SP count conflict");
+        if(key.startsWith("UNITS:")){
+            String slots=fields.get("sphere_by_slot"),count=fields.get("sphere_slots");
+            if(slots!=null&&slots.matches("empty(,empty){0,7}")){
+                if(fields.containsKey("spheres"))throw new IOException("sphere conflict");
+                if(Integer.toString(slots.split(",").length).equals(count))unequipped.add(key);
+            }
+        }
         StringBuilder keys=new StringBuilder(",");
         for(String name:fields.keySet())keys.append(name).append(',');
         coverage.put(key,keys.toString());
@@ -64,7 +77,7 @@ final class SyncReceipt {
             String now=coverage.get(e.getKey());
             if(now==null)throw new IOException("missing record");
             for(String field:e.getValue().split(",")){
-                if(!field.isEmpty()&&!now.contains(","+field+","))throw new IOException("missing field");
+                if(!field.isEmpty()&&!covers(e.getKey(),field))throw new IOException("missing field");
             }
         }
         int changes=0;
@@ -93,7 +106,7 @@ final class SyncReceipt {
     }
 
     // Legacy R266 starts with the scope. Versioned files require a complete trailer.
-    private static final String FORMAT="BF-SYNC-2";
+    private static final String FORMAT="BF-SYNC-3", PREVIOUS="BF-SYNC-2";
     private static final Pattern KEY=Pattern.compile(
         "(?:UNITS|ITEMS|SPHERES):bulk-[1-9][0-9]{0,31}|SQUADS:bulk-[0-9]{1,16}-[0-9]{1,16}|ACCOUNT:bulk-current");
     private static final Pattern FIELD=Pattern.compile("[a-z][a-z0-9_]{0,63}");
@@ -124,6 +137,11 @@ final class SyncReceipt {
                   !(v.contains(",stock,")||v.contains(",owned,")||v.contains(",worn,")))
                 throw new IOException("receipt coverage");
         }
+        for(String key:unequipped){
+            String fields=coverage.get(key);
+            if(!key.startsWith("UNITS:")||fields==null||!fields.contains(",sphere_by_slot,")||
+               !fields.contains(",sphere_slots,")||fields.contains(",spheres,"))throw new IOException("sphere evidence");
+        }
         if(categories.size()!=5)throw new IOException("receipt categories");
     }
     void checkStaged(int copies,R210VerifiedExport file)throws IOException{
@@ -139,13 +157,18 @@ final class SyncReceipt {
         try(DigestInputStream stream=new DigestInputStream(new BufferedInputStream(new FileInputStream(path)),AiStageJson.sha256());
             DataInputStream in=new DataInputStream(stream)){
             String first=in.readUTF();
-            boolean sealed=FORMAT.equals(first);
+            boolean extended=FORMAT.equals(first),sealed=extended||PREVIOUS.equals(first);
             r.scope=sealed?in.readUTF():first;r.at=in.readLong();r.id=in.readUTF();r.sha=in.readUTF();r.bytes=in.readLong();
             int n=in.readInt();
             if(n<5||n>7601||!r.id.matches("[A-Za-z0-9_-]{1,200}")||!AiStageJson.validHash(r.sha))throw new IOException();
             for(int i=0;i<n;i++){
                 String key=in.readUTF();
                 r.coverage.put(key,in.readUTF());r.hashes.put(key,in.readUTF());
+            }
+            if(extended){
+                int size=in.readInt();
+                if(size<0||size>n)throw new IOException("sphere evidence");
+                for(int i=0;i<size;i++)if(!r.unequipped.add(in.readUTF()))throw new IOException("sphere evidence");
             }
             if(sealed){
                 stream.on(false);
@@ -172,6 +195,8 @@ final class SyncReceipt {
                 for(String k:hashes.keySet()){
                     out.writeUTF(k);out.writeUTF(coverage.get(k));out.writeUTF(hashes.get(k));
                 }
+                out.writeInt(unequipped.size());
+                for(String key:new TreeSet<>(unequipped))out.writeUTF(key);
                 stream.on(false);
                 out.write(stream.getMessageDigest().digest());
                 out.flush();raw.getFD().sync();
